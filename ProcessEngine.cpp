@@ -154,6 +154,7 @@ if (!SensorManager::getInstance()->isCalibrating(idx) && currentStatus.webCalibS
         currentStatus.calibWizard.remainingSec = valveCalMenu->getTestRemaining();
         currentStatus.calibWizard.volume = ws.enteredVolume;
         currentStatus.calibWizard.capacity = ws.calculatedCapacity;
+        currentStatus.calibWizard.sanityWarn = ws.sanityWarn;  // Этап 2.2: sanity-предупреждение для веба
 
     }
     // ====================================================
@@ -488,6 +489,32 @@ outputManager->startBodyValveCycling(cfg.bodyOpenSec * 1000, cfg.bodyCloseSec * 
         if (valveCalMenu) {
             valveCalMenu->startCapacityFromWeb(param);
             Serial.printf("[WebCmd] Calib CAPACITY: valve=%d\n", param);
+        }
+        return EngineResponse::OK;
+    }
+    
+    // === Этап 2.2: слив линии перед замером (цикл 1с/1с) ===
+    if (command == UiCommand::CALIB_START_FLUSH) {
+        if (valveCalMenu) {
+            valveCalMenu->startFlushFromWeb(param);
+            Serial.printf("[WebCmd] Calib FLUSH: valve=%d\n", param);
+        }
+        return EngineResponse::OK;
+    }
+    
+    // === Этап 2.2: решения оператора на sanity-предупреждении ===
+    if (command == UiCommand::CALIB_SAVE_ANYWAY) {
+        if (valveCalMenu) {
+            valveCalMenu->saveAnywayFromWeb();
+            Serial.println("[WebCmd] Calib SAVE_ANYWAY");
+        }
+        return EngineResponse::OK;
+    }
+    
+    if (command == UiCommand::CALIB_REDOMEASURE) {
+        if (valveCalMenu) {
+            valveCalMenu->redoMeasureFromWeb();
+            Serial.println("[WebCmd] Calib REDOMEASURE");
         }
         return EngineResponse::OK;
     }

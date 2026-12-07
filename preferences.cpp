@@ -308,6 +308,9 @@ void ConfigManager::loadConfig() {
   currentConfig.bakstopDelaySec = readInt(ADDR_ENG_BAKSTOP_DELAY, 5);
   currentConfig.calibDrySec = readInt(ADDR_ENG_CALIB_DRY_SEC, 10);
   currentConfig.calibCapacitySec = readInt(ADDR_ENG_CALIB_CAP_SEC, 60);
+  // Этап 2.2: слив линии перед замером — в чистой ячейке 482 0xFF,
+  // readInt вернёт дефолт 15, старые настройки не искажаются
+  currentConfig.calibFlushSec = readInt(ADDR_ENG_CALIB_FLUSH_SEC, 15);
   // Сессия 16: задержка захвата опорной T царги в ТЕЛО (мин). На старой плате
   // в ячейке 491 чистый 0xFF — readInt вернёт дефолт 5, данные не искажаются.
   currentConfig.teloRefDelayMin = readInt(ADDR_ENG_TELO_REF_DELAY, 5);
@@ -408,6 +411,7 @@ void ConfigManager::saveConfig() {
   writeInt(ADDR_ENG_BAKSTOP_DELAY, currentConfig.bakstopDelaySec);
   writeInt(ADDR_ENG_CALIB_DRY_SEC, currentConfig.calibDrySec);
   writeInt(ADDR_ENG_CALIB_CAP_SEC, currentConfig.calibCapacitySec);
+  writeInt(ADDR_ENG_CALIB_FLUSH_SEC, currentConfig.calibFlushSec); // Этап 2.2: слив линии
   writeInt(ADDR_ENG_TELO_REF_DELAY, currentConfig.teloRefDelayMin); // Сессия 16
   // =========================
 

@@ -87,6 +87,7 @@ enum EEPROMAddress {
   ADDR_ENG_BAKSTOP_DELAY = 470,      // bakstopDelaySec (int) — default 5
   ADDR_ENG_CALIB_DRY_SEC = 474,      // calibDrySec (int) — default 10
   ADDR_ENG_CALIB_CAP_SEC = 478,      // calibCapacitySec (int) — default 60
+  ADDR_ENG_CALIB_FLUSH_SEC = 482,    // Этап 2.2: calibFlushSec (int) — default 15; 482..485 (до CONFIG_VERSION=486)
   ADDR_CONFIG_VERSION = 486,         // Версия формата конфига (1 байт; миграция единиц *Ms→*Sec)
   ADDR_HEADS_MANUAL_ML = 487,        // Сессия 14: явный объём голов, мл (0 = авто; 487..490, EEPROM 512)
   ADDR_ENG_TELO_REF_DELAY = 491      // Сессия 16: задержка захвата опорной T царги в ТЕЛО, мин (0 = сразу; 491..494, EEPROM 512)
@@ -184,6 +185,7 @@ struct SystemConfig {
   int bakstopDelaySec = 5;           // Задержка перед FINISHING при BAKSTOP (сек)
   int calibDrySec = 10;              // Время сухого теста калибровки (сек)
   int calibCapacitySec = 60;         // Время теста capacity калибровки (сек)
+  int calibFlushSec = 15;            // Этап 2.2: слив линии перед замером калибровки (сек, диапазон 5–60)
   // Сессия 16: задержка фиксации опорной температуры царги (rtsarM) и опорного
   // давления (adPressM) при входе в этап ТЕЛО, минут. Колонка успевает
   // стабилизироваться после перехода с голов на тело. 0 = фиксировать сразу

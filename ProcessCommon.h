@@ -152,12 +152,13 @@ String testAwaitingType = "";     // "head", "body_nc", "body_no"
     // === СОСТОЯНИЕ МАСТЕРА КАЛИБРОВКИ КЛАПАНОВ ===
     struct CalibWizard {
         int valve = 0;           // 0=none, 1=heads, 2=body_nc, 3=body_no
-        int step = 0;            // 0=idle, 1=dry_run, 2=capacity, 3=input_volume, 4=result
-        bool isRunning = false;  // true = идёт таймер (пролив или capacity)
+        int step = 0;            // 0=idle, 1=dry_run, 2=flush(Этап 2.2), 3=capacity, 4=input_volume, 5=result
+        bool isRunning = false;  // true = идёт таймер (пролив / слив / capacity)
         int remainingSec = 0;    // Оставшиеся секунды
         int totalSec = 0;        // Общее время теста
         float volume = 0.0f;     // Введённый объём (мл)
         float capacity = 0.0f;   // Рассчитанный capacity (мл/мин)
+        bool sanityWarn = false; // Этап 2.2: замер не прошёл sanity, ждём решения оператора
     } calibWizard;
     // ==============================================
 };
@@ -213,7 +214,10 @@ enum class UiCommand {
     
     // Команды мастера калибровки клапанов
     CALIB_START_DRY,           // Начать пролив (10 сек)
+    CALIB_START_FLUSH,         // Этап 2.2: слив линии (цикл 1с/1с, жидкость НЕ в мерную ёмкость)
     CALIB_START_CAPACITY,      // Начать измерение capacity (60 сек, цикл 1с/1с)
+    CALIB_SAVE_ANYWAY,         // Этап 2.2: сохранить недостоверный замер по решению оператора
+    CALIB_REDOMEASURE,         // Этап 2.2: повторить замер после sanity-предупреждения
     CALIB_SET_VOLUME,          // Ввести измеренный объём
     CALIB_CANCEL               // Отмена калибровки
 };

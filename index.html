@@ -860,7 +860,7 @@
             
             <!-- Шаг 1: Dry Run (общий для всех) -->
             <div id="calib-step-1" class="calib-step hidden">
-                <p class="text-gray-300 mb-4 text-sm">Шаг 1/2: Пролив системы</p>
+                <p class="text-gray-300 mb-4 text-sm">Шаг 1/3: Пролив системы</p>
                 <div class="bg-gray-700 rounded-lg p-3 mb-4 text-sm">
                     <p class="text-gray-400">Подставьте ёмкость для слива и нажмите СТАРТ</p>
                     <p class="text-gray-500 text-xs mt-1">Клапан откроется на 100%</p>
@@ -877,11 +877,30 @@
                 <button onclick="startCalibDryRun()" id="btn-calib-dry-start" class="w-full bg-cyan-600 hover:bg-cyan-700 text-white py-3 rounded-lg font-bold">СТАРТ</button>
             </div>
             
-            <!-- Шаг 2: Замер capacity (цикл 1с открыт / 1с закрыт, 60 сек) -->
+            <!-- Шаг 2: Слив линии (Этап 2.2) -->
             <div id="calib-step-2" class="calib-step hidden">
-                <p class="text-gray-300 mb-4 text-sm">Шаг 2/2: Измерение capacity</p>
+                <p class="text-gray-300 mb-4 text-sm">Шаг 2/3: Слив линии</p>
                 <div class="bg-gray-700 rounded-lg p-3 mb-4 text-sm">
-                    <p class="text-gray-400">Подставьте мерную ёмкость и нажмите СТАРТ</p>
+                    <p class="text-gray-400">Жидкость из линии уходит в приёмник — НЕ в мерную ёмкость</p>
+                    <p class="text-gray-500 text-xs mt-1">Клапан циклится 1с/1с, как при работе — сливаем накопленное в узле отбора</p>
+                </div>
+                <div id="calib-flush-progress" class="hidden mb-4">
+                    <div class="flex justify-between text-xs mb-1">
+                        <span>Слив линии</span>
+                        <span id="calib-flush-time">0 / 15 с</span>
+                    </div>
+                    <div class="w-full bg-gray-700 h-3 rounded-full">
+                        <div id="calib-flush-bar" class="bg-amber-500 h-3 rounded-full transition-all" style="width: 0%"></div>
+                    </div>
+                </div>
+                <button onclick="startCalibFlush()" id="btn-calib-flush-start" class="w-full bg-amber-600 hover:bg-amber-700 text-white py-3 rounded-lg font-bold">СТАРТ</button>
+            </div>
+            
+            <!-- Шаг 3: Замер capacity (пауза «подставь мерную ёмкость» перед стартом) -->
+            <div id="calib-step-3" class="calib-step hidden">
+                <p class="text-gray-300 mb-4 text-sm">Шаг 3/3: Измерение capacity</p>
+                <div class="bg-gray-700 rounded-lg p-3 mb-4 text-sm">
+                    <p class="text-gray-400 font-bold">ПОДСТАВЬТЕ МЕРНУЮ ЁМКОСТЬ и нажмите СТАРТ</p>
                     <p class="text-gray-500 text-xs mt-1">Клапан: 1с открыт / 1с закрыт (30 импульсов за 60 сек)</p>
                 </div>
                 <div id="calib-cap-progress" class="hidden mb-4">
@@ -896,8 +915,8 @@
                 <button onclick="startCalibCapacity()" id="btn-calib-cap-start" class="w-full bg-green-600 hover:bg-green-700 text-white py-3 rounded-lg font-bold">СТАРТ</button>
             </div>
             
-            <!-- Шаг 3: Ввод измеренного объёма -->
-            <div id="calib-step-3" class="calib-step hidden">
+            <!-- Шаг 4: Ввод измеренного объёма -->
+            <div id="calib-step-4" class="calib-step hidden">
                 <p class="text-gray-300 mb-4 text-sm">Введите измеренный объём:</p>
                 <div class="flex items-center justify-center gap-4 mb-4">
                     <button onclick="adjCalibVolume(-1)" class="bg-gray-700 hover:bg-gray-600 w-12 h-12 rounded-lg text-xl font-bold">-</button>
@@ -911,14 +930,25 @@
                 <button onclick="submitCalibVolume()" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-lg font-bold">РАССЧИТАТЬ И СОХРАНИТЬ</button>
             </div>
             
-            <!-- Результат -->
-            <div id="calib-step-4" class="calib-step hidden">
+            <!-- Шаг 5: Результат -->
+            <div id="calib-step-5" class="calib-step hidden">
                 <div class="bg-gray-700 rounded-lg p-4 mb-4 text-center" id="calib-result-box">
                     <p class="text-gray-400 text-sm" id="calib-result-label">Capacity:</p>
                     <p class="text-3xl font-bold text-green-400"><span id="calib-result-cap">--</span> <span class="text-lg">мл/мин</span></p>
                 </div>
                 <p class="text-green-400 text-sm text-center mb-4">Сохранено!</p>
                 <button onclick="closeCalibWizard()" class="w-full bg-gray-600 hover:bg-gray-700 text-white py-3 rounded-lg font-bold">ЗАКРЫТЬ</button>
+            </div>
+            
+            <!-- Шаг Warn: sanity-предупреждение (Этап 2.2) -->
+            <div id="calib-step-warn" class="calib-step hidden">
+                <div class="rounded-lg p-4 mb-4 text-center" style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.45);">
+                    <p class="font-bold text-sm mb-1" style="color:#ef4444;">ЗАМЕР НЕДОСТОВЕРЕН — ПОВТОРИ</p>
+                    <p class="text-gray-300 text-xs">Capacity: <span id="calib-warn-cap">--</span> мл/мин</p>
+                    <p class="text-gray-500 text-xs mt-2">Объём менее 5 мл или capacity менее 20 мл/мин: линия не заполнилась, клапан не открылся или мерили не то.</p>
+                </div>
+                <button onclick="sendCalibSaveAnyway()" id="btn-calib-save-anyway" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-lg font-bold mb-2">СОХРАНИТЬ ВСЁ РАВНО</button>
+                <button onclick="sendCalibRedo()" id="btn-calib-redo" class="w-full bg-gray-600 hover:bg-gray-700 text-white py-3 rounded-lg font-bold">ПОВТОРИТЬ ЗАМЕР</button>
             </div>
             
             <button onclick="closeCalibWizard()" class="absolute top-3 right-3 text-gray-500 hover:text-white text-xl">✕</button>
@@ -2450,7 +2480,7 @@
         // === CALIBRATION WIZARD FUNCTIONS ===
         let calibWizard = {
             valve: '',           // 'heads', 'body_nc', 'body_no'
-            step: 0,             // 1=dry, 2=capacity, 2a=cap_heads, 2b=cap_body, 3=input, 3b=input2, 4=result
+            step: 0,             // 1=dry, 2=flush(Этап 2.2), 3=capacity, 4=input, 5=result, 'warn'=sanity
             volume: 0,
             volume2: 0,          // второй объём для BODY NC
             timerInterval: null,
@@ -2465,7 +2495,7 @@
         };
         
         // Маппинг ESP step → ID элемента для показа
-        const stepToElId = { 1:'calib-step-1', 2:'calib-step-2', 3:'calib-step-3', 4:'calib-step-4' };
+        const stepToElId = { 1:'calib-step-1', 2:'calib-step-2', 3:'calib-step-3', 4:'calib-step-4', 5:'calib-step-5', warn:'calib-step-warn' };
         
         function _hideAllCalibSteps() {
             document.querySelectorAll('.calib-step').forEach(el => el.classList.add('hidden'));
@@ -2520,6 +2550,7 @@
             calibWizard.step = 0; calibWizard.volume = 0; calibWizard._lastInputStep = 0;
             const panel = document.getElementById('calib-wizard-panel'); if (panel) panel.style.display = 'none';
             _resetStepBtn('btn-calib-dry-start', 'calib-dry-progress');
+            _resetStepBtn('btn-calib-flush-start', 'calib-flush-progress');
             _resetStepBtn('btn-calib-cap-start', 'calib-cap-progress');
         }
         
@@ -2529,10 +2560,26 @@
             await _calibSend('CALIB_START_DRY');
         }
         
+        // Этап 2.2: слив линии перед замером (жидкость НЕ в мерную ёмкость)
+        async function startCalibFlush() {
+            const b = document.getElementById('btn-calib-flush-start'); if (b) b.classList.add('hidden');
+            _showProgress('calib-flush-progress', 'calib-flush-bar', 'calib-flush-time', 0, 15);
+            await _calibSend('CALIB_START_FLUSH');
+        }
+        
         async function startCalibCapacity() {
             const b = document.getElementById('btn-calib-cap-start'); if (b) b.classList.add('hidden');
             _showProgress('calib-cap-progress', 'calib-cap-bar', 'calib-cap-time', 0, 60);
             await _calibSend('CALIB_START_CAP');
+        }
+        
+        // Этап 2.2: решения оператора на sanity-предупреждении
+        async function sendCalibSaveAnyway() {
+            await _calibSend('CALIB_SAVE_ANYWAY');
+        }
+        
+        async function sendCalibRedo() {
+            await _calibSend('CALIB_REDOMEASURE');
         }
         
 
@@ -2592,30 +2639,41 @@
                 const vn = { 1:'ГОЛОВЫ', 2:'ТЕЛО NC', 3:'ТЕЛО NO' };
                 const titleEl = document.getElementById('calib-wizard-title');
                 if (titleEl) titleEl.textContent = 'Калибровка: ' + (vn[cw.valve] || 'Клапан');
+                // Этап 2.2: sanity-предупреждение — отдельный экран с решением оператора
+                if (cw.sanityWarn) {
+                    showCalibStep('warn');
+                    const wc = document.getElementById('calib-warn-cap');
+                    if (wc) wc.textContent = cw.capacity.toFixed(1);
+                    calibWizard.step = cw.step;
+                    calibWizard.valve = { 1:'heads', 2:'body_nc', 3:'body_no' }[cw.valve] || '';
+                    return;
+                }
                 if (cw.step !== calibWizard.step) showCalibStep(cw.step);
                 if (cw.isRunning && cw.totalSec > 0) {
                     const elapsed = cw.totalSec - cw.remainingSec;
                     if (cw.step === 1) { const b = document.getElementById('btn-calib-dry-start'); if (b) b.classList.add('hidden'); _showProgress('calib-dry-progress','calib-dry-bar','calib-dry-time',elapsed,cw.totalSec); }
-                    else if (cw.step === 2) { const b = document.getElementById('btn-calib-cap-start'); if (b) b.classList.add('hidden'); _showProgress('calib-cap-progress','calib-cap-bar','calib-cap-time',elapsed,cw.totalSec); }
+                    else if (cw.step === 2) { const b = document.getElementById('btn-calib-flush-start'); if (b) b.classList.add('hidden'); _showProgress('calib-flush-progress','calib-flush-bar','calib-flush-time',elapsed,cw.totalSec); } // Этап 2.2: слив
+                    else if (cw.step === 3) { const b = document.getElementById('btn-calib-cap-start'); if (b) b.classList.add('hidden'); _showProgress('calib-cap-progress','calib-cap-bar','calib-cap-time',elapsed,cw.totalSec); }
                 } else {
                     if (cw.step === 1) _resetStepBtn('btn-calib-dry-start','calib-dry-progress');
-                    else if (cw.step === 2) _resetStepBtn('btn-calib-cap-start','calib-cap-progress');
+                    else if (cw.step === 2) _resetStepBtn('btn-calib-flush-start','calib-flush-progress');
+                    else if (cw.step === 3) _resetStepBtn('btn-calib-cap-start','calib-cap-progress');
                 }
-                if (cw.step === 4 && cw.capacity > 0) {
+                if (cw.step === 5 && cw.capacity > 0) {
                     const re = document.getElementById('calib-result-cap'); if (re) re.textContent = Math.round(cw.capacity);
                     updateValveCalibrationStatus();
                 }
                 calibWizard.step = cw.step;
                 calibWizard.valve = { 1:'heads', 2:'body_nc', 3:'body_no' }[cw.valve] || '';
-                if (cw.step === 3 && calibWizard._lastInputStep !== 3) {
-                    calibWizard._lastInputStep = 3;
+                if (cw.step === 4 && calibWizard._lastInputStep !== 4) {
+                    calibWizard._lastInputStep = 4;
                     const cfg = currentData.cfg || {};
                     if (calibWizard.valve === 'heads') calibWizard.volume = (cfg.valve_head_capacity || 0);
                     else if (calibWizard.valve === 'body_nc') calibWizard.volume = (cfg.valve_body_capacity || 0);
                     else calibWizard.volume = (cfg.valve0_body_capacity || 0);
                     const volEl = document.getElementById('calib-volume'); if (volEl) volEl.textContent = Math.round(calibWizard.volume);
                 }
-                if (cw.step !== 3) { calibWizard._lastInputStep = 0; }
+                if (cw.step !== 4) { calibWizard._lastInputStep = 0; }
             }
         }
         // ================================================

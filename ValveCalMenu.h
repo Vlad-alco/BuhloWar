@@ -14,14 +14,20 @@
 // duty = 0.5, capacity = volume * 60 / (0.5 * 60) = volume * 2
 const int CALIB_CYCLE_OPEN_MS = 1000;   // 1 сек открыт
 const int CALIB_CYCLE_CLOSE_MS = 1000;  // 1 сек закрыт
+// Этап 2.2: слив линии перед замером и sanity-пороги достоверности замера
+const int CALIB_FLUSH_DEFAULT_SEC = 15;          // дефолт длительности слива (calibFlushSec)
+const float CALIB_SANITY_MIN_VOLUME_ML = 5.0f;   // объём меньше 5 мл — замер недостоверен
+const float CALIB_SANITY_MIN_CAPACITY = 20.0f;   // capacity меньше 20 мл/мин — замер недостоверен
 // =====================================
 
 // === ЭТАПЫ МАСТЕРА КАЛИБРОВКИ ===
 enum class CalibState {
   MENU_MAIN,           // Выбор клапана: HEADS / BODY NC / BODY NO / EXIT
-  WIZARD_DRY_RUN,      // Шаг 1/2: Пролив системы (10 сек, 100% open)
-  WIZARD_CAPACITY,     // Шаг 2/2: Замер (цикл 1с open / 1с close, 60 сек)
+  WIZARD_DRY_RUN,      // Шаг 1/3: Пролив системы (100% open)
+  WIZARD_FLUSH,        // Шаг 2/3: Слив линии (цикл 1с/1с) — Этап 2.2
+  WIZARD_CAPACITY,     // Шаг 3/3: Замер (цикл 1с/1с, 60 сек) — старт после «ПОДСТАВЬ МЕРНУЮ ЁМКОСТЬ»
   WIZARD_INPUT,        // Ввод измеренного объёма
+  WIZARD_SANITY,       // Предупреждение «замер недостоверен» — Этап 2.2
   WIZARD_RESULT        // Результат калибровки
 };
 
@@ -34,9 +40,10 @@ enum class CalibValve {
 enum class CalibStep {
   IDLE,           // 0
   DRY_RUN,        // 1
-  CAPACITY,       // 2
-  INPUT_VOLUME,   // 3
-  RESULT          // 4
+  FLUSH,          // 2 — Этап 2.2: слив линии (цикл 1с/1с)
+  CAPACITY,       // 3
+  INPUT_VOLUME,   // 4
+  RESULT          // 5
 };
 
 // === СОСТОЯНИЕ МАСТЕРА КАЛИБРОВКИ ===
@@ -52,6 +59,8 @@ struct CalibWizardState {
   int testOpenMs = 0;                       // openMs использованный в тесте
   int testCloseMs = 0;                      // closeMs использованный в тесте
   bool testIsCycling = false;               // true = тест в импульсном режиме
+  bool sanityWarn = false;                  // Этап 2.2: true = замер не прошёл sanity, ждём решения оператора
+  float pendingVolume = 0.0f;               // Этап 2.2: объём, ожидающий решения sanity
 };
 // ====================================
 
@@ -90,6 +99,8 @@ private:
     wizard.testOpenMs = 0;
     wizard.testCloseMs = 0;
     wizard.testIsCycling = false;
+    wizard.sanityWarn = false;    // Этап 2.2
+    wizard.pendingVolume = 0.0f;  // Этап 2.2
     currentState = CalibState::WIZARD_DRY_RUN;
     display();
   }
@@ -157,6 +168,35 @@ private:
     }
   }
   
+  // === Этап 2.2: единая точка приёма объёма (LCD и Web) ===
+  // Считает capacity, проверяет достоверность (sanity) и либо сохраняет
+  // результат, либо при первом недостоверном замере показывает предупреждение
+  // и ждёт решения оператора (forceSave = «сохранить всё равно»).
+  void applyVolume(float volume, bool forceSave) {
+    wizard.calculatedCapacity = calculateCapacity(volume, wizard.testDurationSec);
+    Serial.printf("[Calib] %s capacity: %.1f ml/min (vol=%.0f ml, %d sec)\n",
+      getValveName(wizard.valve), wizard.calculatedCapacity, volume, wizard.testDurationSec);
+
+    // Sanity: слишком маленький объём или capacity — линия не заполнилась,
+    // клапан не открылся или мерили не то. Молча сохранить такое нельзя.
+    bool badMeasure = (volume < CALIB_SANITY_MIN_VOLUME_ML) ||
+                      (wizard.calculatedCapacity < CALIB_SANITY_MIN_CAPACITY);
+    if (badMeasure && !forceSave) {
+      wizard.pendingVolume = volume;              // объём ждёт решения оператора
+      wizard.sanityWarn = true;
+      wizard.step = CalibStep::INPUT_VOLUME;      // шаг остаётся «ввод объёма»
+      currentState = CalibState::WIZARD_SANITY;
+      Serial.println("[Calib] Sanity FAIL -> warning, operator decision pending");
+      return;   // НЕ сохраняем
+    }
+
+    wizard.sanityWarn = false;
+    wizard.enteredVolume = volume;
+    saveCapacity();
+    wizard.step = CalibStep::RESULT;
+    currentState = CalibState::WIZARD_RESULT;
+  }
+  
   // Сохранить результат калибровки в config
   void saveCapacity() {
     SystemConfig& cfg = config->getConfig();
@@ -203,15 +243,19 @@ public:
   
   void display() {
     exitConfirmed = false;
-    if (wizard.isTestRunning) return;  // Не обновляем экран во время теста
-    
+    // Этап 2.2: экран обновляется и ВО ВРЕМЯ теста — раньше здесь был early-return,
+    // из-за которого после SET оставался текст «подставьте ёмкость», а update()
+    // рисовал таймер поверх строки 3 (хвост старого текста не стирался).
+    // Периодических вызовов display() во время теста нет — мерцания не будет.
     lcd->clear();
     
     switch(currentState) {
       case CalibState::MENU_MAIN: displayMainMenu(); break;
       case CalibState::WIZARD_DRY_RUN: displayDryRun(); break;
+      case CalibState::WIZARD_FLUSH: displayFlush(); break;
       case CalibState::WIZARD_CAPACITY: displayCapacity(); break;
       case CalibState::WIZARD_INPUT: displayInput(); break;
+      case CalibState::WIZARD_SANITY: displaySanity(); break;
       case CalibState::WIZARD_RESULT: displayResult(); break;
     }
   }
@@ -250,7 +294,7 @@ public:
     
     lcd->setCursor(0, 1);
     lcd->print(getValveName(wizard.valve));
-    lcd->print(" Step 1/2: Flush");
+    lcd->print(" Step 1/3: Flush");
     
     if (wizard.isTestRunning) {
       lcd->setCursor(0, 2);
@@ -270,13 +314,36 @@ public:
     }
   }
   
+  // Этап 2.2: шаг «СЛИВ» — клапан циклится 1с/1с (как при работе),
+  // жидкость из линии уходит в приёмник, НЕ в мерную ёмкость
+  void displayFlush() {
+    lcd->setCursor(0, 0);
+    lcd->print("VALVE CALIBRATION");
+    
+    lcd->setCursor(0, 1);
+    lcd->print(getValveName(wizard.valve));
+    lcd->print(" Step 2/3: Drain");
+    
+    if (wizard.isTestRunning) {
+      lcd->setCursor(0, 2);
+      lcd->print("Pulse: 1s/1s (waste)");
+      // Строку 3 с таймером обновляет update()
+    } else {
+      lcd->setCursor(0, 2);
+      lcd->print("Drain NOT to cup");
+      
+      lcd->setCursor(0, 3);
+      lcd->print("SET-start BACK-exit");
+    }
+  }
+  
   void displayCapacity() {
     lcd->setCursor(0, 0);
     lcd->print("VALVE CALIBRATION");
     
     lcd->setCursor(0, 1);
     lcd->print(getValveName(wizard.valve));
-    lcd->print(" Step 2/2: Meas");
+    lcd->print(" Step 3/3: Meas");
     
     if (wizard.isTestRunning) {
       lcd->setCursor(0, 2);
@@ -288,11 +355,13 @@ public:
       sprintf(buf, "%03d / %03d sec", (int)elapsed, wizard.testDurationSec);
       lcd->print(buf);
     } else {
+      // Этап 2.2: пауза-подтверждение перед замером — отсчёт 60 с
+      // стартует только после SET оператора
       lcd->setCursor(0, 2);
-      lcd->print("Place measuring cup");
+      lcd->print("PLACE MEASURING CUP");
       
       lcd->setCursor(0, 3);
-      lcd->print("SET-start");
+      lcd->print("SET-start BACK-exit");
     }
   }
   
@@ -311,6 +380,23 @@ public:
     
     lcd->setCursor(0, 3);
     lcd->print("SET-confirm");
+  }
+  
+  // Этап 2.2: предупреждение о недостоверном замере (sanity-контроль)
+  void displaySanity() {
+    lcd->setCursor(0, 0);
+    lcd->print("CALIB WARNING");
+    
+    lcd->setCursor(0, 1);
+    lcd->print("Cap: ");
+    lcd->print(wizard.calculatedCapacity, 1);
+    lcd->print(" ml/min");
+    
+    lcd->setCursor(0, 2);
+    lcd->print("UNRELIABLE! Repeat?");
+    
+    lcd->setCursor(0, 3);
+    lcd->print("SET=save BACK=redo");
   }
   
   void displayResult() {
@@ -399,6 +485,18 @@ public:
         break;
       }
       
+      case CalibState::WIZARD_FLUSH: {
+        // Этап 2.2: слив линии — цикл 1с/1с (как при работе),
+        // жидкость уходит в приёмник, НЕ в мерную ёмкость
+        SystemConfig& cfgFl = config->getConfig();
+        wizard.testDurationSec = cfgFl.calibFlushSec > 0 ? cfgFl.calibFlushSec : CALIB_FLUSH_DEFAULT_SEC;
+        wizard.isTestRunning = true;
+        wizard.testStartTime = millis();
+        startCyclingForTest();
+        display();
+        break;
+      }
+      
       case CalibState::WIZARD_CAPACITY: {
         // Начинаем замер — цикл 1с/1с
         SystemConfig& cfgCap = config->getConfig();
@@ -411,13 +509,16 @@ public:
       }
       
       case CalibState::WIZARD_INPUT: {
-        // Расчёт и сохранение
-        wizard.calculatedCapacity = calculateCapacity(wizard.enteredVolume, wizard.testDurationSec);
-        Serial.printf("[Calib] %s capacity: %.1f ml/min (vol=%.0f ml, %d sec)\n", 
-          getValveName(wizard.valve), wizard.calculatedCapacity, wizard.enteredVolume, wizard.testDurationSec);
-        saveCapacity();
-        wizard.step = CalibStep::RESULT;
-        currentState = CalibState::WIZARD_RESULT;
+        // Этап 2.2: расчёт + sanity-контроль + сохранение (единая функция с Web).
+        // При недостоверном замере applyVolume сам переключит экран на предупреждение.
+        applyVolume(wizard.enteredVolume, false);
+        display();
+        break;
+      }
+      
+      case CalibState::WIZARD_SANITY: {
+        // Этап 2.2: оператор выбрал «сохранить всё равно» на предупреждении
+        applyVolume(wizard.pendingVolume, true);
         display();
         break;
       }
@@ -451,8 +552,17 @@ public:
         break;
         
       case CalibState::WIZARD_CAPACITY:
+      case CalibState::WIZARD_FLUSH:
       case CalibState::WIZARD_DRY_RUN:
         currentState = CalibState::MENU_MAIN;
+        display();
+        break;
+        
+      case CalibState::WIZARD_SANITY:
+        // Этап 2.2: «повторить замер» — назад к экрану замера
+        // (шаг 3/3, отсчёт стартует после SET)
+        wizard.sanityWarn = false;
+        currentState = CalibState::WIZARD_CAPACITY;
         display();
         break;
         
@@ -487,7 +597,15 @@ public:
         
         switch(wizard.step) {
           case CalibStep::DRY_RUN: {
-            // Пролив завершён → замер (цикл 1с/1с)
+            // Пролив завершён → слив линии (Этап 2.2, цикл 1с/1с)
+            wizard.step = CalibStep::FLUSH;
+            currentState = CalibState::WIZARD_FLUSH;
+            break;
+          }
+          
+          case CalibStep::FLUSH: {
+            // Слив завершён → пауза «ПОДСТАВЬ МЕРНУЮ ЁМКОСТЬ»:
+            // отсчёт замера стартует только после подтверждения SET
             wizard.step = CalibStep::CAPACITY;
             currentState = CalibState::WIZARD_CAPACITY;
             break;
@@ -531,14 +649,24 @@ public:
   }
   
   // === МЕТОД ДЛЯ ВВОДА ОБЪЁМА ИЗ WEB ===
-  // Вызывается при CALIB_SET_VOLUME — единый для всех клапанов
+  // Вызывается при CALIB_SET_VOLUME — единый для всех клапанов.
+  // Этап 2.2: sanity-контроль внутри applyVolume — недостоверный замер
+  // НЕ сохраняется, флаг sanityWarn уходит в веб для диалога.
   void setVolumeFromWeb(float volume) {
-    wizard.calculatedCapacity = calculateCapacity(volume, wizard.testDurationSec);
-    Serial.printf("[Calib] Web %s capacity: %.1f ml/min (vol=%.0f ml, %d sec)\n", 
-      getValveName(wizard.valve), wizard.calculatedCapacity, volume, wizard.testDurationSec);
-    saveCapacity();
-    wizard.step = CalibStep::RESULT;
-    currentState = CalibState::WIZARD_RESULT;
+    applyVolume(volume, false);
+  }
+  
+  // Этап 2.2: оператор в вебе выбрал «сохранить всё равно» на предупреждении
+  void saveAnywayFromWeb() {
+    if (wizard.sanityWarn) applyVolume(wizard.pendingVolume, true);
+  }
+  
+  // Этап 2.2: оператор в вебе выбрал «повторить замер» на предупреждении
+  void redoMeasureFromWeb() {
+    wizard.sanityWarn = false;
+    wizard.step = CalibStep::CAPACITY;
+    currentState = CalibState::WIZARD_CAPACITY;
+    Serial.println("[Calib] Web REDOMEASURE -> capacity step");
   }
   
   // === МЕТОДЫ ДЛЯ ЗАПУСКА ТЕСТА ИЗ WEB ===
@@ -558,6 +686,8 @@ public:
     wizard.testCloseMs = 0;
     wizard.testIsCycling = false;
     wizard.launchedByProcess = false;
+    wizard.sanityWarn = false;    // Этап 2.2
+    wizard.pendingVolume = 0.0f;  // Этап 2.2
     
     wizard.valve = (valveNum == 1) ? CalibValve::HEADS : 
                    (valveNum == 2) ? CalibValve::BODY_NC : CalibValve::BODY_NO;
@@ -592,6 +722,28 @@ public:
     
     startCyclingForTest();
     Serial.printf("[Calib] Web CAPACITY (1s/1s): valve=%d, %d sec\n", valveNum, capSec);
+    return true;
+  }
+  
+  // Этап 2.2: слив линии из Web — цикл 1с/1с, жидкость уходит в приёмник НЕ в мерную ёмкость
+  bool startFlushFromWeb(int valveNum) {
+    if (wizard.isTestRunning) return false;
+    
+    SystemConfig& cfg = config->getConfig();
+    int flushSec = cfg.calibFlushSec > 0 ? cfg.calibFlushSec : CALIB_FLUSH_DEFAULT_SEC;
+    
+    wizard.valve = (valveNum == 1) ? CalibValve::HEADS : 
+                   (valveNum == 2) ? CalibValve::BODY_NC : CalibValve::BODY_NO;
+    wizard.step = CalibStep::FLUSH;
+    currentState = CalibState::WIZARD_FLUSH;
+    wizard.testDurationSec = flushSec;
+    wizard.isTestRunning = true;
+    wizard.testStartTime = millis();
+    wizard.launchedByProcess = false;
+    wizard.sanityWarn = false;
+    
+    startCyclingForTest();
+    Serial.printf("[Calib] Web FLUSH (1s/1s): valve=%d, %d sec\n", valveNum, flushSec);
     return true;
   }
   

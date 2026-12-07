@@ -788,7 +788,8 @@ void AppNetwork::handleApiStatus() {
     json += "\"remainingSec\":" + String(status.calibWizard.remainingSec) + ",";
     json += "\"totalSec\":" + String(status.calibWizard.totalSec) + ",";
     json += "\"volume\":" + String(status.calibWizard.volume, 1) + ",";
-    json += "\"capacity\":" + String(status.calibWizard.capacity, 1);
+    json += "\"capacity\":" + String(status.calibWizard.capacity, 1) + ",";
+    json += "\"sanityWarn\":" + String(status.calibWizard.sanityWarn ? "true" : "false"); // Этап 2.2
     json += "}";
     
     json += "}";
@@ -942,7 +943,11 @@ void AppNetwork::handleApiCommand() {
     else if (body.indexOf("\"cmd\":\"TEST_HEAD\"") > 0)         sendCmd(UiCommand::TEST_HEAD);
     else if (body.indexOf("\"cmd\":\"TEST_BODY\"") > 0)         sendCmd(UiCommand::TEST_BODY);
     else if (body.indexOf("\"cmd\":\"CALIB_START_DRY\"") > 0)   sendCmd(UiCommand::CALIB_START_DRY, getValveParam());
+    else if (body.indexOf("\"cmd\":\"CALIB_START_FLUSH\"") > 0) sendCmd(UiCommand::CALIB_START_FLUSH, getValveParam()); // Этап 2.2: слив линии
     else if (body.indexOf("\"cmd\":\"CALIB_START_CAP\"") > 0)   sendCmd(UiCommand::CALIB_START_CAPACITY, getValveParam());
+    // Этап 2.2: решения оператора на sanity-предупреждении
+    else if (body.indexOf("\"cmd\":\"CALIB_SAVE_ANYWAY\"") > 0)  sendCmd(UiCommand::CALIB_SAVE_ANYWAY);
+    else if (body.indexOf("\"cmd\":\"CALIB_REDOMEASURE\"") > 0)  sendCmd(UiCommand::CALIB_REDOMEASURE);
     else if (body.indexOf("\"cmd\":\"CALIB_CANCEL\"") > 0)      sendCmd(UiCommand::CALIB_CANCEL);
     // === CALIB_SET_VOLUME: передаём измеренный объём (мл) для расчёта capacity ===
     else if (body.indexOf("\"cmd\":\"CALIB_SET_VOLUME\"") > 0) {
@@ -1273,6 +1278,9 @@ void AppNetwork::handleApiSettings() {
     cfg.bakstopDelaySec = getInt("bakstopDelaySec", cfg.bakstopDelaySec);
     cfg.calibDrySec = getInt("calibDrySec", cfg.calibDrySec);
     cfg.calibCapacitySec = getInt("calibCapacitySec", cfg.calibCapacitySec);
+    // Этап 2.2: слив линии перед замером калибровки. Кламп 5..60 с:
+    // короче 5 с линия не успевает опустеть, дольше 60 — бессмысленная трата продукта.
+    cfg.calibFlushSec = constrain(getInt("calibFlushSec", cfg.calibFlushSec), 5, 60);
     // Сессия 16: задержка захвата опорной T царги в ТЕЛО (мин). Кламп 0..60:
     // отрицательное значение в движке превратилось бы в огромный unsigned-
     // интервал (захват не случился бы никогда), огромное — в вечное ожидание.
@@ -1485,6 +1493,7 @@ String AppNetwork::buildCfgJson() {
     json += "\"bakstopDelaySec\":" + String(cfg.bakstopDelaySec) + ",";
     json += "\"calibDrySec\":" + String(cfg.calibDrySec) + ",";
     json += "\"calibCapacitySec\":" + String(cfg.calibCapacitySec) + ",";
+    json += "\"calibFlushSec\":" + String(cfg.calibFlushSec) + ","; // Этап 2.2
     json += "\"teloRefDelayMin\":" + String(cfg.teloRefDelayMin); // Сессия 16
     json += "}";
     json += "}";
