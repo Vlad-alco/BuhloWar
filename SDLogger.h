@@ -117,8 +117,22 @@ public:
             }
             
             if (file) {
+                // === П2 (Сессия 38): UTF-8 BOM в пустой (только что созданный) файл ===
+                // /system.log пишется в UTF-8, но без BOM (EF BB BF) редакторы на
+                // ПК (Блокнот и др.) угадывают кодировку как CP1251 — русские
+                // строки выглядят как «Ñ‹Ñ€Ð¾Ðµ». BOM в начале файла заставляет
+                // их распознать UTF-8. Пишется один раз при создании: после
+                // ротации новый файл тоже пуст — получит BOM автоматически.
+                // Старые файлы (size>0) не трогаются. Веб и Serial не затронуты:
+                // читатели BOM пропускают (см. stripUtf8Bom ниже и readNewLog).
+                if (file.size() == 0) {
+                    static const uint8_t utf8Bom[3] = {0xEF, 0xBB, 0xBF};
+                    file.write(utf8Bom, 3);
+                }
                 file.println(logLine);
-                // Обновляем счетчик размера (длина строки + 2 байта на \r\n)
+                // Обновляем счетчик размера (длина строки + 2 байта на \r\n;
+                // 3 байта BOM не учитываем — погрешность счетчика ротации,
+                // реальный размер восстанавливается по f.size() при старте)
                 currentFileSize += logLine.length() + 2; 
                 file.close();
             }
@@ -161,6 +175,11 @@ public:
         }
         file.close();
         
+        // === П2 (Сессия 38): окно 16KB читается с начала файла, когда он
+        // меньше окна — первые 3 байта BOM не должны попасть в вывод
+        // кнопки ЛОГИ ===
+        stripUtf8Bom(content);
+        
         return content;
     }
 
@@ -197,6 +216,11 @@ public:
             content += (char)file.read();
         }
         file.close();
+        
+        // === П2 (Сессия 38): BOM пропускаем ДО разбиения на строки — иначе
+        // при fileCut=false (файл меньше окна 4KB) он попадает в первую
+        // строку JSON-массива ===
+        stripUtf8Bom(content);
         
         // === Фикс «надкусанной» первой строки (Сессия 9) ===
         // Если файл больше окна, чтение начинается с середины строки.
@@ -288,6 +312,16 @@ public:
         // Читаем только новую часть
         file.seek(lastSize);
         
+        // === П2 (Сессия 38): читая с начала файла (lastSize==0), пропускаем
+        // BOM — иначе первые 3 байта уйдут в облачный payload ===
+        if (lastSize == 0) {
+            uint8_t bom[3] = {0, 0, 0};
+            int got = file.read(bom, 3);
+            if (got < 3 || bom[0] != 0xEF || bom[1] != 0xBB || bom[2] != 0xBF) {
+                file.seek(0);  // BOM нет — читаем с самого начала
+            }
+        }
+        
         const int maxNewBytes = 2048;  // Макс 2KB за раз
         String newContent = "";
         newContent.reserve(maxNewBytes);
@@ -314,6 +348,17 @@ private:
     // === НОВАЯ ПЕРЕМЕННАЯ ===
     unsigned long currentFileSize = 0; 
     // ========================
+
+    // === П2 (Сессия 38): снять UTF-8 BOM (EF BB BF) с начала строки,
+    // если он попал в окно чтения. Файл без BOM (старые логи) — no-op. ===
+    static void stripUtf8Bom(String &s) {
+        if (s.length() >= 3 &&
+            (uint8_t)s.charAt(0) == 0xEF &&
+            (uint8_t)s.charAt(1) == 0xBB &&
+            (uint8_t)s.charAt(2) == 0xBF) {
+            s.remove(0, 3);
+        }
+    }
 
     String getTimeStr() {
         time_t now = time(nullptr);
