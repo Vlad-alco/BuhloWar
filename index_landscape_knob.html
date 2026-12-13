@@ -2395,6 +2395,26 @@
             }
         };
         const NS='http://www.w3.org/2000/svg';
+        // Сессия 39: единый выбор «какой процесс показывать» для схемы и плашек.
+        // Раньше updateApparatusSVG (схема) в IDLE показывал ПОСЛЕДНИЙ активный
+        // процесс (localStorage 'lastActiveProcess', по умолчанию РЕКТ), а drawBadges
+        // в том же состоянии жёстко брал ДИСТ (process===2?2:1). Схема — РЕКТ,
+        // плашки и выноски — по карте ДИСТ: линии ведут не в те точки (замечание
+        // автора п.2 фидбека: при незапущенном процессе выноски не верны, после
+        // старта — норма). Теперь обе функции берут процесс из ОДНОЙ функции.
+        // Логика выбора не меняется — это в точности прежняя логика схемы:
+        // активный процесс показывается и запоминается; в IDLE — последний
+        // активный (localStorage), по умолчанию РЕКТ.
+        function activeDisplayProcess(){
+            const p=currentData.process;
+            if(p===1||p===2){
+                try{localStorage.setItem('lastActiveProcess',String(p));}catch(e){}
+                return p;
+            }
+            let last=2; // по умолчанию — ректификация
+            try{const v=localStorage.getItem('lastActiveProcess');if(v==='1'||v==='2')last=parseInt(v,10);}catch(e){}
+            return last;
+        }
         function badgeState(k){
             const cfg=currentData.cfg||{},lim=cfg.tsaLimit||92,stop=cfg.bakStopTemp||99;
             if(k==='tsa'){if(currentData.tsa>=lim)return 'alarm';if(currentData.tsa>=lim-2)return 'warn';}
@@ -2403,7 +2423,9 @@
         }
         function badgeVal(k){
             const d=currentData,v={tsa:d.tsa,tsar:d.tsar,aqua:d.aqua,cube:d.tank}[k];
-            return (v!==undefined&&v>-100)?v.toFixed(1)+'\u00B0C':'--\u00B0C';
+            // Сессия 39: точность 0.01°C — как в HUD (setTemp) и как было на схеме
+            // до плашек; 0.1°C — замечание автора (п.1 фидбека).
+            return (v!==undefined&&v>-100)?v.toFixed(2)+'\u00B0C':'--\u00B0C';
         }
         function buildBadges(){
             const gl=document.getElementById('badgeGutterL'),gr=document.getElementById('badgeGutterR');
@@ -2426,7 +2448,9 @@
             const wr=wrap.getBoundingClientRect();
             const s=Math.min(sr.width/400,sr.height/720);
             const cw=400*s,ch=720*s,ox=sr.left+(sr.width-cw)/2,oy=sr.top+(sr.height-ch)/2;
-            const proc=currentData.process===2?2:1;
+            // Сессия 39: тот же процесс, что показывает схема (в IDLE — последний
+            // активный), иначе выноски ДИСТ рисуются поверх схемы РЕКТ.
+            const proc=activeDisplayProcess();
             const items=[];
             // проход 1: значения, состояние, свой гаттер, желаемая позиция
             Object.keys(BADGE_CFG[proc]).forEach(function(k){
@@ -4023,19 +4047,15 @@
     // Вызывается из updateMonitoringHUD() каждую секунду.
     function updateApparatusSVG(){
         const stage=currentData.stage||'';
-        const process=currentData.process||0;     // 0=idle, 1=dist, 2=rect
         const heaterOn=!!currentData.heaterOn;
         const waterOn=!!currentData.waterValveOpen;
 
-        // === Запоминание последнего активного режима (для отображения в IDLE) ===
-        // Если процесс активен (1 или 2) — запоминаем. В IDLE показываем последний.
-        if(process===1||process===2){
-            try{localStorage.setItem('lastActiveProcess',String(process));}catch(e){}
-        }
-        let lastProc=2; // по умолчанию — ректификация
-        try{const v=localStorage.getItem('lastActiveProcess');if(v==='1'||v==='2')lastProc=parseInt(v,10);}catch(e){}
-        // Какой режим показывать: если процесс активен — его, иначе последний активный
-        const displayProcess=(process===1||process===2)?process:lastProc;
+        // === Какой режим показывать (Сессия 39) ===
+        // Прежняя локальная логика «активный процесс показывается и запоминается;
+        // в IDLE показываем последний активный (по умолчанию РЕКТ)» вынесена в
+        // общую функцию activeDisplayProcess() — её же вызывает drawBadges
+        // (плашки+выноски), чтобы в IDLE схема и плашки показывали один режим.
+        const displayProcess=activeDisplayProcess();
 
         // === Переключение групп ===
         const rectG=document.getElementById('apparatusRect');
