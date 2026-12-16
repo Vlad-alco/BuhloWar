@@ -19,7 +19,7 @@ void SensorManager::SensorData::addToFilter(float temp) {
 }
 
 // === Этап 1: полный сброс фильтров после потери датчика ===
-// Очищает среднее, медиану и серию отбросов. Без сброса среднего после
+// Очищает среднее и медиану. Без сброса среднего после
 // переподключения фильтр несколько циклов усреднял бы старые температуры
 // (например 92C) с новыми (20C) — показания ползли бы с ~77C несколько
 // секунд. resetFilter даёт фильтру собраться заново с чистого листа.
@@ -31,13 +31,13 @@ void SensorManager::SensorData::resetFilter() {
     medianIndex = 0;
     medianFilled = false;
     memset(medianBuffer, 0, sizeof(medianBuffer));
-    consecutiveRejected = 0;
 }
 
 // === Этап 1: сигнальные гарды одного сырого отсчёта ===
-// Пайплайн: сырой DS18B20 -> медиана-5 (анти-выброс) -> гейт правдоподобия
-// -> кандидат для скользящего среднего. Возврат NAN = отсчёт отброшен,
-// среднее не трогаем (фильтр держит последнее достоверное значение).
+// Пайплайн: сырой DS18B20 -> медиана-5 (анти-выброс) -> кандидат для
+// скользящего среднего. Каждый валидный отсчёт принимается всегда
+// (гейт правдоподобия убран в Сессии 41: вешал визуал и управление на
+// устойчивых реальных сдвигах — история в шапке SensorManager.h).
 // Параллельно: stale-детектор и счётчики для веба.
 float SensorManager::applySignalGuards(int index, float rawTemp, unsigned long now) {
     static const char* const SLOT_NAMES[SENSOR_COUNT] = {"TSA", "AQUA", "TSAR", "TANK"};
@@ -62,49 +62,11 @@ float SensorManager::applySignalGuards(int index, float rawTemp, unsigned long n
     }
     float candidate = window[n / 2];
 
-    // --- 2) ГЕЙТ ПРАВДОПОДОБИЯ ---
-    // Работает только когда фильтр уже валиден: после обрыва filtered=-127,
-    // и первый же отсчёт после восстановления должен пройти без ограничений.
-    if (sd.filteredTemperature > -120.0f) {
-        float jump = candidate - sd.filteredTemperature;
-        if (jump < 0.0f) jump = -jump;
-        if (jump > SIGNAL_MAX_JUMP_C) {
-            sd.rejectedTotal++;
-            sd.consecutiveRejected++;
-            if (sd.consecutiveRejected == SIGNAL_REJECT_LOG_N) {
-                // Одно событие на серию из N подряд — не спамим SD-лог
-                String msg = "SIGNAL: ";
-                msg += SLOT_NAMES[index];
-                msg += ": ";
-                msg += String(SIGNAL_REJECT_LOG_N);
-                msg += " недостоверных отсчётов подряд (последний ";
-                msg += String(rawTemp, 2);
-                msg += "C, фильтр ";
-                msg += String(sd.filteredTemperature, 2);
-                msg += "C) — проверьте датчик/проводку";
-                logger.log(msg);
-            }
-            return NAN;  // среднее не трогаем
-        }
-    }
-    // Отсчёт принят — закрываем серию отбросов (лог восстановления)
-    if (sd.consecutiveRejected >= SIGNAL_REJECT_LOG_N) {
-        String msg = "SIGNAL: ";
-        msg += SLOT_NAMES[index];
-        msg += ": сигнал восстановлен после ";
-        msg += String(sd.consecutiveRejected);
-        msg += " отбросов (";
-        msg += String(rawTemp, 2);
-        msg += "C)";
-        logger.log(msg);
-    }
-    sd.consecutiveRejected = 0;
-
-    // --- 3) ДЕТЕКТОР ПОДВИСАНИЯ (stale) ---
+    // --- 2) ДЕТЕКТОР ПОДВИСАНИЯ (stale) ---
     // Бит-в-бит одинаковые сырые значения дольше STALE_UNCHANGED_MS —
-    // признак возврата старого буфера без реальной конвертации. Гейт
-    // сюда не пускает мусор: frozen-датчик проходит гейт (кандидат равен
-    // фильтру), поэтому детектор стоит ПОСЛЕ гейта.
+    // признак возврата старого буфера без реальной конвертации. Работает
+    // по сырому отсчёту и только ПИШЕТ события в SD-лог + staleEpisodes
+    // для веба — на фильтр и показания не влияет.
     if (rawTemp == sd.lastRawTemp) {
         if (!sd.staleLogged && sd.lastRawChangeMs != 0 &&
             (now - sd.lastRawChangeMs) >= STALE_UNCHANGED_MS) {
@@ -208,10 +170,10 @@ void SensorManager::updateSensorData() {
         if (rawTemp != DEVICE_DISCONNECTED_C && rawTemp > -127.0f) {
             sensorData[i].isConnected = true;
             sensorData[i].lastValidRead = now;
-            // === Этап 1: медиана-5 + гейт правдоподобия + stale-детектор ===
-            // В среднее попадает уже ОТСЕЯННОЕ значение (медиана окна),
-            // а не сырой отсчёт: выброс и мусор больше не размазываются
-            // по фильтру. NAN = отсчёт отброшен — среднее не трогаем.
+            // === Этап 1: медиана-5 + stale-детектор ===
+            // В среднее попадает значение медианы окна, а не сырой отсчёт:
+            // одиночный выброс исчезает целиком и не размазывается по
+            // фильтру. Гейт правдоподобия убран в Сессии 41.
             float candidate = applySignalGuards(i, rawTemp, now);
             if (!isnan(candidate)) {
                 sensorData[i].addToFilter(candidate);
