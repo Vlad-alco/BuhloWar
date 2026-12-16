@@ -80,7 +80,12 @@ void AppNetwork::startWebServerEarly() {
     server->on("/api/loadprofile", HTTP_POST, [this]() { handleLoadProfile(); });
     server->on("/api/logs", HTTP_GET, [this]() {
         String logContent = logger.readLastLog();
-        server->send(200, "text/plain", logContent);
+        // Сессия 41: charset=utf-8 обязателен — кнопка «ПОЛНЫЙ ЛОГ» открывает
+        // ответ как отдельный документ в новой вкладке браузера, где нет
+        // <meta charset>. Без charset браузер угадывает кодировку (в русской
+        // Windows — windows-1251) и UTF-8-кириллица превращается в
+        // кракозябры. Тело ответа не меняется, только заголовок.
+        server->send(200, "text/plain; charset=utf-8", logContent);
     });
 
     // Главная страница
