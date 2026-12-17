@@ -2519,13 +2519,18 @@
         // Сессия 37: [процесс · метод][РАЗГОН][НА СЕБЯ/ОТБОР][ГОЛОВЫ][ТЕЛО/БАКСТОП][ФИНИШ] —
         // общее время процесса и статус перенесены в шапку страницы (перед НАГРЕВ),
         // ячейки этапов заняли всю ширину полосы (читабельность названий).
+        // Сессия 41 (решение автора): РЕКТ-полоса разделена на 6 клеток.
+        // Причина (прогон 17.12): оператор принял ОЖИДАНИЕ за «на себя» — клетка
+        // была подписана «НА СЕБЯ», а прошивочный WAITING (нагрев царги до +5°C)
+        // выглядит снаружи так же, как стабилизация. Теперь ОЖИДАНИЕ (WAITING)
+        // и НА СЕБЯ (стабилизация, NASEBYA) — отдельные клетки со своими таймерами.
         const TL_SEQ = {
             1: [['RAZGON','РАЗГОН'],['OTBOR','ОТБОР'],['REPLACEMENT','СМЕНА'],['BAKSTOP','БАКСТОП'],['FINISHING_WORK','ФИНИШ']],
-            2: [['RAZGON','РАЗГОН'],['WAITING','НА СЕБЯ'],['GOLOVY','ГОЛОВЫ'],['TELO','ТЕЛО'],['FINISHING_WORK','ФИНИШ']]
+            2: [['RAZGON','РАЗГОН'],['WAITING','ОЖИДАНИЕ'],['NASEBYA','НА СЕБЯ'],['GOLOVY','ГОЛОВЫ'],['TELO','ТЕЛО'],['FINISHING_WORK','ФИНИШ']]
         };
         const TL_MAP = {
             1: {RAZGON:0,OTBOR:1,REPLACEMENT:2,BAKSTOP:3,FINISHING_WORK:4},
-            2: {RAZGON:0,WAITING:1,NASEBYA:1,GOLOVY:2,GOLOVY_OK:2,TELO:3,FINISHING_WORK:4}
+            2: {RAZGON:0,WAITING:1,NASEBYA:2,GOLOVY:3,GOLOVY_OK:3,TELO:4,FINISHING_WORK:5}
         };
         let tlPrevStage=null,tlStageStart=0,tlElapsed={};
         function updateStageTimeline(stage,counterVal){
