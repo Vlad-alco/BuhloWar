@@ -232,10 +232,20 @@ void ProcessEngine::checkSafety() {
         currentStatus.alarmTimerSec = (elapsedSec < limitSec) ? (limitSec - elapsedSec) : 0;
         
         // Если время вышло -> FINISHING WORK (ТЗ: переход к процедуре завершения)
-        if (currentStatus.alarmTimerSec == 0 && currentStage != Stage::FINISHING_WORK) {
+        // FIX А1 (эмуляция 17.12, сценарий T5a): процесс уже завершился (IDLE,
+        // processRunning=false), а TSA всё ещё выше лимита — охрана заново
+        // запускала штатный ФИНИШ с охлаждением, циклом, пока TSA не остынет
+        // («VREAC time elapsed» сразу после «Process Finished»). Гвард
+        // processRunning: аварийный переход в ФИНИШ возможен только при
+        // идущем процессе. Тревога после конца процесса сохраняется как была:
+        // сигнал и статус АВАРИЯ держатся, сброс — «ALARM CLEARED» при
+        // нормализации TSA (ветка ниже). На новый старт процесса это не влияет:
+        // startProcess() сбрасывает тревогу (строки 740-741), отсчёт начинается
+        // заново с полным emergencyTime.
+        if (currentStatus.alarmTimerSec == 0 && currentStage != Stage::FINISHING_WORK && processRunning) {
     Serial.println("[Safety] VREAC time elapsed! -> FINISHING WORK");
     logger.log("[Safety] VREAC time elapsed! -> FINISHING WORK");
-    changeStage(Stage::FINISHING_WORK); 
+    changeStage(Stage::FINISHING_WORK);
     currentStatus.safety = SafetyState::EMERGENCY;
 }
     } else if (alarmTSA_Active && !data.isTsaValid()) {
@@ -251,7 +261,9 @@ void ProcessEngine::checkSafety() {
         currentStatus.alarmTimerSec = (elapsedSec < limitSec) ? (limitSec - elapsedSec) : 0;
         
         // Если время вышло, пока датчик пропал — завершаем по правилу VREAC
-        if (currentStatus.alarmTimerSec == 0 && currentStage != Stage::FINISHING_WORK) {
+        // (тот же гвард processRunning, что и выше: FIX А1 — после конца
+        // процесса пропавший датчик не должен «возрождать» ФИНИШ из IDLE)
+        if (currentStatus.alarmTimerSec == 0 && currentStage != Stage::FINISHING_WORK && processRunning) {
             Serial.println("[Safety] VREAC time elapsed (TSA sensor lost)! -> FINISHING WORK");
             logger.log("[Safety] VREAC time elapsed (TSA sensor lost)! -> FINISHING WORK");
             changeStage(Stage::FINISHING_WORK);
