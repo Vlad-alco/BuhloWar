@@ -8,25 +8,12 @@ SensorManager* SensorManager::getInstance() {
     return instance;
 }
 
-void SensorManager::SensorData::addToFilter(float temp) {
-    temperatureBuffer[bufferIndex] = temp;
-    bufferIndex = (bufferIndex + 1) % MOVING_AVERAGE_WINDOW;
-    if (!bufferFilled && bufferIndex == 0) bufferFilled = true;
-    float sum = 0;
-    int count = bufferFilled ? MOVING_AVERAGE_WINDOW : bufferIndex;
-    for (int i = 0; i < count; i++) sum += temperatureBuffer[i];
-    filteredTemperature = (count > 0) ? (sum / count) : temp;
-}
-
-// === Этап 1: полный сброс фильтров после потери датчика ===
-// Очищает среднее и медиану. Без сброса среднего после
-// переподключения фильтр несколько циклов усреднял бы старые температуры
-// (например 92C) с новыми (20C) — показания ползли бы с ~77C несколько
-// секунд. resetFilter даёт фильтру собраться заново с чистого листа.
+// === Этап 1: полный сброс фильтра (медианы) после потери датчика ===
+// Без сброса после переподключения медиана 1-2 цикла показывала бы
+// СТАРЫЕ температуры (например 92C) вместо новых (20C) — показания
+// «сходили бы с ума» после каждого обрыва шины. resetFilter даёт
+// фильтру собраться заново с чистого листа.
 void SensorManager::SensorData::resetFilter() {
-    bufferIndex = 0;
-    bufferFilled = false;
-    memset(temperatureBuffer, 0, sizeof(temperatureBuffer));
     filteredTemperature = -127.0f;
     medianIndex = 0;
     medianFilled = false;
@@ -34,26 +21,28 @@ void SensorManager::SensorData::resetFilter() {
 }
 
 // === Этап 1: сигнальные гарды одного сырого отсчёта ===
-// Пайплайн: сырой DS18B20 -> медиана-5 (анти-выброс) -> кандидат для
-// скользящего среднего. Каждый валидный отсчёт принимается всегда
-// (гейт правдоподобия убран в Сессии 41: вешал визуал и управление на
-// устойчивых реальных сдвигах — история в шапке SensorManager.h).
+// Пайплайн: сырой DS18B20 -> медиана-3 (анти-выброс) -> итоговое
+// значение (filteredTemperature). Каждый валидный отсчёт принимается
+// всегда (гейт правдоподобия убран в Сессии 41: вешал визуал и
+// управление на устойчивых реальных сдвигах — история в шапке
+// SensorManager.h; скользящее среднее убрано там же, решение автора).
 // Параллельно: stale-детектор и счётчики для веба.
 float SensorManager::applySignalGuards(int index, float rawTemp, unsigned long now) {
     static const char* const SLOT_NAMES[SENSOR_COUNT] = {"TSA", "AQUA", "TSAR", "TANK"};
     SensorData& sd = sensorData[index];
 
-    // --- 1) МЕДИАНА-5: сырой отсчёт в кольцевой буфер, берём середину окна ---
-    // Одиночный выброс исчезает полностью: он не может оказаться в средней
-    // позиции отсортированного окна из 5 значений при 4 корректных соседях.
+    // --- 1) МЕДИАНА-3: сырой отсчёт в кольцевой буфер, берём середину окна ---
+    // Одиночный выброс исчезает полностью: из трёх последних замеров он
+    // один, середина отсортированного окна остаётся корректной. Устойчивое
+    // изменение проходит целиком на 2-м замере (два новых из трёх).
     sd.medianBuffer[sd.medianIndex] = rawTemp;
-    sd.medianIndex = (sd.medianIndex + 1) % MOVING_AVERAGE_WINDOW;
+    sd.medianIndex = (sd.medianIndex + 1) % MEDIAN_WINDOW;
     if (!sd.medianFilled && sd.medianIndex == 0) sd.medianFilled = true;
-    float window[MOVING_AVERAGE_WINDOW];
-    int n = sd.medianFilled ? MOVING_AVERAGE_WINDOW : sd.medianIndex;
+    float window[MEDIAN_WINDOW];
+    int n = sd.medianFilled ? MEDIAN_WINDOW : sd.medianIndex;
     if (n < 1) n = 1;  // первый отсчёт после сброса
     for (int i = 0; i < n; i++) window[i] = sd.medianBuffer[i];
-    // Сортировка вставками: n <= 5, стоимость копеечная даже на ядре 1
+    // Сортировка вставками: n <= 3, стоимость копеечная даже на ядре 1
     for (int i = 1; i < n; i++) {
         float key = window[i];
         int j = i - 1;
@@ -61,6 +50,9 @@ float SensorManager::applySignalGuards(int index, float rawTemp, unsigned long n
         window[j + 1] = key;
     }
     float candidate = window[n / 2];
+    // Итоговое значение пишем сразу — его в один и тот же момент читают
+    // движок (охрана/этапы/клапан), LCD и веб-плашки.
+    sd.filteredTemperature = candidate;
 
     // --- 2) ДЕТЕКТОР ПОДВИСАНИЯ (stale) ---
     // Бит-в-бит одинаковые сырые значения дольше STALE_UNCHANGED_MS —
@@ -170,20 +162,17 @@ void SensorManager::updateSensorData() {
         if (rawTemp != DEVICE_DISCONNECTED_C && rawTemp > -127.0f) {
             sensorData[i].isConnected = true;
             sensorData[i].lastValidRead = now;
-            // === Этап 1: медиана-5 + stale-детектор ===
-            // В среднее попадает значение медианы окна, а не сырой отсчёт:
-            // одиночный выброс исчезает целиком и не размазывается по
-            // фильтру. Гейт правдоподобия убран в Сессии 41.
-            float candidate = applySignalGuards(i, rawTemp, now);
-            if (!isnan(candidate)) {
-                sensorData[i].addToFilter(candidate);
-            }
+            // === Этап 1: медиана-3 + stale-детектор ===
+            // Итоговое значение — медиана окна из 3 последних замеров, а не
+            // сырой отсчёт: одиночный выброс исчезает целиком. Скользящее
+            // среднее и гейт правдоподобия убраны в Сессии 41 (см. шапку
+            // SensorManager.h). Итог пишется внутри applySignalGuards.
+            applySignalGuards(i, rawTemp, now);
         } else {
             sensorData[i].isConnected = false;
             if (now - sensorData[i].lastValidRead > 5000) {
-                // Этап 1: сбрасываем ВСЕ фильтры (было: только filtered=-127),
-                // чтобы после переподключения среднее не смешивало старые
-                // и новые температуры.
+                // Этап 1: сбрасываем фильтр (медиану), чтобы после
+                // переподключения он не показывал старые температуры.
                 sensorData[i].resetFilter();
             }
         }
