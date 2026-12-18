@@ -2529,8 +2529,17 @@
             2: [['RAZGON','РАЗГОН'],['WAITING','ОЖИДАНИЕ'],['NASEBYA','НА СЕБЯ'],['GOLOVY','ГОЛОВЫ'],['TELO','ТЕЛО'],['FINISHING_WORK','ФИНИШ']]
         };
         const TL_MAP = {
-            1: {RAZGON:0,OTBOR:1,REPLACEMENT:2,BAKSTOP:3,FINISHING_WORK:4},
-            2: {RAZGON:0,WAITING:1,NASEBYA:2,GOLOVY:3,GOLOVY_OK:3,TELO:4,FINISHING_WORK:5}
+            1: {RAZGON:0,OTBOR:1,REPLACEMENT:2,BAKSTOP:3,FINISHING_WORK:4,FINISHING:4},
+            2: {RAZGON:0,WAITING:1,NASEBYA:2,GOLOVY:3,GOLOVY_OK:3,TELO:4,FINISHING_WORK:5,FINISHING:5}
+        };
+        // С42-2 (находка А3, да автора): прошивка на этапе ФИНИШ шлёт stageName
+        // «FINISHING» (ProcessEngine.cpp:1897 перезаписывает «FINISHING_WORK»),
+        // и клетка ФИНИШ не подсвечивалась. FINISHING добавлен в обе карты.
+        // Этапы вне карты (служебная надпись вместо полосы) показывались
+        // английскими именами — теперь переводятся словарём TL_RU.
+        const TL_RU = {
+            WATER_TEST:'ТЕСТ ВОДЫ', VALVE_CAL:'КАЛИБРОВКА', SET_PW_AS:'НАСТРОЙКА',
+            FINISHING:'ФИНИШ', ENDED:'ЗАВЕРШЕНО'
         };
         let tlPrevStage=null,tlStageStart=0,tlElapsed={};
         function updateStageTimeline(stage,counterVal){
@@ -2547,7 +2556,7 @@
             if(!seq.length){cells.innerHTML='<span class="tl-idle">ОЖИДАНИЕ</span>';return;}
             const map=TL_MAP[proc]||{},active=map[stage];
             if(active===undefined){
-                const label=stage||'ОЖИДАНИЕ';
+                const label=TL_RU[stage]||stage||'ОЖИДАНИЕ'; // С42-2: русская подпись служебного этапа
                 let idle=cells.querySelector('.tl-idle');
                 if(!idle){cells.innerHTML='<span class="tl-idle">'+label+'</span>';}
                 else if(idle.textContent!==label){idle.textContent=label;}
