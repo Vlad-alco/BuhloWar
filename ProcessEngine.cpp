@@ -185,6 +185,16 @@ if (!SensorManager::getInstance()->isCalibrating(idx) && currentStatus.webCalibS
         lastSnapshotMs = millis();
     }
 
+    // === Этап 6 (С44): периодическая строка CSV-телеметрии ===
+    // Те же условия, что у Л1-снимка: только пока идёт процесс. Период —
+    // CSV_INTERVAL_SEC (config.h). Сборка значений — writeCsvRow(); на логику
+    // не влияет. Математика на unsigned long — безопасна при переполнении.
+    if (processRunning && telemetry.isOpen() && CSV_INTERVAL_SEC > 0 &&
+        millis() - lastCsvRowMs >= (unsigned long)CSV_INTERVAL_SEC * 1000UL) {
+        writeCsvRow();
+        lastCsvRowMs = millis();
+    }
+
     // === Этап 4 (C2): публикация снимка статуса для другого ядра ===
     // В конце каждого update() статус ЦЕЛИКОМ копируется в «задний» буфер
     // (вне мьютекса — копирование небыстрое), затем указатель «переднего»
@@ -815,12 +825,23 @@ String procName = getProcessName();
                  + "  reklapTime: " + String(cfg.reklapTime) + "min");
     }
     // ============================
+
+    // === Этап 6 (С44): открываем CSV-телеметрию нового прогона ===
+    // Файл /data/run_<DIST|RECT>_<дата>.csv создаётся ДО первого этапа,
+    // чтобы строка первого этапа (WATER_TEST) уже попала в файл. Если SD
+    // недоступна — телеметрия не пишется, процесс идёт как шёл.
+    telemetry.beginProcess(getProcessName());
+
     changeStage(Stage::WATER_TEST);
     return true;
 }
 
 bool ProcessEngine::stopCurrentProcess() {
     if (!processRunning) return false;
+    // === Этап 6 (С44): закрываем CSV до смены этапа. Этот путь — только
+    // отмена на ТЕСТЕ ВОДЫ (DIALOG_NO): строка финала не нужна, файл закрываем
+    // идемпотентно (если CSV уже закрыт — no-op).
+    telemetry.endProcess();
     processRunning = false;
     activeProcess = PROCESS_NONE;
     configManager->stopProcess();
@@ -830,6 +851,9 @@ bool ProcessEngine::stopCurrentProcess() {
 
 void ProcessEngine::emergencyStop() {
     emergencyState = true;
+    // === Этап 6 (С44): закрываем CSV на прямом аварийном пути (без ФИНИША).
+    // Идемпотентно: если авария ушла через FINISHING_WORK, файл уже закрыт там.
+    telemetry.endProcess();
     processRunning = false;
     outputManager->emergencyStop();
     // === ЛОГИРОВАНИЕ ===
@@ -2025,6 +2049,48 @@ void ProcessEngine::logSnapshot() {
     logger.log(s);  // SDLogger сам добавит «[дата время]» и продублирует в Serial
 }
 
+// ==================== Этап 6 (С44): СТРОКА CSV-ТЕЛЕМЕТРИИ ====================
+// Собирает значения из ТЕХ ЖЕ источников, что и logSnapshot() (адаптер
+// датчиков, члены движка, геттеры выходов) и передаёт их TelemetryLogger.
+// Формат строки и колонок знает только TelemetryLogger — единый источник
+// правды, чтобы заголовок файла и данные не разъехались при будущих правках.
+// Метод только наблюдает — на логику процесса не влияет.
+void ProcessEngine::writeCsvRow() {
+    const SensorData& data = sensorAdapter->getData();
+
+    TelemetrySample s;
+    s.tSec  = currentStatus.processTimeSec;
+    s.stage = currentStatus.stageName;
+
+    // Температуры — валидность решает адаптер (датчик не отвечает -> пустая клетка)
+    s.tTank = data.tank.value;  s.tankValid = data.isTankValid();
+    s.tTsar = data.tsar.value;  s.tsarValid = data.isTsarValid();
+    s.tTsa  = data.tsa.value;   s.tsaValid  = data.isTsaValid();
+    s.tAqua = data.aqua.value;  s.aquaValid = data.isAquaValid();
+
+    // Крепость в струе (появляется, когда куб/царга прогрелись выше 78.5C)
+    s.strength      = currentStatus.currentStrength;
+    s.strengthValid = currentStatus.strengthOutValid;
+    // Давление в мм рт.ст. — тот же пересчёт, что в logSnapshot()
+    s.pressureMm    = data.pressure * 0.75006f;
+    s.pressureValid = data.isBmeValid();
+
+    // Скорости (мл/ч) и объёмы (л) — члены движка, как в logSnapshot():
+    // всегда свежие независимо от порядка обновления копии статуса
+    s.speedBody  = currentStatus.bodySpeed;
+    s.speedHeads = currentStatus.headsSpeed;
+    s.volHeads   = headsVolDone / 1000.0f;
+    s.volBody    = bodyVolDone / 1000.0f;
+
+    // Состояния выходов — существующие геттеры OutputManager (чтение пинов)
+    s.waterOpen     = outputManager->isWaterValveOpen();
+    s.heaterOn      = outputManager->isHeaterOn();
+    s.headValveOpen = outputManager->isHeadValveOpen();
+    s.bodyValveOpen = outputManager->isBodyValveOpen();
+
+    telemetry.writeRow(s);
+}
+
 // ==================== DISPLAY ====================
 
 void ProcessEngine::changeStage(Stage newStage) {
@@ -2046,6 +2112,22 @@ void ProcessEngine::changeStage(Stage newStage) {
     // снимков перезапускается, чтобы после перехода не было дублей ===
     logSnapshot();
     lastSnapshotMs = millis();
+    
+    // === Этап 6 (С44): строка CSV при смене этапа ===
+    // Гвард processRunning: stopCurrentProcess()/emergencyStop() сбрасывают
+    // флаг ДО changeStage(IDLE) — в IDLE строка не пишется.
+    if (processRunning && telemetry.isOpen()) {
+        writeCsvRow();
+        lastCsvRowMs = millis();
+        // Переход в FINISHING_WORK = конец активной части перегонки (решение
+        // автора: телеметрия закрывается В НАЧАЛЕ ФИНИША — охлаждение в CSV не
+        // пишется). Сюда сходят ВСЕ пути: штатный финал, СТОП и авария TSA/
+        // VREAC (ProcessEngine.cpp:694-699, 256-280, 1152, 1222, 1879) — одна
+        // точка закрытия. Отчёт по файлу строится в шаге 6.2.
+        if (newStage == Stage::FINISHING_WORK) {
+            telemetry.endProcess();
+        }
+    }
     
     // === ИНИЦИАЛИЗАЦИЯ МЕНЮ ПРИ ПЕРЕХОДЕ НА НОВЫЕ ЭТАПЫ ===
     if (newStage == Stage::VALVE_CAL && valveCalMenu) {

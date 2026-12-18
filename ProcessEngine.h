@@ -6,7 +6,8 @@
 #include "ProcessCommon.h"
 #include "preferences.h"
 #include "ValveCalMenu.h"
-#include "SetPwAsMenu.h"  
+#include "SetPwAsMenu.h"
+#include "TelemetryLogger.h"   // Этап 6 (С44): CSV-телеметрия для отчёта о перегонке
 enum class TestType { NONE, HEAD, BODY };
 
 struct TestStatus {
@@ -177,6 +178,15 @@ private:
     // чтобы сразу после перехода не появился дублирующий периодический снимок.
     unsigned long lastSnapshotMs = 0;
     void logSnapshot();   // Собирает строку снимка и пишет её в SD-лог (и Serial)
+    
+    // === Этап 6 (С44): CSV-телеметрия прогона для отчёта с графиками ===
+    // TelemetryLogger во время процесса пишет /data/run_<DIST|RECT>_<дата>.csv
+    // (строка раз в CSV_INTERVAL_SEC сек + при каждой смене этапа). По файлу
+    // строится HTML-отчёт (шаг 6.2). Только наблюдение и запись — на логику
+    // процесса не влияет; если SD недоступна, телеметрия просто не пишется.
+    TelemetryLogger telemetry;         // CSV-писатель (владелец — движок)
+    unsigned long lastCsvRowMs = 0;    // millis() последней строки CSV
+    void writeCsvRow();                // Собирает значения и передаёт в telemetry
     
     // Переменные для метода Шпора
     float bodyOpenCor = 0.0f;      // Скорректированное время открытия клапана тела (СЕКУНДЫ × koff)
