@@ -66,6 +66,18 @@ void OutputManager::resetEmergency() {
 void OutputManager::setHeater(bool enable, bool fullPower) {
     if (emergencyState && enable) return; // Блокировка включения при аварии
 
+    // === Л2 (С43): логируем фактическое изменение состояния ТЭНа ===
+    // setHeater вызывается КАЖДЫЙ цикл update() на этапах (РАЗГОН и др.) с теми
+    // же аргументами — без проверки «а изменилось ли что-то» лог заспамился бы
+    // сотнями одинаковых строк в минуту. Запоминаем состояние ДО переключения,
+    // после переключения сравниваем и пишем в лог только реальные изменения:
+    // «ТЭН: ВКЛ (полная мощность)» / «ТЭН: ВКЛ (рабочая мощность)» /
+    // «ТЭН: ПОЛНАЯ -> РАБОЧАЯ мощность» / «ТЭН: РАБОЧАЯ -> ПОЛНАЯ мощность» /
+    // «ТЭН: ВЫКЛ». Канал 2 (heaterPin2, «разгонный») включён только при полной
+    // мощности — по нему отличаем режимы.
+    bool wasOn   = heaterPin1.read() || heaterPin2.read();
+    bool wasFull = heaterPin2.read();
+
     if (enable) {
         // Включаем Контактор
         contactor.write(true);
@@ -82,6 +94,17 @@ void OutputManager::setHeater(bool enable, bool fullPower) {
         contactor.write(false);
         heaterPin1.write(false);
         heaterPin2.write(false);
+    }
+
+    // === Л2 (С43): сравниваем состояние ПОСЛЕ переключения и логируем изменение ===
+    bool isOn   = heaterPin1.read() || heaterPin2.read();
+    bool isFull = heaterPin2.read();
+    if (!wasOn && isOn) {
+        logger.log(fullPower ? "ТЭН: ВКЛ (полная мощность)" : "ТЭН: ВКЛ (рабочая мощность)");
+    } else if (wasOn && isOn && isFull != wasFull) {
+        logger.log(wasFull ? "ТЭН: ПОЛНАЯ -> РАБОЧАЯ мощность" : "ТЭН: РАБОЧАЯ -> ПОЛНАЯ мощность");
+    } else if (wasOn && !isOn) {
+        logger.log("ТЭН: ВЫКЛ");
     }
 }
 
@@ -100,11 +123,22 @@ void OutputManager::setHeaterPowerOff() {
 
 void OutputManager::openWaterValve() {
     if (emergencyState) return;
-    valveWater.write(true);
+    // === Л2 (С43): логируем только РЕАЛЬНОЕ открытие ===
+    // Вода открывается при старте многих этапов; без проверки состояния
+    // в лог попадали бы повторные «ВОДА: ОТКРЫТА» на каждом этапе.
+    if (!valveWater.read()) {
+        valveWater.write(true);
+        logger.log("ВОДА: ОТКРЫТА");
+    }
 }
 
 void OutputManager::closeWaterValve() {
-    valveWater.write(false);
+    // === Л2 (С43): лог только при фактическом закрытии (см. openWaterValve) ===
+    // Закрытие намеренно БЕЗ гварда аварии — закрывать воду можно всегда.
+    if (valveWater.read()) {
+        valveWater.write(false);
+        logger.log("ВОДА: ЗАКРЫТА");
+    }
 }
 
 void OutputManager::openHeadValve() {

@@ -170,6 +170,13 @@ private:
     unsigned long teloRefTimerStart = 0;
     int teloLastOpenMs = -1;
     int teloLastCloseMs = -1;
+
+    // === Л1 (Сессия 43): снимок температур в SD-лог ===
+    // lastSnapshotMs — millis() последней записи «СНИМОК:». Период задаёт
+    // SNAPSHOT_LOG_INTERVAL_SEC (config.h). Сбрасывается при смене этапа,
+    // чтобы сразу после перехода не появился дублирующий периодический снимок.
+    unsigned long lastSnapshotMs = 0;
+    void logSnapshot();   // Собирает строку снимка и пишет её в SD-лог (и Serial)
     
     // Переменные для метода Шпора
     float bodyOpenCor = 0.0f;      // Скорректированное время открытия клапана тела (СЕКУНДЫ × koff)

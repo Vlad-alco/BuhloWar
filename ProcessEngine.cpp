@@ -174,6 +174,17 @@ if (!SensorManager::getInstance()->isCalibrating(idx) && currentStatus.webCalibS
         currentStatus.stageTimeSec = (millis() - stageStartTime) / 1000;
     }
 
+    // === Л1 (С43): периодический снимок температур в SD-лог ===
+    // Только пока идёт процесс (в IDLE — тишина). Период — SNAPSHOT_LOG_INTERVAL_SEC
+    // (config.h). Сама строка собирается в logSnapshot(); это только наблюдение —
+    // на логику процесса не влияет. Математика на unsigned long: безопасна при
+    // переполнении millis() (~49 суток).
+    if (processRunning && SNAPSHOT_LOG_INTERVAL_SEC > 0 &&
+        millis() - lastSnapshotMs >= (unsigned long)SNAPSHOT_LOG_INTERVAL_SEC * 1000UL) {
+        logSnapshot();
+        lastSnapshotMs = millis();
+    }
+
     // === Этап 4 (C2): публикация снимка статуса для другого ядра ===
     // В конце каждого update() статус ЦЕЛИКОМ копируется в «задний» буфер
     // (вне мьютекса — копирование небыстрое), затем указатель «переднего»
@@ -1957,6 +1968,63 @@ void ProcessEngine::handleFinishingWork() {
     }
 }
 
+// ==================== Л1 (С43): СНИМОК ТЕМПЕРАТУР В SD-ЛОГ ====================
+
+// Что это: строка вида
+//   СНИМОК [TELO]: КУБ 92.4 ЦАРГА 78.25 TSA 45.1 ВОДА 22.4 ОТБОР 91.3% СКОР 648 мл/ч ГОЛ 0.15 л ТЕЛО 2.10 л P 745
+// Зачем: раньше температуры попадали в /system.log только внутри разовых событий
+// (старт этапа, залёт TSAR), и по логу нельзя было понять, ПОЧЕМУ снизилась
+// скорость отбора. Снимок даёт рядом с каждым событием полную картину.
+// Когда пишется: 1) при каждой смене этапа (changeStage) и 2) раз в
+// SNAPSHOT_LOG_INTERVAL_SEC секунд во время процесса (update).
+// Важно: функция ТОЛЬКО наблюдает и пишет в лог — на логику процесса не влияет.
+// Невалидное значение (датчик не отвечает, крепость ещё не определена) → «--».
+// Скорости/объёмы прошивка считает только на РЕКТ (ГОЛОВЫ/ТЕЛО) — на ДИСТ будет
+// «--»/«0.00 л» (интегратора объёма в ДИСТ нет ни в прошивке, ни в вебе).
+void ProcessEngine::logSnapshot() {
+    const SensorData& data = sensorAdapter->getData();
+
+    String s = "СНИМОК [" + currentStatus.stageName + "]: КУБ ";
+    s += (data.isTankValid() ? String(data.tank.value, 1) : String("--"));
+    s += " ЦАРГА ";
+    // ЦАРГА — 2 знака после запятой: разбор «залёта» (Delta breach) идёт по сотым градуса
+    s += (data.isTsarValid() ? String(data.tsar.value, 2) : String("--"));
+    s += " TSA ";
+    s += (data.isTsaValid() ? String(data.tsa.value, 1) : String("--"));
+    s += " ВОДА ";
+    s += (data.isAquaValid() ? String(data.aqua.value, 1) : String("--"));
+
+    // Крепость в струе (появляется, когда куб/царга прогрелись выше 78.5C)
+    if (currentStatus.strengthOutValid) {
+        s += " ОТБОР " + String(currentStatus.currentStrength, 1) + "%";
+    } else {
+        s += " ОТБОР --";
+    }
+
+    // Скорость отбора: на ТЕЛО считается скорость тела, на ГОЛОВЫ — скорость голов
+    if (currentStatus.bodySpeed > 0.5f) {
+        s += " СКОР " + String(currentStatus.bodySpeed, 0) + " мл/ч";
+    } else if (currentStatus.headsSpeed > 0.5f) {
+        s += " СКОР " + String(currentStatus.headsSpeed, 0) + " мл/ч";
+    } else {
+        s += " СКОР --";
+    }
+
+    // Объёмы нарастающим итогом (в литрах) — берём ЧЛЕНЫ движка, а не копию
+    // статуса: они всегда свежие независимо от порядка обновления статус-копии
+    s += " ГОЛ " + String(headsVolDone / 1000.0f, 2) + " л";
+    s += " ТЕЛО " + String(bodyVolDone / 1000.0f, 2) + " л";
+
+    // Атмосферное давление (мм рт.ст.) — от него зависят поправки ТЕЛО/МИДТЕРМ
+    if (data.isBmeValid()) {
+        s += " P " + String(data.pressure * 0.75006f, 0);
+    } else {
+        s += " P --";
+    }
+
+    logger.log(s);  // SDLogger сам добавит «[дата время]» и продублирует в Serial
+}
+
 // ==================== DISPLAY ====================
 
 void ProcessEngine::changeStage(Stage newStage) {
@@ -1974,6 +2042,10 @@ void ProcessEngine::changeStage(Stage newStage) {
     Serial.println(getStageName(newStage)); 
     // === ЛОГИРОВАНИЕ ===
   logger.log(String("Stage change: ") + getStageName(newStage));
+    // === Л1 (С43): снимок сразу при смене этапа; таймер периодических
+    // снимков перезапускается, чтобы после перехода не было дублей ===
+    logSnapshot();
+    lastSnapshotMs = millis();
     
     // === ИНИЦИАЛИЗАЦИЯ МЕНЮ ПРИ ПЕРЕХОДЕ НА НОВЫЕ ЭТАПЫ ===
     if (newStage == Stage::VALVE_CAL && valveCalMenu) {
