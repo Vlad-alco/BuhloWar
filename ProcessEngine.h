@@ -8,6 +8,7 @@
 #include "ValveCalMenu.h"
 #include "SetPwAsMenu.h"
 #include "TelemetryLogger.h"   // Этап 6 (С44): CSV-телеметрия для отчёта о перегонке
+#include "ReportGenerator.h"   // Этап 6 (С44-2): генератор HTML-отчёта из CSV
 enum class TestType { NONE, HEAD, BODY };
 
 struct TestStatus {
@@ -187,6 +188,7 @@ private:
     TelemetryLogger telemetry;         // CSV-писатель (владелец — движок)
     unsigned long lastCsvRowMs = 0;    // millis() последней строки CSV
     void writeCsvRow();                // Собирает значения и передаёт в telemetry
+    ReportGenerator reportGen;         // Шаг 6.2 (С44-2): строит /report/report_*.html из CSV
     
     // Переменные для метода Шпора
     float bodyOpenCor = 0.0f;      // Скорректированное время открытия клапана тела (СЕКУНДЫ × koff)

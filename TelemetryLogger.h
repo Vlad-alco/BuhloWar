@@ -71,6 +71,9 @@ public:
 
     bool isOpen() const { return open; }        // Идёт ли запись текущего прогона
     const String& fileName() const { return csvName; }  // Имя файла без папки
+    // Полный путь текущего/последнего CSV ("/data/run_...csv") — вход для
+    // генератора отчёта (шаг 6.2). После endProcess путь сохраняется.
+    const String& filePath() const { return csvPath; }
 
 private:
     bool open = false;                 // Открыт ли файл текущего прогона
