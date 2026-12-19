@@ -3636,13 +3636,31 @@
                 let h=currentData.cfg?(currentData.cfg.headsManualMl||0):0;
                 let hNote=(currentData.cfg&&currentData.cfg.headsTypeKSS)?'<span style="color:#b9c6d2;">метод KSS — не используется</span>':'';
                 const hBtn='style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.18);color:#fff;border-radius:4px;padding:1px 10px;font-size:13px;cursor:pointer;font-family:inherit;"';
-                document.getElementById('dialog-text').innerHTML='<div style="text-align:left;"><p style="margin-bottom:6px;">Текущие настройки процесса:</p><p style="font-weight:700;color:#fff;">Мощность: <span style="color:var(--neon-amber);">'+p+' W</span></p><p style="font-weight:700;color:#fff;margin-bottom:6px;">Объём АС: <span style="color:var(--neon-amber);">'+v+' ml</span></p><div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;flex-wrap:wrap;"><span style="font-weight:700;color:#fff;">Головы: <span style="color:var(--neon-amber);">'+h+' ml</span></span><button onclick="adjCfg(\'headsManualMl\',-50)" '+hBtn+'>&minus;</button><button onclick="adjCfg(\'headsManualMl\',50)" '+hBtn+'>+</button><span style="font-size:10px;color:#4a5568;">0 = авто (10% от АС) '+hNote+'</span></div><p style="font-size:10px;color:#4a5568;margin-top:8px;">Если значения неверны, нажмите "ОТМЕНА", измените в Настройках и нажмите "ДАЛЕЕ" в шапке.</p></div>';
+                // С46: Мощность и Объём АС тоже редактируемые (шаг 100 — как в Настройках
+                // и в LCD-меню SET PW & AS). Оба поля автосохраняемые: adjCfg сразу шлёт
+                // POST /api/settings, прошивка читает cfg живьём, поэтому новые мощность
+                // и объём АС действуют с этапа ГОЛОВЫ (скорости пересчитываются каждый
+                // цикл, цели объёмов считаются из cfg.asVolume). Диапазоны клампятся
+                // cfgRanges: power 100..7000, asVolume 1000..10000.
+                document.getElementById('dialog-text').innerHTML='<div style="text-align:left;"><p style="margin-bottom:6px;">Текущие настройки процесса:</p><div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;flex-wrap:wrap;"><span style="font-weight:700;color:#fff;">Мощность: <span style="color:var(--neon-amber);" id="dlg-pow-v">'+p+' W</span></span><button onclick="adjCfg(\'power\',-100);updDlgVals()" '+hBtn+'>&minus;</button><button onclick="adjCfg(\'power\',100);updDlgVals()" '+hBtn+'>+</button></div><div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;flex-wrap:wrap;"><span style="font-weight:700;color:#fff;">Объём АС: <span style="color:var(--neon-amber);" id="dlg-as-v">'+v+' ml</span></span><button onclick="adjCfg(\'asVolume\',-100);updDlgVals()" '+hBtn+'>&minus;</button><button onclick="adjCfg(\'asVolume\',100);updDlgVals()" '+hBtn+'>+</button></div><div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;flex-wrap:wrap;"><span style="font-weight:700;color:#fff;">Головы: <span style="color:var(--neon-amber);" id="dlg-heads-v">'+h+' ml</span></span><button onclick="adjCfg(\'headsManualMl\',-50);updDlgVals()" '+hBtn+'>&minus;</button><button onclick="adjCfg(\'headsManualMl\',50);updDlgVals()" '+hBtn+'>+</button><span style="font-size:10px;color:#4a5568;">0 = авто (10% от АС) '+hNote+'</span></div><p style="font-size:10px;color:#4a5568;margin-top:8px;">Правка мощности, объёма АС и голов сохраняется сразу. Остальные настройки — страница НАСТРОЙКИ.</p></div>';
                 document.getElementById('dialog-buttons').innerHTML='<button onclick="closeSetPwAsPanel()" class="dialog-btn dialog-btn-gray">ОТМЕНА</button><button onclick="sendCommand(\'NEXT_STAGE\')" class="dialog-btn dialog-btn-green">ДАЛЕЕ</button>';
             }else{dPanel.style.display='none';}
         }
 
         function closeDialogPanel(){document.getElementById('dialog-panel').style.display='none';nextConfirmOpen=false;}
         function closeSetPwAsPanel(){document.getElementById('dialog-panel').style.display='none';userClosedSetPwAs=true;}
+
+        // === С46: мгновенное обновление цифр в диалоге НАСТРОЙКА ПАРАМЕТРОВ ===
+        // adjCfg меняет currentData.cfg и шлёт POST /api/settings, но сам диалог
+        // перерисовывается опросом статуса раз в 1 с — helper обновляет значения
+        // сразу после нажатия ±, чтобы оператор видел каждый шаг. Спаны живут
+        // только пока диалог открыт, поэтому каждый элемент проверяется на null.
+        function updDlgVals(){
+            if(!currentData.cfg)return;
+            const p=document.getElementById('dlg-pow-v');if(p)p.textContent=currentData.cfg.power+' W';
+            const v=document.getElementById('dlg-as-v');if(v)v.textContent=currentData.cfg.asVolume+' ml';
+            const h=document.getElementById('dlg-heads-v');if(h)h.textContent=(currentData.cfg.headsManualMl||0)+' ml';
+        }
         function closeAlertPanel(){document.getElementById('alert-panel').style.display='none';}
         function sendDialog(resp){sendCommand(resp);closeDialogPanel();}
 
