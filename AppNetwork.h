@@ -113,6 +113,9 @@ private:
     void handleSaveProfile();
     void handleListProfiles();
     void handleLoadProfile();
+    // С45-2 (Этап 6 шаг 6.3): отчёты о перегонках
+    void handleApiReports();   // GET /api/reports — список report_*.html с SD в JSON
+    void handleReportFile();   // GET /report?name=... — отдача одного отчёта с SD
     String buildCfgJson();
     String transliterate(String input); // транслитерация для имени файла
 

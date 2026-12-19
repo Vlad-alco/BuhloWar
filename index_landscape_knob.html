@@ -2000,12 +2000,16 @@
         <div class="logs-overlay-head">
             <span class="logs-overlay-title">Логи</span>
             <span style="flex:1;"></span>
+            <!-- С45-2 (Этап 6 шаг 6.3): отчёты о перегонках — список в этой же панели -->
+            <button class="logs-full-btn" onclick="openReportsView()">ОТЧЁТ</button>
             <button class="logs-full-btn" onclick="cloudMode ? window.open(cloudApiUrl + '/?logs=1') : window.open('/api/logs')">ПОЛНЫЙ ЛОГ</button>
             <button class="logs-overlay-close" onclick="toggleLogsPanel(false)">&#x2715;</button>
         </div>
         <div id="log-console" class="log-console logs-console-full">
             <div class="log-empty">Ожидание логов...</div>
         </div>
+        <!-- С45-2: панель списка отчётов — в том же оверлее, показывается вместо логов -->
+        <div id="reports-panel" class="log-console logs-console-full" style="display:none;overflow-y:auto;"></div>
     </div>
 
     <div id="dialog-panel" class="dialog-panel">
@@ -2579,9 +2583,84 @@
             const open=(typeof force==='boolean')?force:!p.classList.contains('open');
             p.classList.toggle('open',open);
             if(b)b.classList.toggle('on',open);
+            closeReportsView();   // С45-2: ЛОГИ всегда открывает логи; вид «ОТЧЁТ» сбрасывается
             if(open)renderLogConsole();
         }
         window.toggleLogsPanel=toggleLogsPanel;
+
+        // === С45-2 (Этап 6 шаг 6.3): ОТЧЁТ — список отчётов о перегонках ===
+        // Кнопка в шапке панели ЛОГИ. Получает список report_*.html с SD
+        // (/api/reports), клик по строке открывает отчёт в новой вкладке
+        // (/report?name=...). Вид «ОТЧЁТ» живёт в той же панели: логи скрываются,
+        // список показывается; toggleLogsPanel и «НАЗАД К ЛОГАМ» сбрасывают вид.
+        function reportsViewHidden(){
+            const rep=document.getElementById('reports-panel');
+            return !rep || rep.style.display==='none';
+        }
+        function closeReportsView(){
+            const rep=document.getElementById('reports-panel'),con=document.getElementById('log-console');
+            if(rep)rep.style.display='none';
+            if(con)con.style.display='';
+        }
+        function reportUrlBase(){
+            return (typeof cloudMode!=='undefined'&&cloudMode&&typeof cloudApiUrl!=='undefined'&&cloudApiUrl)?cloudApiUrl:'';
+        }
+        // Имя вида report_RECT_20261218_1153.html -> «Ректификация · 18.12.2026 11:53».
+        // Часы не были синхронизированы (в имени секунды от включения) — имя как есть.
+        function prettyReportName(nm){
+            const m=/^report_([A-Za-z]+)_(\d{8})_(\d{4})\.html$/.exec(nm||'');
+            if(m){
+                const proc=m[1]==='RECT'?'Ректификация':(m[1]==='DIST'?'Дистилляция':m[1]);
+                const dd=m[2].slice(6,8)+'.'+m[2].slice(4,6)+'.'+m[2].slice(0,4);
+                return proc+' \u00B7 '+dd+' '+m[3].slice(0,2)+':'+m[3].slice(2);
+            }
+            return String(nm||'').replace(/\.html$/,'');
+        }
+        function fmtReportSize(s){
+            s=+s||0;
+            return s<1024 ? s+' Б' : (s/1024).toFixed(0)+' КБ';
+        }
+        function openReportsView(){
+            const rep=document.getElementById('reports-panel'),con=document.getElementById('log-console');
+            if(!rep||!con)return;
+            con.style.display='none';
+            rep.style.display='block';
+            rep.innerHTML='<div class="log-empty">Загрузка списка отчётов...</div>';
+            fetch(reportUrlBase()+'/api/reports').then(r=>r.json()).then(d=>{
+                if(reportsViewHidden())return;   // панель успели закрыть, пока шёл запрос
+                const list=(d&&d.reports)?d.reports.slice():[];
+                // Новейшие сверху по ключу даты из имени (ГГГГММДД_ЧЧММ). Имена БЕЗ
+                // даты (часы не были синхронизированы — секунды от включения) идут
+                // в конец: пустой ключ всегда меньше датированного при убывании.
+                list.sort((a,b)=>{
+                    const ka=(String(a.n||'').match(/(\d{8}_\d{4})/)||['',''])[1];
+                    const kb=(String(b.n||'').match(/(\d{8}_\d{4})/)||['',''])[1];
+                    return kb.localeCompare(ka);
+                });
+                if(!list.length){
+                    rep.innerHTML='<div class="log-empty">Отчётов пока нет.<br>Отчёт создаётся автоматически в начале ФИНИША каждого процесса и хранится на SD в папке /report (не больше 10 последних).</div>';
+                    return;
+                }
+                let html='<div style="display:flex;flex-direction:column;gap:6px;padding:10px;">';
+                list.forEach(r=>{
+                    const nm=String(r.n||'');
+                    html+='<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;border:1px solid #3a3f4b;border-radius:8px;cursor:pointer;" onclick="openReportFile(\''+encodeURIComponent(nm)+'\')">'
+                         +'<span style="font-size:13px;">'+prettyReportName(nm)+'</span>'
+                         +'<span style="font-size:11px;color:#9aa0a6;white-space:nowrap;">'+fmtReportSize(r.s)+'</span>'
+                         +'</div>';
+                });
+                html+='</div><div style="padding:0 10px 12px;"><button class="logs-full-btn" onclick="closeReportsView()">НАЗАД К ЛОГАМ</button></div>';
+                rep.innerHTML=html;
+            }).catch(()=>{
+                if(!reportsViewHidden())rep.innerHTML='<div class="log-empty">Не удалось получить список отчётов.</div>';
+            });
+        }
+        function openReportFile(enc){
+            window.open(reportUrlBase()+'/report?name='+enc);
+        }
+        window.closeReportsView=closeReportsView;
+        window.openReportsView=openReportsView;
+        window.openReportFile=openReportFile;
 
         // === Сессия 36: обогащение логов (утверждённые пункты 1–6) ===
         // 1) цветовая разметка строк прошивки; 2) клиентские события смены этапа

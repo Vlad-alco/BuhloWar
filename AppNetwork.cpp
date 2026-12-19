@@ -88,6 +88,13 @@ void AppNetwork::startWebServerEarly() {
         server->send(200, "text/plain; charset=utf-8", logContent);
     });
 
+    // С45-2 (Этап 6 шаг 6.3): отчёты о перегонках — список и отдача файлов с SD.
+    // Регистрируются ДО serveStatic("/"), как остальные /api/* — WebServer
+    // перебирает обработчики в порядке регистрации, и статика с корнем "/"
+    // не должна перехватить эти адреса.
+    server->on("/api/reports", HTTP_GET, [this]() { handleApiReports(); });
+    server->on("/report", HTTP_GET, [this]() { handleReportFile(); });
+
     // Главная страница
     // sdMutex НЕ используется: serveStatic() (строка ниже) тоже читает SD
     // без мьютекса и работает стабильно. Мьютекс нужен только для записи
@@ -1611,6 +1618,100 @@ void AppNetwork::handleListProfiles() {
     profilesDir.close();
     json += "]}";
     server->send(200, "application/json", json);
+}
+
+// === С45-2 (Этап 6 шаг 6.3): СПИСОК ОТЧЁТОВ о перегонках ===
+// GET /api/reports -> {"reports":[{"n":"report_RECT_20261218_1153.html","s":54321},...]}
+// n — имя файла на SD (папка /report), s — размер в байтах.
+// Дату и процесс веб-страница разбирает из имени (шаг 6.1 даёт имена
+// report_<DIST|RECT>_ГГГГММДД_ЧЧММ.html; если часы не были синхронизированы —
+// вместо даты секунды от включения, тогда веб покажет имя как есть).
+// Папку /report создаёт TelemetryLogger::beginProcess на старте процесса;
+// если процесса ещё не было — папки нет, отвечаем пустым списком (не ошибкой).
+void AppNetwork::handleApiReports() {
+    String json = "{\"reports\":[";
+
+    SDScopeLock lock;
+    if (!lock.locked) {
+        server->send(503, "application/json", "{\"error\":\"SD busy\"}");
+        return;
+    }
+
+    File dir = SD.open("/report");
+    if (!dir || !dir.isDirectory()) {
+        json += "]}";
+        server->send(200, "application/json", json);
+        return;
+    }
+
+    // Лимит: ротация телеметрии держит CSV_KEEP_SESSIONS=10 последних прогонов
+    // (каждому соответствует один отчёт). 30 — запас на нештатные случаи
+    // (ручные копии на SD), чтобы «мусорная» папка не раздувала ответ.
+    const int MAX_REPORTS = 30;
+    bool first = true;
+    int count = 0;
+    for (File f = dir.openNextFile(); f && count < MAX_REPORTS; f = dir.openNextFile()) {
+        String name = String(f.name());
+        // Отдаём только свои файлы отчётов: префикс report_ и суффикс .html
+        if (!f.isDirectory() && name.startsWith("report_") && name.endsWith(".html")) {
+            if (!first) json += ",";
+            first = false;
+            count++;
+            json += "{\"n\":\"" + name + "\",\"s\":" + String(f.size()) + "}";
+        }
+        f.close();
+    }
+    dir.close();
+    json += "]}";
+    server->send(200, "application/json", json);
+}
+
+// === С45-2 (Этап 6 шаг 6.3): ОТДАЧА ОДНОГО ОТЧЁТА ===
+// GET /report?name=report_RECT_20261218_1153.html -> содержимое файла с SD.
+// Защита от выхода за пределы папки (path traversal): имя обязано иметь вид
+// report_*.html и состоять ТОЛЬКО из букв/цифр/подчёркивания/точки — «..»,
+// слэши и прочие символы отсекаются, путь всегда строится как "/report/"+имя.
+// Открытие файла — с коротким retry как у главной страницы (строка / выше):
+// SD может быть занята записью лога, повтор через 10 мк помогает.
+// Само ЧТЕНИЕ без мьютекса — так же, как serveStatic("/"): чтение с SD
+// потокобезопасно на уровне библиотеки, а держать мьютекс на 1-2 секунды
+// стриминга нельзя — встанут записи лога и телеметрии.
+void AppNetwork::handleReportFile() {
+    if (!server->hasArg("name")) {
+        server->send(400, "text/plain; charset=utf-8", "Missing name");
+        return;
+    }
+    String name = server->arg("name");
+
+    bool okShape = (name.length() >= 12) && (name.length() <= 80)
+                   && name.startsWith("report_") && name.endsWith(".html");
+    for (unsigned int i = 0; i < name.length() && okShape; i++) {
+        char c = name.charAt(i);
+        if (!(isalnum((unsigned char)c) || c == '_' || c == '.')) okShape = false;
+    }
+    // «..» внутри имени не остаётся даже теоретически (точка разрешена,
+    // поэтому проверяем явно) — на случай обхода через "report_.._.html".
+    if (!okShape || name.indexOf("..") >= 0) {
+        server->send(400, "text/plain; charset=utf-8", "Bad name");
+        return;
+    }
+
+    String path = "/report/" + name;
+    File file;
+    for (int retry = 0; retry < 3; retry++) {
+        file = SD.open(path, "r");
+        if (file) break;
+        delay(10);
+    }
+    if (!file) {
+        server->send(404, "text/plain; charset=utf-8", "Report Not Found");
+        return;
+    }
+    // charset=utf-8 в типе — то же решение, что для /api/logs (С41): отчёт
+    // открывается как отдельный документ, но у него есть свой <meta charset>,
+    // заголовок — дополнительная страховка от «кракозябр».
+    server->streamFile(file, "text/html; charset=utf-8");
+    file.close();
 }
 
 void AppNetwork::handleLoadProfile() {
