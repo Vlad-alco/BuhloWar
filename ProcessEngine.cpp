@@ -1785,6 +1785,23 @@ void ProcessEngine::handleTelo() {
             
             // ПРОВЕРКА ТАЙМЕРА: Прошло ли достаточно времени с прошлого снижения?
             if (millis() - lastShporaAdjustTime >= cfg.shporaStabMs) {
+                // === Л-1а (С49, «да» автора): проверка ДО применения снижения ===
+                // Если НОВАЯ фактическая скорость (база × speedBodyCorr) уйдёт ниже
+                // минимума (cfg.minBodySpeed — фактические мл/ч, см. Л-2 ниже),
+                // финишим СРАЗУ, без применения снижения: в лог не попадает строка
+                // снижения, после которой система тут же финишировала бы по минимуму
+                // (прежде было «снизила и сразу финиш» — строка вводила в заблуждение).
+                float nextBaseSpeed = speedShpora / cfg.shporaCorr;
+                float nextActualSpeed = nextBaseSpeed * (cfg.speedBodyCorr / 100.0f);
+                if (nextActualSpeed < (float)cfg.minBodySpeed) {
+                    logger.log("TELO: Next reduction would drop actual speed to " + String(nextActualSpeed, 0)
+                             + " ml/h (min " + String((float)cfg.minBodySpeed, 0) + ")! Finishing without reduction.");
+                    Serial.println("[TELO] Next reduction below min speed! Finishing TELO.");
+                    finishTelo(cfg);
+                    return;
+                }
+                // ================================================================
+                
                 bodyOpenCor /= cfg.shporaCorr;
                 speedShpora /= cfg.shporaCorr;
                 shporaReductionCount++;
@@ -1802,7 +1819,10 @@ void ProcessEngine::handleTelo() {
                 
                 logger.log("TELO: Delta breach! TSAR=" + String(data.tsar.value, 2) + "C > threshold=" + String(threshold, 2) + 
                            "C (rtsarM=" + String(rtsarM, 2) + " + delta=" + String(cfg.delta, 2) + " + corr=" + String(pressureCorrection, 2) + ")");
-                logger.log("TELO: Speed " + String(speedShpora * cfg.shporaCorr, 1) + " -> " + String(speedShpora, 1) + 
+                // Л-2 (С49): в логе — ФАКТИЧЕСКАЯ скорость (база × speedBodyCorr),
+                // как её показывают СНИМК и веб. При коррекции 100% вывод совпадает
+                // с прежним (база = фактическая).
+                logger.log("TELO: Speed " + String(speedShpora * cfg.shporaCorr * cfg.speedBodyCorr / 100.0f, 1) + " -> " + String(speedShpora * cfg.speedBodyCorr / 100.0f, 1) + 
                            " ml/h (reduction #" + String(shporaReductionCount) + ", time: " + String(hours) + "h " + String(mins) + "m)");
                 // ========================================================
             }
@@ -1821,9 +1841,17 @@ void ProcessEngine::handleTelo() {
         }
 
         // === ПРОВЕРКА МИНИМАЛЬНОЙ СКОРОСТИ ===
+        // Л-2 (С49, «да» автора): порог cfg.minBodySpeed — это ФАКТИЧЕСКАЯ скорость
+        // отбора (мл/ч на выходе). Фактическая скорость = базовая скорость Шпоры
+        // (speedShpora) × коррекция отбора speedBodyCorr — именно с коррекцией
+        // считается скорость клапана (targetSpeed ниже) и именно её показывают
+        // СНИМК и веб. Раньше сравнение шло по базовой скорости БЕЗ коррекции:
+        // при коррекции 80% порог «600» фактически срабатывал при 480 мл/ч.
         float minBodySpeed = (float)cfg.minBodySpeed;
-        if (speedShpora < minBodySpeed) {
-            logger.log("TELO: Min speed " + String(minBodySpeed, 0) + " ml/h reached! Finishing.");
+        float actualBodySpeed = speedShpora * (cfg.speedBodyCorr / 100.0f);
+        if (actualBodySpeed < minBodySpeed) {
+            logger.log("TELO: Min actual speed " + String(minBodySpeed, 0) + " ml/h reached! Finishing. (actual " + String(actualBodySpeed, 1)
+                     + " = base " + String(speedShpora, 1) + " x corr " + String(cfg.speedBodyCorr) + "%)");
             Serial.println("[TELO] Min speed reached! Finishing TELO.");
             finishTelo(cfg);
             return;
@@ -2248,7 +2276,9 @@ void ProcessEngine::updateDisplayData() {
             if (currentStage == Stage::TELO) {
                  bool isShpora = (cfg.cycleLim == 1 && cfg.bodyValveNC);
                  if (isShpora) {
-                     float speedLh = speedShpora / 1000.0;
+                     // Л-2 (С49): на LCD — фактическая скорость (база × speedBodyCorr),
+                     // как в СНИМК/веб. При коррекции 100% вывод прежний.
+                     float speedLh = speedShpora * (cfg.speedBodyCorr / 100.0f) / 1000.0;
                      char teloBuf[15];
                      snprintf(teloBuf, sizeof(teloBuf), "TELO %.2f Sp", speedLh);
                      snprintf(buf, sizeof(buf), "%5.2f %-13s", data.aqua.value, teloBuf);
@@ -2458,10 +2488,15 @@ void ProcessEngine::updateRectWebInfo() {
         float tailsEst = asVol * 0.15f;
         float predictVol = asVol - headsVol - tailsEst;
         
-        // Остаток = прогноз - уже отобрано, время при текущей скорости
+        // Остаток = прогноз - уже отобрано, время при текущей скорости.
+        // Л-2 (С49, «да» автора): прогноз считаем по ФАКТИЧЕСКОЙ скорости
+        // (база × speedBodyCorr) — той же, по которой копится объём тела.
+        // Раньше деление шло на базовую скорость без коррекции: при коррекции
+        // 80% прогноз времени был занижен в 1.25 раза.
         float remainVol = predictVol - bodyVolDone;
-        if (speedShpora > 0 && remainVol > 0) {
-            float timeHours = remainVol / speedShpora;
+        float actualSpeed = speedShpora * (cfg.speedBodyCorr / 100.0f);
+        if (actualSpeed > 0 && remainVol > 0) {
+            float timeHours = remainVol / actualSpeed;
             currentStatus.rectTimeRemaining = (int)(timeHours * 3600.0f);
         } else {
             currentStatus.rectTimeRemaining = 0;
