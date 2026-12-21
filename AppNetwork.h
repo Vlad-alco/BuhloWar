@@ -116,6 +116,8 @@ private:
     // С45-2 (Этап 6 шаг 6.3): отчёты о перегонках
     void handleApiReports();   // GET /api/reports — список report_*.html с SD в JSON
     void handleReportFile();   // GET /report?name=... — отдача одного отчёта с SD
+    // С49-2 (Л-3а): полный экспорт журнала
+    void handleApiLogFile();   // GET /api/logfile — весь /system.log файлом на скачивание
     String buildCfgJson();
     String transliterate(String input); // транслитерация для имени файла
 
