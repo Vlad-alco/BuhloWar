@@ -13,6 +13,8 @@
 
 [Локальные проверки А01–А10](../tests/audit/README.md) · [Порядок работы](AUDIT_DISCUSSIONS.md#local-workflow). Стенд готов. Исправления по пунктам остаются на этапе планирования.
 
+[Резервные копии проектных навыков](../AI_TOOLS/README.md) · [Правило обновления](../AI_RULES.md#project-skill-backups) · [Согласование](AUDIT_DISCUSSIONS.md#project-skill-backups).
+
 ## 1. Уже сделано (в main)
 
 - С48-1 (6daa03f): П.2 аудита 19.12 — объём тела (bodyVolDone) больше не обнуляется при

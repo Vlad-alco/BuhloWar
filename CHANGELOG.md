@@ -1,3 +1,37 @@
+## [2026-12-24 21:09] — Сессия 50 (шаг 61)
+
+### Задача
+
+Сохранить на GitHub резервную копию навыка «Аудит BuhloWar» и закрепить порядок обновления.
+
+### Решение
+
+Для каждого навыка проекта использовать отдельный каталог AI_TOOLS с именем из SKILL.md.
+При создании или изменении навыка проверять и обновлять его копию в рамках той же задачи.
+
+### Почему так решили
+
+Копия в проекте позволяет восстановить файлы и посмотреть предыдущие версии.
+Наличие одной только инструкции не сохраняет скрипты и ресурсы.
+
+### Ключевые детали
+
+- Все пять файлов сверены с установленной версией, включая значок и права доступа.
+- Прошивка, стенд, страницы и облачный сервер не изменялись.
+
+### Изменённые файлы
+
+- [AI_TOOLS/README.md](AI_TOOLS/README.md) — состав, проверка и восстановление.
+- [SKILL.md](AI_TOOLS/buhlowar-audit/SKILL.md) — порядок работы.
+- [openai.yaml](AI_TOOLS/buhlowar-audit/agents/openai.yaml) и [icon.svg](AI_TOOLS/buhlowar-audit/assets/icon.svg) — настройки и значок.
+- [audit.py](AI_TOOLS/buhlowar-audit/scripts/audit.py) и [import_commit.py](AI_TOOLS/buhlowar-audit/scripts/import_commit.py) — скрипты.
+- [AI_RULES.md](AI_RULES.md#project-skill-backups) — обязательное обновление копий.
+- [docs/WORK_PLAN.md](docs/WORK_PLAN.md) — ссылка на резервные копии.
+- [docs/AUDIT_DISCUSSIONS.md](docs/AUDIT_DISCUSSIONS.md#project-skill-backups) — согласование.
+- [CHANGELOG.md](CHANGELOG.md) — запись о шаге 61.
+
+---
+
 ## [2026-12-24 21:04] — Сессия 50 (шаг 60)
 
 ### Задача
