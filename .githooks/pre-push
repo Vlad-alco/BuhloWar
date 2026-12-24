@@ -1,0 +1,21 @@
+#!/bin/sh
+# Локальная страховка при обычной отправке в main. Читаем именно отправляемый коммит.
+set -eu
+while read -r local_ref oid remote_ref old_oid; do
+    [ "$remote_ref" = refs/heads/main ] || continue
+    [ "$local_ref" != "(delete)" ] || continue
+    # Для правок только в документации не тратим время на компиляцию.
+    if git cat-file -e "$old_oid^{commit}" 2>/dev/null &&
+        git diff --quiet "$old_oid" "$oid" -- . ':(exclude)docs/**' ':(exclude)*.md'; then
+        continue
+    fi
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    (
+        export GIT_INDEX_FILE="$tmp/index"
+        git read-tree "$oid"
+        mkdir "$tmp/source"
+        git checkout-index --all --prefix="$tmp/source/"
+        python3 "$tmp/source/tests/audit/run.py" </dev/null
+    )
+done

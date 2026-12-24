@@ -1,0 +1,299 @@
+// Каждый сценарий запускается в своём процессе. Размеры и распиновка взяты из проекта.
+#include "Arduino.h"
+// Только стенду нужен доступ к внутренним этапам и признакам. Файлы проекта не правим.
+#define private public
+#include "ProcessEngine.cpp"
+#include "OutputManager.cpp"
+#include "preferences.cpp"
+#include "SensorManager.cpp"
+#include "SensorAdapter.cpp"
+#undef private
+#include <stdexcept>
+
+ProcessEngine processEngine;
+bool needMainMenuRedraw = false;
+SemaphoreHandle_t statusMutex = 1, configMutex = 1;
+QueueHandle_t commandQueue = 1;
+using Stage = ProcessEngine::Stage;
+using Cmd = UiCommand;
+auto& engine = processEngine;
+SensorAdapter sensors;
+OutputManager outputs;
+LiquidCrystal_I2C lcd;
+std::vector<TelemetrySample> rows;
+int reports = 0;
+bool reportPowered = false;
+bool powered() {
+    return pins.at(HEATER_PIN1) || pins.at(HEATER_PIN2) || pins.at(CONTACTOR_PIN);
+}
+void TelemetryLogger::beginProcess(const String&) { open = true; rows.clear(); }
+void TelemetryLogger::endProcess() { open = false; }
+void TelemetryLogger::writeRow(const TelemetrySample& s) { rows.push_back(s); }
+bool ReportGenerator::generateFromCsv(const String&) {
+    ++reports;
+    reportPowered |= powered();
+    clockms += 1100; // Искусственная задержка записи, не измерение длительности на ESP32.
+    return true;
+}
+
+bool held = false;
+int presses = 0;
+int digitalRead(int pin) { return held && pin == BUTTON_SET_PIN ? LOW : HIGH; }
+void handleUpButton() {}
+void handleDownButton() {}
+void handleBackButton() {}
+void handleSetButton() { ++presses; }
+// Проверяем реальный обработчик POST, подменяя только сервер и очередь.
+struct FakeServer {
+    int code = 0;
+    bool hasArg(const String&) { return true; }
+    String arg(const String&) { return R"({"cmd":"STOP"})"; }
+    void send(int status, String, String) { code = status; }
+} http;
+bool full = false;
+int attempts = 0;
+std::vector<CommandMessage> queue;
+int xQueueSend(QueueHandle_t, const CommandMessage* msg, int) {
+    ++attempts;
+    if (full) return 0;
+    queue.push_back(*msg);
+    return 1;
+}
+struct CommandEndpoint {
+    FakeServer* server = &http;
+    void handleApiCommand();
+};
+// run.py берёт актуальные функции из .ino и AppNetwork.cpp при каждой сборке.
+#include "extracted.inc"
+
+void tick(int ms) {
+    // Соблюдаем порядок loop и даём датчикам закончить преобразование.
+    assert(ms % 10 == 0);
+    for (int i = 0; i < ms; i += 10) {
+        clockms += 10;
+        engine.update();
+        sensors.update();
+    }
+}
+
+int main(int argc, char** argv) {
+    if (argc != 3) return 2;
+    const string test = argv[1];
+    const bool rect = string(argv[2]) == "RECT";
+    auto& cfg = configManager.getConfig();
+    cfg = SystemConfig{};
+    cfg.heaterType = 0;
+    cfg.bodyValveNC = true;
+    cfg.power = 1000;
+    cfg.speedTeloBase = 700;
+    cfg.cycleLim = 3;
+    cfg.coolingDurationSec = 300;
+    cfg.emergencyTime = 3;
+    cfg.tsaLimit = 92;
+    cfg.boxMaxTemp = 60;
+    memset(cfg.tsaAddress, 1, 8);
+    memset(cfg.aquaAddress, 2, 8);
+    memset(cfg.tsarAddress, 3, 8);
+    memset(cfg.tankAddress, 4, 8);
+    auto sm = SensorManager::getInstance();
+    sm->begin();
+    sensors.begin(sm, &Wire);
+    outputs.begin(cfg.bodyValveNC);
+    engine.begin(&lcd, &sensors, &outputs, &configManager);
+    tick(5000);
+    auto& data = sensors.currentData;
+    auto& state = engine.currentStatus;
+    auto cmd = [](Cmd c) { return engine.handleCommand(c, 0); };
+    auto& out = std::cout;
+    assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
+
+    if (test == "codes") {
+        for (auto v : {SafetyState::NORMAL, SafetyState::WARNING_BOX,
+                       SafetyState::WARNING_TSA, SafetyState::EMERGENCY})
+            emitCodes(v);
+        return 0;
+    }
+    if (test == "queue" || test == "full") {
+        full = test == "full";
+        CommandEndpoint{}.handleApiCommand();
+        assert(attempts == 1 && http.code != 0);
+        if (!queue.empty()) assert(queue[0].command == Cmd::STOP_PROCESS);
+        out << queue.size() << "/" << http.code;
+        return 0;
+    }
+    if (test == "hold" || test == "two") {
+        held = true;
+        checkButtons();
+        assert(presses == 1);
+        held = test == "hold";
+        for (int i = 0; i < 10; ++i) { clockms += 100; checkButtons(); }
+        if (!held) { held = true; checkButtons(); }
+        out << presses;
+        return 0;
+    }
+    if (test == "badScan" || test == "webSave" || test == "noRise") {
+        // Предыдущая привязка отличается от свободного адреса на шине.
+        memset(cfg.tsaAddress, 9, 8);
+        memset(sm->sensorData[SENSOR_TSA].address, 9, 8);
+        configManager.saveSensorAddress(ADDR_TSA_ADDRESS, cfg.tsaAddress);
+        assert(EEPROM.read(ADDR_TSA_ADDRESS) == 9);
+        if (test == "badScan") temp[0] = -127;
+        cmd(Cmd::IDENTIFY_TSA);
+        clockms += 1000;
+        sensors.update();
+        engine.update();
+        assert(sm->isCalibrating(SENSOR_TSA));
+        temp[0] = test == "webSave" ? 30 : 24;
+        clockms += 1000;
+        engine.update();
+        const bool found = state.webCalibStatus == 2;
+        cmd(Cmd::DIALOG_NO);
+        out << found << "/" << int(cfg.tsaAddress[0]) << "/" << int(EEPROM.read(ADDR_TSA_ADDRESS));
+        return 0;
+    }
+    if (test == "idle") {
+        const auto result = cmd(Cmd::STOP_PROCESS);
+        engine.update();
+        out << (result == EngineResponse::ERROR_NO_PROCESS) << "/" << outputs.isWaterValveOpen();
+        return 0;
+    }
+    if (test == "missingStart") {
+        temp[3] = -127;
+        tick(7000);
+        assert(!data.isTankValid());
+    }
+    cmd(rect ? Cmd::START_RECT : Cmd::START_DIST);
+    engine.update();
+    if (test == "missingStart") {
+        out << engine.processRunning << "/" << powered();
+        return 0;
+    }
+    assert(engine.currentStage == Stage::WATER_TEST && !powered());
+    cmd(Cmd::DIALOG_YES);
+    engine.update();
+    assert(engine.currentStage == Stage::RAZGON && outputs.isHeaterOn() && powered());
+
+    if (test == "activeValve") {
+        engine.changeStage(Stage::VALVE_CAL);
+        engine.handleCommand(Cmd::CALIB_START_CAPACITY, 1);
+        engine.update();
+        assert(engine.valveCalMenu->getWizardState().isTestRunning);
+        cmd(Cmd::STOP_PROCESS);
+        engine.update();
+        out << engine.valveCalMenu->getWizardState().isTestRunning << "/"
+            << (outputs.isHeadValveOpen() || outputs.isBodyValveOpen()) << "/" << powered();
+    } else if (test == "signal") {
+        // Реальное обновление датчиков, включая очистку фильтра и обратное подключение.
+        temp[0] = 95;
+        tick(6000);
+        assert(engine.alarmTSA_Active);
+        temp[0] = -127;
+        tick(8000);
+        assert(!data.isTsaValid() && data.tsa.value == -127);
+        const bool kept = engine.alarmTSA_Active && state.alarmTimerSec > 0;
+        temp[0] = 20;
+        tick(5000);
+        assert(data.isTsaValid());
+        out << kept << "/" << engine.alarmTSA_Active << "/"
+            << logger.count("TSA LIMIT") << "/" << logger.count("TSA Normal");
+    } else if (test == "recover") {
+        logger.messages.clear();
+        temp[3] = -127;
+        tick(8000);
+        assert(!data.isTankValid());
+        const int loss = logger.count("TANK");
+        temp[3] = 23;
+        tick(6000);
+        assert(data.isTankValid());
+        out << loss << "/" << logger.count("TANK") - loss;
+    } else if (test == "stop" || test == "twice" || test == "wizard" || test == "late") {
+        if (test == "wizard") engine.changeStage(Stage::VALVE_CAL);
+        cmd(Cmd::STOP_PROCESS);
+        if (test == "twice") cmd(Cmd::STOP_PROCESS);
+        engine.update();
+        if (test == "late") {
+            clockms += 150000;
+            engine.update();
+            const auto before = state.finishingRemainSec;
+            assert(before > 0 && before < 300);
+            cmd(Cmd::STOP_PROCESS);
+            engine.update();
+            out << (state.finishingRemainSec <= before);
+        } else {
+            out << (engine.currentStage == Stage::FINISHING_WORK)
+                << "/" << powered() << "/" << outputs.isWaterValveOpen();
+        }
+    } else if (test == "report" || test == "timeoutReport" || test == "lastRow") {
+        tick(12000);
+        if (test == "timeoutReport") {
+            data.tsa.value = 95;
+            engine.update();
+            clockms += 180000;
+            engine.update();
+        } else cmd(Cmd::STOP_PROCESS);
+        engine.update();
+        assert(reports == 1 && !rows.empty());
+        if (test == "lastRow") out << rows.back().heaterOn;
+        else out << reportPowered;
+    } else if (test == "scan") {
+        cmd(Cmd::IDENTIFY_TSA);
+        clockms += 1100;
+        sensors.update();
+        engine.update();
+        out << (sm->isCalibrating(SENSOR_TSA) || state.webCalibStatus == 1);
+    } else if (test == "loss" || test == "pair") {
+        temp[3] = -127;
+        if (test == "pair") temp[2] = -127;
+        tick(8000);
+        assert(!data.isTankValid() && (test != "pair" || !data.isTsarValid()));
+        out << (state.sensorErrorMsg.find("TANK") != string::npos);
+        if (test == "pair") out << "/" << (state.sensorErrorMsg.find("TSAR") != string::npos);
+    } else if (test == "box" || test == "overlap" || test == "brief") {
+        if (test != "brief") {
+            boxReading = 70;
+            tick(5000);
+            assert(engine.alarmBOX_Active);
+        }
+        if (test != "box") {
+            temp[0] = 95;
+            tick(6000);
+            assert(engine.alarmTSA_Active);
+        }
+        if (test == "brief") {
+            boxReading = 70;
+            tick(5000);
+            boxReading = 25;
+            tick(5000);
+            out << logger.count("BOX OVERHEAT") << "/" << logger.count("BOX Normal");
+        } else {
+            temp[0] = 20;
+            tick(5000);
+            out << (state.safety == SafetyState::WARNING_BOX) << "/"
+                << (outputs.currentAlarm == AlarmType::ATTENTION_BOX);
+        }
+    } else if (test == "next" || test == "exit" || test == "lostExit" || test == "lossTimer") {
+        engine.changeStage(Stage::VALVE_CAL);
+        data.tsa.value = 95;
+        engine.update();
+        assert(engine.alarmTSA_Active && state.alarmTimerSec == 180);
+        clockms += 50000;
+        if (test == "lostExit" || test == "lossTimer") {
+            data.tsa.status = SensorStatus::OFF;
+            data.tsa.value = -127;
+        }
+        engine.update();
+        assert(state.alarmTimerSec == 130);
+        if (test != "lossTimer") cmd(test == "next" ? Cmd::NEXT_STAGE : Cmd::FINISH_CALIBRATION);
+        engine.update();
+        const auto active = engine.alarmTSA_Active;
+        const auto left = state.alarmTimerSec;
+        clockms += 130000;
+        engine.update();
+        out << active << "/" << left << "/" << (engine.currentStage == Stage::FINISHING_WORK);
+    } else if (test == "limit") {
+        data.tsa.value = cfg.tsaLimit;
+        engine.update();
+        out << engine.alarmTSA_Active;
+    } else return 2;
+    return 0;
+}

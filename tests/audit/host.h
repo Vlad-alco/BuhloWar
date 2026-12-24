@@ -1,0 +1,111 @@
+#pragma once
+// Только для ПК. Виртуальные часы не ждут реального времени.
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <type_traits>
+#include <vector>
+using std::string;
+using std::min;
+using std::max;
+using byte = uint8_t;
+using SemaphoreHandle_t = int;
+using QueueHandle_t = int;
+unsigned long clockms = 3000;
+unsigned long millis() { return clockms; }
+void delay(unsigned long ms) { clockms += ms; }
+int pdMS_TO_TICKS(int v) { return v; }
+int xSemaphoreTake(int, int) { return 1; }
+void xSemaphoreGive(int) {}
+
+#define F(x) x
+#define LOW 0
+#define HIGH 1
+#define OUTPUT 1
+#define HEX 16
+#define DEVICE_DISCONNECTED_C -127
+#define BME280_ADDRESS_ALTERNATE 0x76
+std::array<int, 64> pins{};
+void pinMode(int, int) {}
+void digitalWrite(int pin, int value) { pins.at(pin) = value; }
+
+// Только операции String, которые нужны проверяемым модулям.
+struct String : string {
+    using string::string;
+    String(const string& s) : string(s) {}
+    String(char c) : string(1, c) {}
+    template<class T, std::enable_if_t<std::is_arithmetic_v<T>, int> = 0>
+    String(T x, int = 2) : string(std::to_string(x)) {}
+    String substring(int a, int b = 10000) { return substr(a, b - a); }
+    template<class T> int indexOf(T item, int start = 0) {
+        auto i = find(item, start);
+        return i == npos ? -1 : int(i);
+    }
+    void trim() {
+        erase(0, find_first_not_of(" \t\r\n"));
+        erase(find_last_not_of(" \t\r\n") + 1);
+    }
+    int toInt() { return std::atoi(c_str()); }
+    float toFloat() { return std::atof(c_str()); }
+};
+
+struct LiquidCrystal_I2C {
+    template<class... T> void print(T...) {}
+    template<class... T> void println(T...) {}
+    template<class... T> void printf(T...) {}
+    void clear() {}
+    void setCursor(int, int) {}
+    void write(int) {}
+} Serial;
+struct SDLogger {
+    std::vector<string> messages;
+    void log(String s) { messages.push_back(s); }
+    int count(const string& part) const {
+        return std::count_if(messages.begin(), messages.end(),
+            [&](const string& s) { return s.find(part) != string::npos; });
+    }
+} logger;
+struct File {};
+struct Memory {
+    std::array<byte, 512> bytes;
+    Memory() { bytes.fill(255); }
+    bool begin(int) { return true; }
+    bool commit() { return true; }
+    void write(int i, byte v) { bytes.at(i) = v; }
+    byte read(int i) { return bytes.at(i); }
+} EEPROM;
+
+// Четыре адреса DS18B20. Порядок адресов задаётся в engine.cpp.
+struct OneWire { OneWire(int) {} };
+using DeviceAddress = byte[8];
+std::array<float, 4> temp{20, 21, 22, 23};
+struct DallasTemperature {
+    DallasTemperature(OneWire*) {}
+    void begin() {}
+    void setWaitForConversion(bool) {}
+    void requestTemperatures() {}
+    int getDeviceCount() { return int(temp.size()); }
+    bool getAddress(DeviceAddress addr, int i) {
+        memset(addr, i + 1, 8);
+        return true;
+    }
+    float getTempC(DeviceAddress addr) {
+        return addr[0] >= 1 && addr[0] <= temp.size() ? temp.at(addr[0] - 1) : -127;
+    }
+    float getTempCByIndex(int i) { return temp.at(i); }
+};
+struct TwoWire {} Wire;
+float boxReading = 25, humidityReading = 44;
+struct Adafruit_BME280 {
+    enum { MODE_NORMAL, SAMPLING_X1, FILTER_OFF, STANDBY_MS_1000 };
+    bool begin(int, TwoWire*) { return true; }
+    void setSampling(int, int, int, int, int, int) {}
+    float readPressure() { return 101325; }
+    float readTemperature() { return boxReading; }
+    float readHumidity() { return humidityReading; }
+};

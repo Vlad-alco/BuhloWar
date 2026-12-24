@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Повторяемые проверки реальных модулей BuhloWar. Сборка только во временной папке."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+
+
+def execute(args, cwd):
+    proc = subprocess.run(args, cwd=cwd, encoding="utf-8", capture_output=True, timeout=60)
+    if proc.returncode:
+        raise RuntimeError(f"{args} (код {proc.returncode})\n{proc.stderr[:2400]}")
+    return proc.stdout.strip()
+
+
+def extract(source, pattern):
+    """Если структура функции изменилась, требуем пересмотра проверки."""
+    matches = re.findall(pattern, source, re.M | re.S)
+    if len(matches) != 1:
+        raise ValueError(f"Ожидался один участок кода, найдено {len(matches)}: {pattern}")
+    return matches[0]
+
+
+def build(tmp):
+    # Исходники всегда берём из текущей рабочей папки. Никаких старых копий.
+    for name in ("ProcessEngine", "SensorManager", "SensorAdapter", "OutputManager", "preferences"):
+        shutil.copy(ROOT / (name + ".cpp"), tmp)
+    for header in ROOT.glob("*.h"):
+        if header.name not in ("SDLogger.h", "AppNetwork.h"):
+            shutil.copy(header, tmp)
+    shutil.copy(HERE / "host.h", tmp / "Arduino.h")
+    shutil.copy(HERE / "engine.cpp", tmp)
+    (tmp / "freertos").mkdir()
+    for module in ("LiquidCrystal_I2C", "EEPROM", "FS", "SD", "SDLogger", "Wire", "OneWire",
+                   "Adafruit_BME280", "DallasTemperature", "freertos/FreeRTOS",
+                   "freertos/queue", "freertos/semphr"):
+        (tmp / (module + ".h")).write_text('#include "Arduino.h"\n', encoding="utf-8")
+
+    ino = (ROOT / "BuhloWar.ino").read_text(encoding="utf-8")
+    network = (ROOT / "AppNetwork.cpp").read_text(encoding="utf-8")
+    buttons = extract(ino, r"^void checkButtons\(\)\s*\{.*?^\}")
+    endpoint = extract(network, r"^void AppNetwork::handleApiCommand\(\)\s*\{.*?^\}")
+    endpoint = endpoint.replace("AppNetwork::handleApiCommand", "CommandEndpoint::handleApiCommand")
+    local = extract(network, r'^ +int safetyCode = .*?^ +json \+= .*?\\"safety_code\\"[^\n]+')
+    cloud = extract(network, r'^ +json \+= [^\n]*\\"safety\\"[^\n]+')
+    # Проверяем значения в реально сформированных полях, а не только порядок enum.
+    wrapper = """
+void emitCodes(SafetyState value) {
+    SystemStatus status;
+    status.safety = value;
+    auto& sensors = ::sensors.currentData;
+    auto* configManager = &::configManager;
+    String json;
+""" + local + "\n" + cloud + """
+    std::cout << json;
+}
+"""
+    (tmp / "extracted.inc").write_text(buttons + "\n" + endpoint + wrapper, encoding="utf-8")
+    exe = tmp / "model"
+    execute([os.environ.get("CXX", "g++"), "-std=c++17", "-I.", "engine.cpp", "-o", str(exe)], tmp)
+    return exe
+
+
+# Группа, опыт, режимы, цель и точное наблюдение до исправления.
+# Последнее поле не выставляется автоматически. Изменение требует разбора.
+BOTH = ("DIST", "RECT")
+RECT = ("RECT",)
+ONCE = ("host",)
+CASES = [
+    ("A01", "stop", BOTH, "1/0/1", None),
+    ("A01", "twice", BOTH, "1/0/1", "1/1/0"),
+    ("A01", "late", BOTH, "1", "0"),
+    ("A01", "idle", ONCE, "1/0", "0/1"),
+    ("A02", "wizard", RECT, "1/0/1", "0/1/0"),
+    ("A02", "activeValve", RECT, "0/0/0", "1/1/1"),
+    ("A03", "report", BOTH, "0", "1"),
+    ("A03", "timeoutReport", BOTH, "0", "1"),
+    ("A03", "lastRow", BOTH, "0", "1"),
+    ("A04", "queue", ONCE, "1/200", None),
+    # Проверяем отказ очереди. Конкретный HTTP-код уточнить при реализации.
+    ("A04", "full", ONCE, "0/4xx-5xx", "0/200"),
+    ("A05", "two", ONCE, "2", None),
+    ("A05", "hold", ONCE, "1", "6"),
+    ("A06", "missingStart", BOTH, "0/0", None),
+    ("A06", "loss", BOTH, "1", "0"),
+    ("A06", "pair", BOTH, "1/1", "0/0"),
+    ("A06", "recover", BOTH, "1/1", "0/0"),
+    ("A07", "scan", BOTH, "0", "1"),
+    ("A08", "noRise", ONCE, "0/9/9", None),
+    ("A08", "badScan", ONCE, "0/9/9", "1/1/1"),
+    ("A08", "webSave", ONCE, "1/9/9", "1/1/1"),
+    ("A09", "box", BOTH, "1/1", None),
+    ("A09", "overlap", BOTH, "1/1", "0/0"),
+    ("A09", "brief", BOTH, "1/1", "0/0"),
+    ("A09", "signal", BOTH, "1/0/1/1", None),
+    ("A09", "next", RECT, "1/130/1", None),
+    ("A09", "lossTimer", RECT, "1/130/1", None),
+    ("A09", "exit", RECT, "1/130/1", "1/180/0"),
+    ("A09", "lostExit", RECT, "1/130/1", "0/130/0"),
+    ("A10", "limit", BOTH, "0", None),
+    ("A10", "codes", ONCE, "00/11/22/33", "00/12/21/33"),
+]
+
+
+def native_checks(tmp, groups):
+    exe = build(tmp)
+    for group, test, modes, target, known in CASES:
+        if group not in groups:
+            continue
+        for mode in modes:
+            actual = execute([str(exe), test, mode], tmp)
+            if test == "codes":
+                pairs = re.findall(r'"safety_code":(\d+),"safety":(\d+),', actual)
+                if len(pairs) != 4:
+                    raise ValueError(f"Формат кода изменён: {actual}")
+                actual = "/".join(a + b for a, b in pairs)
+            if test == "full" and re.fullmatch(r"0/[45]\d\d", actual):
+                actual = target
+            yield group, mode + "." + test, actual, target, known
+
+
+def web_checks(groups):
+    import json
+    pages = json.loads(execute(["node", str(HERE / "web.cjs")], ROOT))
+    for file in ("index.html", "index_landscape_knob.html"):
+        for channel in ("local", "cloud"):
+            old_code = None
+            if channel == "cloud":
+                old_code = "0/2/1/3" if file == "index.html" else "0/0/0/0"
+            for group, case, target, known in [
+                ("A04", "stop100", "START_RECT/STOP", "START_RECT"),
+                ("A04", "stop1000", "START_RECT/STOP", None),
+                ("A10", "box", "ВНИМАНИЕ/06:57/0", None),
+                ("A10", "hot", "АВАРИЯ/02:10/1", None),
+                ("A10", "lost", "АВАРИЯ/02:03/0", "НОРМА/06:57/0"),
+                ("A10", "limit", "НОРМА/06:57/0", "АВАРИЯ/00:00/1"),
+                ("A10", "codes", "0/1/2/3", old_code),
+            ]:
+                if group in groups:
+                    key = channel + "." + case
+                    yield group, file + "." + key, pages[file][key], target, known
+
+
+def classify(actual, target, known):
+    if actual == target:
+        return "PASS" if known is None else "XPASS"
+    if known is not None and actual == known:
+        return "XFAIL"
+    return "FAIL"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("items", nargs="*", help="Например A01 А04 A09. Без номеров — весь набор.")
+    parser.add_argument("--strict", action="store_true", help="Код 1 также при известных ошибках")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Все наблюдения и цели")
+    args = parser.parse_args()
+    available = {row[0] for row in CASES}
+    groups = {item.upper().replace("А", "A") for item in args.items} or available
+    if groups - available:
+        parser.error("Неизвестный пункт: " + ", ".join(sorted(groups - available)))
+    with tempfile.TemporaryDirectory(prefix="buhlowar-") as folder:
+        checks = list(native_checks(Path(folder), groups))
+        if groups.intersection({"A04", "A10"}):
+            checks.extend(web_checks(groups))
+
+    counts = dict.fromkeys(["PASS", "XFAIL", "XPASS", "FAIL"], 0)
+    seen = set()
+    for group, name, actual, target, known in sorted(checks):
+        if (group, name) in seen or known == target:
+            raise ValueError(f"Ошибка таблицы проверок: {group} {name}")
+        seen.add((group, name))
+        result = classify(actual, target, known)
+        counts[result] += 1
+        if args.verbose or result in ("FAIL", "XPASS"):
+            print(f"{result} {group} {name}: {actual} (цель {target}, ранее {known})")
+    if groups != {group for group, _ in seen}:
+        raise ValueError("Отсутствуют результаты по одному из выбранных пунктов")
+    print(f"{len(checks)} проверок:", " ".join(f"{key}={val}" for key, val in counts.items()))
+    if counts["XFAIL"]:
+        print("XFAIL — известные отклонения сохраняются. Подробности: -v")
+    return int(bool(counts["FAIL"] or counts["XPASS"] or (args.strict and counts["XFAIL"])))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+        print("Стенд не завершил проверку:", error, file=sys.stderr)
+        sys.exit(2)
