@@ -26,7 +26,12 @@ async function probe(file, landscape) {
         ? one(monitor, /const stage=currentData\.stage[^\n]*\n[^\n]*const cfg=[^\n]*\n[^\n]*const tsaLimit=[^\n]*\n[^\n]*const boxMax=[^\n]*/g)
           + '\n' + one(monitor, /let statusText=[\s\S]*?getElementById\('mon-counter'\).*?formatTime\(counterVal\);/g)
         : one(monitor, /const statusEl = document\.getElementById\('mon-sys-status'\)[\s\S]*?counterEl\.textContent = formatTime\(counterVal\);/g);
-    const nodes = {'mon-sys-status': {firstChild: {}}, 'mon-counter': {}};
+    const nodes = {'mon-sys-status': {firstChild: {}}, 'mon-counter': {}, 'tl-cells': {}};
+    const timeline = landscape
+        ? one(html, /const TL_SEQ = \{[\s\S]*?let tlPrevStage=null,tlStageStart=0,tlElapsed=\{\};/g)
+          + '\n' + source(html, 'updateStageTimeline')
+        : '';
+    const timelineCall = landscape ? one(monitor, /updateStageTimeline\(stage,counterVal\);/g) : '';
     let now = 10000, frame, renders = 0, calls = 0;
     const posts = [];
     const noop = () => {};
@@ -49,16 +54,17 @@ async function probe(file, landscape) {
             return {ok: true, json: async () => url === 'remote' ? {connected: true, data: frame} : frame};
         }
     });
-    vm.runInContext(functions.map(n => source(html, n)).join('\n') +
-        '\nfunction updateUI(){checkSafetyAlarm();\n' + controls + '\nrendered();}', ctx);
+    vm.runInContext(timeline + '\n' + functions.map(n => source(html, n)).join('\n') +
+        '\nfunction updateUI(){checkSafetyAlarm();\n' + controls + timelineCall + '\nrendered();}', ctx);
 
-    async function read(cloud, code, tsa, box, left) {
+    async function read(cloud, code, tsa, box, left, overrides = {}) {
         ctx.cloudMode = cloud;
         frame = {stage: 'RAZGON', process: 2, tsa, tsar: 77, box_temp: box,
                  bmeWorking: true, alarmTimerSec: left, stageTimeSec: 417,
                  cfg: {tsaLimit: 92, boxMaxTemp: 60},
                  ...(cloud ? {safety: [0, 2, 1, 3][code]} : {safety_code: code,
                     safety_text: ['НОРМА', 'ВНИМАНИЕ: Перегрев', 'АВАРИЯ: TSA', 'АВАРИЯ: VREAC'][code]})};
+        Object.assign(frame, overrides);
         const before = renders;
         calls = 0;
         await ctx.syncData();
@@ -91,6 +97,26 @@ async function probe(file, landscape) {
             now += delta;
             await ctx.sendCommand('STOP');
             values[mode + '.stop' + delta] = posts.join('/');
+        }
+    }
+    // Передаём снимки модели в обычный syncData. Берём текст реальной активной ячейки.
+    const probes = JSON.parse(process.argv[2] || '{}');
+    for (const [name, sample] of Object.entries(probes)) {
+        for (const remote of [false, true]) {
+            const key = (remote ? 'cloud.' : 'local.') + name;
+            const code = sample.alarmTimerSec > 0 ? 2 : 0;
+            nodes['tl-cells'].innerHTML = '';
+            const result = await read(remote, code, sample.tsa, 25, sample.alarmTimerSec, sample);
+            const [label, time] = result.split('/');
+            assert.equal(label, code ? 'АВАРИЯ' : 'НОРМА');
+            values[key] = time;
+            if (landscape) {
+                const cell = nodes['tl-cells'].innerHTML.match(
+                    /class="tl-cell active"><span class="tl-nm">([^<]+)<\/span><span class="tl-tm">([^<]+)</);
+                assert.ok(cell, 'Не найдена активная ячейка ' + key);
+                assert.equal(cell[1], sample.stage === 'NASEBYA' ? 'НА СЕБЯ' : 'ФИНИШ');
+                values[key + '.scale'] = cell[2];
+            }
         }
     }
     return values;

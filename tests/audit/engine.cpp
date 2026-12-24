@@ -76,6 +76,70 @@ void tick(int ms) {
     }
 }
 
+// А11. Снимки для обеих страниц, полученные из действующего движка.
+// После скачка времени даём обработчику и строкам LCD обновиться в том же такте.
+static void timerProbe(const string& scenario) {
+    auto& cfg = configManager.getConfig();
+    auto& data = sensors.currentData;
+    auto sample = [](unsigned long start, unsigned long seconds) {
+        const auto instant = start + seconds * 1000UL;
+        assert(instant >= clockms);
+        clockms = instant;
+        for (int i = 0; i < 3; ++i) engine.update();
+        SystemStatus frame;
+        engine.getStatusCopy(frame);
+        return frame;
+    };
+    SystemStatus frame;
+    if (scenario == "cool" || scenario == "coolEnd") {
+        engine.handleCommand(Cmd::STOP_PROCESS, 0);
+        const auto start = engine.stageStartTime;
+        frame = sample(start, scenario == "cool" ? 60 : 290);
+        assert(engine.currentStage == Stage::FINISHING_WORK && outputs.isWaterValveOpen());
+        assert(!powered());
+        sample(start, 300);
+        assert(!engine.processRunning);
+    } else {
+        const bool repeat = scenario == "short" || scenario == "long" || scenario == "same";
+        cfg.nasebTime = scenario == "long" ? 3 : 10;
+        cfg.reklapTime = scenario == "long" || scenario == "same" ? 10 : 3;
+        data.tsar.value = 78;
+        if (repeat) {
+            // Вход в ТЕЛО задан стендом, повторную стабилизацию запускает сам движок.
+            cfg.teloRefDelayMin = 0;
+            engine.changeStage(Stage::TELO);
+            engine.update();
+            assert(engine.teloRefCaptured);
+            data.tsar.value = 79;
+            engine.update();
+            assert(engine.counter == 1 && engine.nasebTimeOverride == cfg.reklapTime);
+            data.tsar.value = 78;
+        } else {
+            engine.changeStage(Stage::NASEBYA);
+        }
+        assert(engine.currentStage == Stage::NASEBYA);
+        const auto start = engine.stageStartTime;
+        if (scenario == "alarm") {
+            sample(start, 70);
+            data.tsa.value = 95;
+            engine.update();
+            assert(engine.alarmTSA_Active);
+        }
+        frame = sample(start, scenario == "long" ? 240 : 120);
+        assert(engine.currentStage == Stage::NASEBYA);
+        if (repeat) {
+            sample(start, cfg.reklapTime * 60 - 1);
+            assert(engine.currentStage == Stage::NASEBYA);
+            sample(start, cfg.reklapTime * 60);
+            assert(engine.currentStage == Stage::TELO);
+        }
+    }
+    std::cout << frame.stageName << "|" << frame.stageTimeSec << "|"
+              << frame.finishingRemainSec << "|" << frame.alarmTimerSec << "|"
+              << frame.currentTsa << "|" << cfg.nasebTime << "|" << cfg.reklapTime << "|"
+              << frame.line1 << "|" << frame.line2;
+}
+
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     const string test = argv[1];
@@ -173,7 +237,9 @@ int main(int argc, char** argv) {
     engine.update();
     assert(engine.currentStage == Stage::RAZGON && outputs.isHeaterOn() && powered());
 
-    if (test == "activeValve") {
+    if (test.rfind("timer.", 0) == 0) {
+        timerProbe(test.substr(6));
+    } else if (test == "activeValve") {
         engine.changeStage(Stage::VALVE_CAL);
         engine.handleCommand(Cmd::CALIB_START_CAPACITY, 1);
         engine.update();

@@ -109,8 +109,48 @@ CASES = [
 ]
 
 
-def native_checks(tmp, groups):
+# А11: цель этапа, известная ошибка индикатора, режимы.
+# В случае alarm основной индикатор должен показывать VREAC.
+# На горизонтальной шкале проверяем отдельно остаток самого этапа.
+TIMERS = {
+    "cool": ("04:00", "01:00", BOTH),
+    "coolEnd": ("00:10", "04:50", BOTH),
+    "first": ("08:00", None, RECT),
+    "short": ("01:00", "08:00", RECT),
+    "long": ("06:00", "00:00", RECT),
+    "same": ("08:00", None, RECT),
+    "alarm": ("08:00", None, RECT),
+}
+
+
+def timer_checks(tmp, exe, frames):
+    for case, (remaining, _, modes) in TIMERS.items():
+        for mode in modes:
+            key = mode + "." + case
+            row = execute([str(exe), "timer." + case, mode], tmp)
+            stage, elapsed, cool, alarm, tsa, first, repeat, lcd1, lcd2 = row.split("|")
+            # Передаём значения из публикуемого снимка. Транспорт не участвует.
+            frames[key] = dict(stage=stage, process=2 if mode == "RECT" else 1,
+                               stageTimeSec=int(elapsed), finishingRemainSec=int(cool),
+                               alarmTimerSec=int(alarm), tsa=float(tsa),
+                               cfg=dict(nasebTime=int(first), reklapTime=int(repeat),
+                                        tsaLimit=92, boxMaxTemp=60))
+            if case.startswith("cool"):
+                actual = f"{int(cool)//60:02}:{int(cool)%60:02}"
+                if stage not in ("FINISHING", "FINISHING_WORK"):
+                    raise ValueError(f"Неизвестный этап охлаждения: {stage}")
+            else:
+                # На LCD — целые минуты. Выбраны точки на границе минут.
+                actual = f"{int(extract(lcd1, r'NASEBYA +([0-9]+)')):02}:00"
+            yield "A11", key, actual, remaining, None
+            if case == "alarm":
+                yield "A11", key + ".lcd", lcd2.split()[-1], "02:10", None
+
+
+def native_checks(tmp, groups, frames):
     exe = build(tmp)
+    if "A11" in groups:
+        yield from timer_checks(tmp, exe, frames)
     for group, test, modes, target, known in CASES:
         if group not in groups:
             continue
@@ -126,11 +166,22 @@ def native_checks(tmp, groups):
             yield group, mode + "." + test, actual, target, known
 
 
-def web_checks(groups):
+def web_checks(groups, frames):
     import json
-    pages = json.loads(execute(["node", str(HERE / "web.cjs")], ROOT))
+    pages = json.loads(execute(["node", str(HERE / "web.cjs"), json.dumps(frames)], ROOT))
     for file in ("index.html", "index_landscape_knob.html"):
         for channel in ("local", "cloud"):
+            for name in frames:
+                case = name.split(".")[-1]
+                target, known, _ = TIMERS[case]
+                key = channel + "." + name
+                if case == "alarm":
+                    target, known = "02:10", "08:00"
+                yield "A11", file + "." + key, pages[file][key], target, known
+                if file == "index_landscape_knob.html":
+                    # Время шкалы должно соответствовать этапу, независимо от тревоги.
+                    target, known, _ = TIMERS[case]
+                    yield "A11", "timeline." + key, pages[file][key + ".scale"], target, known
             old_code = None
             if channel == "cloud":
                 old_code = "0/2/1/3" if file == "index.html" else "0/0/0/0"
@@ -162,14 +213,15 @@ def main():
     parser.add_argument("--strict", action="store_true", help="Код 1 также при известных ошибках")
     parser.add_argument("-v", "--verbose", action="store_true", help="Все наблюдения и цели")
     args = parser.parse_args()
-    available = {row[0] for row in CASES}
+    available = {row[0] for row in CASES} | {"A11"}
     groups = {item.upper().replace("А", "A") for item in args.items} or available
     if groups - available:
         parser.error("Неизвестный пункт: " + ", ".join(sorted(groups - available)))
     with tempfile.TemporaryDirectory(prefix="buhlowar-") as folder:
-        checks = list(native_checks(Path(folder), groups))
-        if groups.intersection({"A04", "A10"}):
-            checks.extend(web_checks(groups))
+        frames = {}
+        checks = list(native_checks(Path(folder), groups, frames))
+        if groups.intersection({"A04", "A10", "A11"}):
+            checks.extend(web_checks(groups, frames))
 
     counts = dict.fromkeys(["PASS", "XFAIL", "XPASS", "FAIL"], 0)
     seen = set()
