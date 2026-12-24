@@ -62,6 +62,13 @@ void emitCodes(SafetyState value) {
     std::cout << json;
 }
 """
+    # А13. Исполняем фрагменты сохранения и перечитывания с заданным входным cfg.
+    # До setConfig находятся разбор HTTP/JSON и чтение SD, их здесь не моделируем.
+    for name in ("handleApiSettings", "handleLoadProfile"):
+        handler = extract(network, rf"^void AppNetwork::{name}\(\)\s*\{{.*?^\}}")
+        sequence = extract(handler, r"^ +configManager->setConfig\(cfg\);.*?^ +configManager->loadConfig\(\);")
+        wrapper += (f"\nvoid {name}Probe(SystemConfig cfg) {{\n"
+                    "    auto* configManager = &::configManager;\n" + sequence + "\n}\n")
     (tmp / "extracted.inc").write_text(buttons + "\n" + endpoint + wrapper, encoding="utf-8")
     exe = tmp / "model"
     execute([os.environ.get("CXX", "g++"), "-std=c++17", "-I.", "engine.cpp", "-o", str(exe)], tmp)
@@ -118,6 +125,22 @@ CASES = [
     ("A12", "bmeLog", BOTH, "1/1/0", "0/2/1"),
     ("A12", "returnValid", RECT, "1/0", None),
     ("A12", "returnAbsent", RECT, "1/0", "0/1"),
+    ("A13", "mem.layout", ONCE, "1", "0"),
+    ("A13", "mem.ambiguous", ONCE, "0", "1"),
+    ("A13", "mem.blank", ONCE, "0/15|0/15", None),
+    ("A13", "mem.dist", ONCE, "0/15|0/15", None),
+    ("A13", "mem.equal", ONCE, "15/15|15/15", None),
+    ("A13", "mem.neighbors", ONCE, "234/7|234/7", None),
+    ("A13", "mem.zero", ONCE, "0/15|0/15", "15/15|15/15"),
+    ("A13", "mem.full", ONCE, "125/15|125/15", "15/15|15/15"),
+    ("A13", "mem.rect", ONCE, "125/15|125/15", "125/125|125/125"),
+    ("A13", "mem.pw", ONCE, "125/15|125/15", "125/125|125/125"),
+    ("A13", "mem.web", ONCE, "125/15|125/15", "125/125|125/125"),
+    ("A13", "mem.profile", ONCE, "125/15|125/15", "125/125|125/125"),
+    ("A13", "mem.flush", ONCE, "15", "125"),
+    ("A13", "mem.control", RECT, "100/11900", None),
+    ("A13", "mem.standard", RECT, "100/11900", "100/1700"),
+    ("A13", "mem.kss", RECT, "100/11900", "100/1700"),
 ]
 
 

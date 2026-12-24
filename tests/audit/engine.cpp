@@ -140,6 +140,96 @@ static void timerProbe(const string& scenario) {
               << frame.line1 << "|" << frame.line2;
 }
 
+// А13. Каждый запуск получает новую память с 0xFF. При повторном чтении
+// сбрасываем только оперативную копию. Реальное питание платы не переключается.
+static void storageProbe(const string& scenario) {
+    auto& cfg = configManager.getConfig();
+    auto& out = std::cout;
+    if (scenario == "layout") {
+        std::array<bool, EEPROM_SIZE> used{};
+        bool separate = true;
+        auto reserve = [&](int start, int count) {
+            for (int i = start; i < start + count; ++i) {
+                if (used.at(i)) separate = false;
+                used.at(i) = true;
+            }
+        };
+        reserve(ADDR_ENG_CALIB_CAP_SEC, 4);
+        reserve(ADDR_VALVE_BODY_CAP_HEADS, 4);
+        reserve(ADDR_ENG_CALIB_FLUSH_SEC, 4);
+        reserve(ADDR_CONFIG_VERSION, 1);
+        reserve(ADDR_HEADS_MANUAL_ML, 4);
+        reserve(ADDR_ENG_TELO_REF_DELAY, 4);
+        out << separate;
+        return;
+    }
+    configManager.begin();
+    const auto version = EEPROM.read(ADDR_CONFIG_VERSION);
+    const bool valve = scenario == "standard" || scenario == "kss" || scenario == "control";
+    cfg.valve_body_capacity_heads = 125;
+    if (valve || scenario == "zero") cfg.valve_body_capacity_heads = 0;
+    if (scenario == "equal") cfg.valve_body_capacity_heads = 15;
+    cfg.calibFlushSec = 15;
+    cfg.headsManualMl = 234;
+    cfg.teloRefDelayMin = 7;
+    cfg.useHeadValve = false;
+    cfg.bodyValveNC = true;
+    cfg.valve_body_capacity = 100;
+    cfg.minOpenTime = 100;
+    cfg.speedHeadCorr = 100;
+    if (scenario == "ambiguous") {
+        // Одинаковы ли все 512 байт после записи разных калибровок при том же сливе?
+        cfg.valve_body_capacity_heads = 0;
+        configManager.saveConfig();
+        const auto first = EEPROM.bytes;
+        cfg.valve_body_capacity_heads = 125;
+        configManager.saveConfig();
+        out << (EEPROM.bytes == first);
+        return;
+    }
+    const bool web = scenario == "web" || scenario == "profile" || scenario == "flush";
+    if (web) {
+        if (scenario == "profile") handleLoadProfileProbe(cfg);
+        else handleApiSettingsProbe(cfg);
+    } else if (scenario == "rect") configManager.saveRectConfig();
+    else if (scenario == "dist") configManager.saveDistConfig();
+    else if (scenario == "pw") {
+        configManager.saveConfig();
+        configManager.saveRectConfig();
+    } else if (scenario != "blank" && scenario != "control") {
+        assert(valve || scenario == "full" || scenario == "neighbors" ||
+               scenario == "equal" || scenario == "zero");
+        configManager.saveConfig();
+    }
+
+    auto reload = [&]() {
+        cfg = SystemConfig{};
+        configManager.loadConfig();
+    };
+    if (!web && scenario != "control") reload();
+    if (valve) {
+        assert(!cfg.useHeadValve && cfg.bodyValveNC && cfg.valve_body_capacity == 100);
+        engine.speedGolovy = 50;
+        if (scenario == "kss") engine.startKssStandard(cfg);
+        else engine.startStandardGolovy(cfg);
+        assert(outputs.bodyValveCycling);
+        out << outputs.bodyValveOpenMs << "/" << outputs.bodyValveCloseMs;
+    } else if (scenario == "flush") {
+        assert(engine.valveCalMenu->startFlushFromWeb(2));
+        out << engine.valveCalMenu->getWizardState().testDurationSec;
+    } else if (scenario == "neighbors") {
+        for (int i = 0; i < 2; ++i) {
+            assert(EEPROM.read(ADDR_CONFIG_VERSION) == version);
+            out << cfg.headsManualMl << "/" << cfg.teloRefDelayMin;
+            if (!i) { out << "|"; reload(); }
+        }
+    } else {
+        out << cfg.valve_body_capacity_heads << "/" << cfg.calibFlushSec << "|";
+        reload();
+        out << cfg.valve_body_capacity_heads << "/" << cfg.calibFlushSec;
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     const string test = argv[1];
@@ -174,6 +264,10 @@ int main(int argc, char** argv) {
     }
     outputs.begin(cfg.bodyValveNC);
     engine.begin(&lcd, &sensors, &outputs, &configManager);
+    if (test.rfind("mem.", 0) == 0) {
+        storageProbe(test.substr(4));
+        return 0;
+    }
     tick(5000);
     auto& data = sensors.currentData;
     auto& state = engine.currentStatus;
