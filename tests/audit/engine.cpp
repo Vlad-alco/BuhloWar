@@ -161,7 +161,17 @@ int main(int argc, char** argv) {
     memset(cfg.tankAddress, 4, 8);
     auto sm = SensorManager::getInstance();
     sm->begin();
+    if (test == "bme77") bmeAddress = 0x77;
+    if (test == "bmeAbsent" || test == "bmeLate" || test == "returnAbsent") bmeAddress = -1;
+    if (test == "bmeZero") pressurePa = 0;
+    if (test == "bmeEarly") clockms = 0;
     sensors.begin(sm, &Wire);
+    if (test == "bmeEarly") {
+        clockms += 100;
+        sensors.update();
+        std::cout << (sensors.currentData.isBmeValid() && !bmeReads);
+        return 0;
+    }
     outputs.begin(cfg.bodyValveNC);
     engine.begin(&lcd, &sensors, &outputs, &configManager);
     tick(5000);
@@ -171,6 +181,17 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if (test == "bme76" || test == "bme77" || test == "bmeAbsent" || test == "bmeZero") {
+        out << data.isBmeValid() << "/" << (bmeReads > 0);
+        return 0;
+    }
+    if (test == "bmeLate") {
+        assert(!data.isBmeValid() && !bmeReads);
+        bmeAddress = 0x76;
+        tick(35000);
+        out << data.isBmeValid() << "/" << (bmeReads > 0);
+        return 0;
+    }
     if (test == "codes") {
         for (auto v : {SafetyState::NORMAL, SafetyState::WARNING_BOX,
                        SafetyState::WARNING_TSA, SafetyState::EMERGENCY})
@@ -237,7 +258,50 @@ int main(int argc, char** argv) {
     engine.update();
     assert(engine.currentStage == Stage::RAZGON && outputs.isHeaterOn() && powered());
 
-    if (test.rfind("timer.", 0) == 0) {
+    if (test == "returnAbsent" || test == "returnValid") {
+        // Стандарт. TSAR возвращается к опоре до истечения повторной стабилизации.
+        cfg.teloRefDelayMin = 0;
+        cfg.reklapTime = 3;
+        data.tsar.value = 78;
+        engine.changeStage(Stage::TELO);
+        engine.update();
+        assert(engine.teloRefCaptured && engine.teloBmeReferenceCaptured == (test == "returnValid"));
+        data.tsar.value = 79;
+        engine.update();
+        assert(engine.currentStage == Stage::NASEBYA && engine.counter == 1);
+        data.tsar.value = 78;
+        clockms = engine.stageStartTime + cfg.reklapTime * 60000UL;
+        for (int i = 0; i < 3; ++i) engine.update();
+        out << (engine.currentStage == Stage::TELO) << "/" << (engine.currentStage == Stage::FINISHING_WORK);
+    } else if (test == "bmeTemp" || test == "bmePress" || test == "bmeHum" || test == "bmeLog") {
+        assert(data.isBmeValid() && bmeReads);
+        if (test == "bmeTemp") boxReading = NAN;
+        else if (test == "bmeHum") humidityReading = NAN;
+        else pressurePa = NAN;
+        tick(2500);
+        assert(!data.isBmeValid());
+        int before = bmeReads;
+        boxReading = 31;
+        pressurePa = 99000;
+        humidityReading = 51;
+        bool premature = false, stale = false;
+        // Проходим две границы автоповтора, проверяем и момент записи в журнал.
+        for (int i = 0; i < 6500; ++i) {
+            tick(10);
+            if (bmeReads == before) {
+                premature |= logger.count("BME280 restored") > 0;
+                stale |= data.isBmeValid();
+            }
+        }
+        if (test == "bmeLog") {
+            out << logger.count("BME280 read error") << "/" << logger.count("BME280 restored")
+                << "/" << premature;
+        } else {
+            out << (bmeReads > before) << "/" << data.isBmeValid() << "/"
+                << (data.boxTemp == 31 && data.pressure == 990 && data.humidity == 51)
+                << "/" << stale;
+        }
+    } else if (test.rfind("timer.", 0) == 0) {
         timerProbe(test.substr(6));
     } else if (test == "activeValve") {
         engine.changeStage(Stage::VALVE_CAL);

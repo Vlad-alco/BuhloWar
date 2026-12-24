@@ -106,6 +106,18 @@ CASES = [
     ("A09", "lostExit", RECT, "1/130/1", "0/130/0"),
     ("A10", "limit", BOTH, "0", None),
     ("A10", "codes", ONCE, "00/11/22/33", "00/12/21/33"),
+    ("A12", "bme76", ONCE, "1/1", None),
+    ("A12", "bme77", ONCE, "1/1", "0/0"),
+    ("A12", "bmeAbsent", ONCE, "0/0", None),
+    ("A12", "bmeZero", ONCE, "0/1", "1/1"),
+    ("A12", "bmeEarly", ONCE, "0", "1"),
+    ("A12", "bmeLate", ONCE, "1/1", "0/0"),
+    ("A12", "bmeTemp", BOTH, "1/1/1/0", "0/0/0/0"),
+    ("A12", "bmePress", BOTH, "1/1/1/0", "0/0/0/0"),
+    ("A12", "bmeHum", BOTH, "1/1/1/0", "0/0/0/0"),
+    ("A12", "bmeLog", BOTH, "1/1/0", "0/2/1"),
+    ("A12", "returnValid", RECT, "1/0", None),
+    ("A12", "returnAbsent", RECT, "1/0", "0/1"),
 ]
 
 

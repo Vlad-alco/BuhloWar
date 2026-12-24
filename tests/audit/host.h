@@ -100,12 +100,13 @@ struct DallasTemperature {
     float getTempCByIndex(int i) { return temp.at(i); }
 };
 struct TwoWire {} Wire;
-float boxReading = 25, humidityReading = 44;
+float boxReading = 25, humidityReading = 44, pressurePa = 101325;
+int bmeAddress = 0x76, bmeReads = 0; // -1 — нет ответа на шине
 struct Adafruit_BME280 {
     enum { MODE_NORMAL, SAMPLING_X1, FILTER_OFF, STANDBY_MS_1000 };
-    bool begin(int, TwoWire*) { return true; }
+    bool begin(int address, TwoWire*) { return address == bmeAddress; }
     void setSampling(int, int, int, int, int, int) {}
-    float readPressure() { return 101325; }
+    float readPressure() { ++bmeReads; return pressurePa; }
     float readTemperature() { return boxReading; }
     float readHumidity() { return humidityReading; }
 };
