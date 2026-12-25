@@ -50,7 +50,8 @@ void handleSetButton() { ++presses; }
 struct FakeServer {
     int code = 0;
     bool hasArg(const String&) { return true; }
-    String arg(const String&) { return R"({"cmd":"STOP"})"; }
+    String body = R"({"cmd":"STOP"})";
+    String arg(const String&) { return body; }
     void send(int status, String, String) { code = status; }
 } http;
 bool full = false;
@@ -410,6 +411,99 @@ static void menuProbe(const string& scenario, const char* payload) {
     }
 }
 
+// А16. Управляем порядком событий, не запускаем потоки и не измеряем время на ESP32.
+// Непосредственно после getConfigCopy из веб-обработчика выполняем второе действие.
+static void overlapProbe(const string& scenario, const char* arg) {
+    auto& cfg = configManager.getConfig();
+    cfg.mixerEnabled = true;
+    cfg.razgonTemp = 78;
+    cfg.valve_body_capacity_heads = cfg.calibFlushSec;
+    cfg.midterm = 920;
+    cfg.midterm_abv = 560;
+    EEPROM.write(ADDR_CONFIG_VERSION, 2);
+    configManager.saveConfig();
+    auto reload = [&]() {
+        cfg = SystemConfig{};
+        configManager.loadConfig();
+    };
+    auto start = [&](bool rect) {
+        auto result = engine.handleCommand(rect ? Cmd::START_RECT : Cmd::START_DIST, 0);
+        assert(result == EngineResponse::SHOW_WATER_TEST);
+        engine.update();
+        assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
+    };
+    auto cancel = [&]() {
+        engine.handleCommand(Cmd::DIALOG_NO, 0);
+        assert(!engine.processRunning && !powered());
+    };
+    auto local = [&]() {
+        DistSetupMenu menu(&lcd, &configManager);
+        editItem(menu, 0, 1, false);
+        assert(cfg.razgonTemp == 79);
+    };
+    auto save = [&](String payload, auto event) {
+        http.body = payload;
+        settingsRequest(&http, event);
+        assert(http.code == 200 && !cfg.mixerEnabled);
+    };
+    const String patch = R"({"mixerEnabled":false})";
+    auto none = []() {};
+    if (scenario == "frames") {
+        std::cout << menuJson() << "\n";
+        local();
+        reload();
+        std::cout << menuJson();
+        return;
+    }
+    if (scenario == "browser" || scenario == "patch" || scenario == "duringEdit") {
+        if (scenario == "duringEdit") save(patch, local);
+        else {
+            local();
+            save(scenario == "patch" ? patch : String(arg), none);
+        }
+        std::cout << cfg.razgonTemp << "/" << cfg.mixerEnabled;
+        reload();
+        std::cout << "/" << cfg.razgonTemp << "/" << cfg.mixerEnabled;
+        return;
+    }
+    if (scenario == "before") { start(false); save(patch, none); }
+    else if (scenario == "after") { save(patch, none); start(false); }
+    else if (scenario == "start") save(patch, [&]() { start(false); });
+    else if (scenario == "cancel" || scenario == "restart" || scenario == "boot") {
+        start(false);
+        save(patch, cancel);
+        if (scenario == "restart") { tick(100); start(true); }
+        if (scenario == "boot") {
+            reload();
+            clearOnBoot();
+            std::cout << cfg.processRunning;
+            reload();
+            std::cout << "/" << cfg.processRunning;
+            return;
+        }
+    } else if (scenario == "profile") {
+        // Только участок применения уже разобранного профиля.
+        SystemConfig profile;
+        configManager.getConfigCopy(profile);
+        profile.mixerEnabled = false;
+        start(false);
+        handleLoadProfileProbe(profile);
+    } else throw std::invalid_argument(scenario);
+    auto matches = [&]() {
+        return cfg.processRunning == engine.processRunning &&
+               cfg.activeProcess == engine.activeProcess &&
+               cfg.processStartTime == (engine.processRunning ? engine.processStartTime : 0);
+    };
+    std::cout << engine.processRunning << "/" << cfg.processRunning << "/" << matches();
+    reload();
+    std::cout << "/" << matches();
+    if (scenario == "restart") {
+        assert(engine.activeProcess == PROCESS_RECT);
+        std::cout << "/" << (cfg.activeProcess == PROCESS_DIST ? "DIST" :
+                            cfg.activeProcess == PROCESS_RECT ? "RECT" : "NONE");
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     const string test = argv[1];
@@ -463,6 +557,10 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if (test.rfind("overlap.", 0) == 0) {
+        overlapProbe(test.substr(8), argv[2]);
+        return 0;
+    }
     if (test == "bme76" || test == "bme77" || test == "bmeAbsent" || test == "bmeZero") {
         out << data.isBmeValid() << "/" << (bmeReads > 0);
         return 0;

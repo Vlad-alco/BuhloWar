@@ -75,6 +75,38 @@ async function probe(file, landscape) {
     }
 
     const values = {};
+    if (process.argv[2] === 'overlap') {
+        // Один оператор. Пауза между действиями не связана с длительностью запроса.
+        const [before, after] = JSON.parse(process.argv[3]);
+        nodes['cfg-razgonTemp'] = {};
+        ctx.updateCloudModeUI = noop;
+        ctx.updateUI = () => { ctx.updateConfigDisplay(); ++renders; };
+        vm.runInContext(['getEditCfg', 'toggleCfg', 'updateConfigDisplay', 'saveSettings']
+            .map(n => source(html, n)).join('\n'), ctx);
+        const fetchStatus = ctx.fetch;
+        let payload;
+        ctx.fetch = (url, opts = {}) => {
+            if (opts.method !== 'POST') return fetchStatus(url, opts);
+            assert.equal(url, '/api/settings');
+            payload = opts.body;
+            return new Promise(noop); // запрос передаётся обработчику на стенде C++
+        };
+        for (const draft of [false, true]) {
+            ctx.pendingCfg = null;
+            payload = null;
+            const update = cfg => read(false, 0, 25, 30, 0, {stage:'IDLE', process:0, cfg:{...cfg}});
+            await update(before);
+            if (draft) ctx.toggleCfg('mixerEnabled');
+            await update(after);
+            if (!draft) ctx.toggleCfg('mixerEnabled');
+            assert.equal(ctx.currentData.cfg.razgonTemp, 79);
+            ctx.updateConfigDisplay();
+            ctx.saveSettings();
+            assert.ok(payload);
+            values[draft ? 'draft' : 'fresh'] = {payload, shown:nodes['cfg-razgonTemp'].textContent};
+        }
+        return values;
+    }
     for (const cloud of [false, true]) {
         const mode = cloud ? 'cloud' : 'local';
         await read(cloud, 0, 25, 30, 0);

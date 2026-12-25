@@ -4,6 +4,7 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -49,6 +50,15 @@ struct String : string {
     void trim() {
         erase(0, find_first_not_of(" \t\r\n"));
         erase(find_last_not_of(" \t\r\n") + 1);
+    }
+    bool equalsIgnoreCase(const String& other) const {
+        return size() == other.size() && std::equal(begin(), end(), other.begin(),
+            [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
+    }
+    void toCharArray(char* dest, size_t length) const {
+        if (!length) return;
+        const size_t count = copy(dest, length - 1);
+        dest[count] = 0;
     }
     int toInt() { return std::atoi(c_str()); }
     float toFloat() { return std::atof(c_str()); }

@@ -89,6 +89,18 @@ void applyMidterm(SystemConfig& cfg, String body) {
     auto* configManager = &::configManager;
     auto constrain = [](int v, int lo, int hi) { return std::clamp(v, lo, hi); };
 """ + get_float + "\n" + convert + "\n}\n"
+    # А16. В копии обработчика вставляем управляемое событие после получения снимка.
+    snapshot = "configManager->getConfigCopy(cfg);"
+    if settings.count(snapshot) != 1:
+        raise ValueError("Проверить место получения настроек в handleApiSettings")
+    wrapper += settings.replace("void AppNetwork::handleApiSettings() {", """
+template<class Event>
+void settingsRequest(FakeServer* server, Event afterSnapshot) {
+    auto* configManager = &::configManager;
+    auto constrain = [](int v, int lo, int hi) { return std::clamp(v, lo, hi); };
+""").replace(snapshot, snapshot + "\n    afterSnapshot();") + "\n"
+    reset = extract(ino, r"^  if \(configManager\.isProcessRunning\(\)\) \{.*?^  \}")
+    wrapper += "void clearOnBoot() {\n" + reset + "\n}\n"
     (tmp / "extracted.inc").write_text(buttons + "\n" + endpoint + wrapper, encoding="utf-8")
     exe = tmp / "model"
     execute([os.environ.get("CXX", "g++"), "-std=c++17", "-I.", "engine.cpp", "-o", str(exe)], tmp)
@@ -300,8 +312,41 @@ def menu_checks(tmp, exe):
                 [str(float(target))] * 3), "/".join([str(float(known))] * 3)
 
 
+def overlap_checks(tmp, exe):
+    import json
+
+    def run(case, arg="host"):
+        return execute([str(exe), "overlap." + case, arg], tmp)
+
+    frames = [json.loads(row) for row in run("frames").splitlines()]
+    if [frame["razgonTemp"] for frame in frames] != [78, 79]:
+        raise ValueError("Исходные значения RAZGON на стенде изменились")
+    pages = json.loads(execute(["node", str(HERE / "web.cjs"), "overlap", json.dumps(frames)], ROOT))
+    for file in ("index.html", "index_landscape_knob.html"):
+        for case in ("fresh", "draft"):
+            row = pages[file][case]
+            key = file + "." + case
+            yield "A16", key + ".shown", str(row["shown"]), "79", "78" if case == "draft" else None
+            yield "A16", key + ".saved", run("browser", row["payload"]), "79/0/79/0", (
+                "78/0/78/0" if case == "draft" else None)
+    for name, target, known in [
+        ("patch", "79/0/79/0", None),
+        ("duringEdit", "79/0/79/0", "78/0/78/0"),
+        ("before", "1/1/1/1", None),
+        ("after", "1/1/1/1", None),
+        ("start", "1/1/1/1", "1/0/0/0"),
+        ("cancel", "0/0/1/1", "0/1/0/0"),
+        ("restart", "1/1/1/1/RECT", "1/1/0/0/DIST"),
+        ("boot", "0/0", None),
+        ("profile", "1/1/1/1", "1/0/0/0"),
+    ]:
+        yield "A16", name, run(name), target, known
+
+
 def native_checks(tmp, groups, frames):
     exe = build(tmp)
+    if "A16" in groups:
+        yield from overlap_checks(tmp, exe)
     if "A15" in groups:
         yield from menu_checks(tmp, exe)
     if "A11" in groups:
@@ -368,7 +413,7 @@ def main():
     parser.add_argument("--strict", action="store_true", help="Код 1 также при известных ошибках")
     parser.add_argument("-v", "--verbose", action="store_true", help="Все наблюдения и цели")
     args = parser.parse_args()
-    available = {row[0] for row in CASES} | {"A11", "A15"}
+    available = {row[0] for row in CASES} | {"A11", "A15", "A16"}
     groups = {item.upper().replace("А", "A") for item in args.items} or available
     if groups - available:
         parser.error("Неизвестный пункт: " + ", ".join(sorted(groups - available)))
