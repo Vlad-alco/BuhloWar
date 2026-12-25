@@ -122,10 +122,44 @@ async function probe(file, landscape) {
     return values;
 }
 
+// А15. Контролы настроек и содержимое локального POST без браузера и сети.
+function menuProbe(file, samples) {
+    const html = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+    const functions = source(html, 'updateConfigDisplay') + '\n' + source(html, 'saveSettings');
+    const result = {};
+    for (const [name, cfg] of Object.entries(samples)) {
+        const nodes = {};
+        for (const id of ['cfg-midterm', 'cfg-midterm_abv', 'btn-fullPwr']) {
+            assert.ok(html.includes('id="' + id + '"'), file + ': нет ' + id);
+            nodes[id] = {};
+        }
+        let payload;
+        const noop = () => {};
+        const ctx = vm.createContext({
+            currentData: {cfg}, pendingCfg: null, cloudMode: false,
+            updateCloudModeUI: noop, console: {log: noop, error: noop},
+            document: {getElementById: id => nodes[id]},
+            fetch(url, request) {
+                assert.equal(url, '/api/settings');
+                assert.equal(request.method, 'POST');
+                payload = request.body;
+                return new Promise(noop); // только подготовка запроса
+            }
+        });
+        vm.runInContext(functions + '\nupdateConfigDisplay();saveSettings();', ctx, {timeout: 1000});
+        assert.ok(payload);
+        result[name] = {payload, full: nodes['btn-fullPwr'].textContent,
+            pair: nodes['cfg-midterm'].textContent + '/' + nodes['cfg-midterm_abv'].textContent};
+    }
+    return result;
+}
+
 (async () => {
     const result = {};
     for (const file of ['index.html', 'index_landscape_knob.html']) {
-        result[file] = await probe(file, file !== 'index.html');
+        result[file] = process.argv[2] === 'menu'
+            ? menuProbe(file, JSON.parse(process.argv[3]))
+            : await probe(file, file !== 'index.html');
     }
     console.log(JSON.stringify(result));
 })().catch(err => { console.error(err); process.exitCode = 1; });

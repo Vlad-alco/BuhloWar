@@ -69,6 +69,26 @@ void emitCodes(SafetyState value) {
         sequence = extract(handler, r"^ +configManager->setConfig\(cfg\);.*?^ +configManager->loadConfig\(\);")
         wrapper += (f"\nvoid {name}Probe(SystemConfig cfg) {{\n"
                     "    auto* configManager = &::configManager;\n" + sequence + "\n}\n")
+    # А15. Формируем поля настроек и пересчитываем MIDTERM кодом HTTP-обработчика.
+    cfg_fn = extract(network, r"^String AppNetwork::buildCfgJson\(\)\s*\{.*?^\}")
+    fields = extract(cfg_fn, r'^ +json \+= .*?\\"emergencyTime\\".*?^ +json \+= .*?\\"speedBodyCorr\\"[^\n]+')
+    settings = extract(network, r"^void AppNetwork::handleApiSettings\(\)\s*\{.*?^\}")
+    get_float = extract(settings, r"^ +auto getFloat = .*?^    \};")
+    convert = extract(settings, r"^ +const float midtermRefPressure = .*?(?=^ +cfg\.heaterType = )")
+    wrapper += """
+String menuJson() {
+    SystemConfig cfg;
+    configManager.getConfigCopy(cfg);
+    String json = "{";
+""" + fields + """
+    assert(json.back() == ',');
+    json.back() = '}';
+    return json;
+}
+void applyMidterm(SystemConfig& cfg, String body) {
+    auto* configManager = &::configManager;
+    auto constrain = [](int v, int lo, int hi) { return std::clamp(v, lo, hi); };
+""" + get_float + "\n" + convert + "\n}\n"
     (tmp / "extracted.inc").write_text(buttons + "\n" + endpoint + wrapper, encoding="utf-8")
     exe = tmp / "model"
     execute([os.environ.get("CXX", "g++"), "-std=c++17", "-I.", "engine.cpp", "-o", str(exe)], tmp)
@@ -203,8 +223,87 @@ def timer_checks(tmp, exe, frames):
                 yield "A11", key + ".lcd", lcd2.split()[-1], "02:10", None
 
 
+# По одному изменению на каждый пункт. Порядок соответствует пунктам LCD.
+# Формат строки — имя в JSON, число нажатий (минус означает вниз), ожидаемое значение.
+MENUS = {
+    "D": [("razgonTemp", 1, 79), ("bakStopTemp", 1, 100), ("midterm", 20, 94),
+          ("heaterType", 1, 1), ("fullPwr", -1, False), ("valveuse", 1, True),
+          ("mixerEnabled", -1, False), ("mixerOnTime", 1, 35), ("mixerOffTime", -1, 295)],
+    "R": [("tsaLimit", 1, 51), ("razgonTemp", 1, 79), ("cycleLim", -1, 2),
+          ("histeresis", 1, 0.30), ("delta", 1, 0.12), ("heaterType", 1, 1),
+          ("useHeadValve", 1, False), ("bodyValveNC", 1, False),
+          ("headsTypeKSS", 1, True), ("calibration", 1, False),
+          ("headOpenMs", 1, 2), ("headCloseMs", 1, 11), ("bodyOpenMs", 1, 3),
+          ("bodyCloseMs", 1, 11), ("active_test", 1, 65), ("valve_head_capacity", 1, 105),
+          ("valve_body_capacity", 1, 105), ("valve0_body_capacity", 1, 105)],
+    "S": [("emergencyTime", 1, 4), ("nasebTime", 1, 11), ("reklapTime", 1, 11),
+          ("boxMaxTemp", 1, 61), ("power", 1, 1100), ("asVolume", 1, 5100),
+          ("minOpenTime", 1, 110), ("speedHeadCorr", 1, 101),
+          ("speedBodyCorr", 1, 101), ("chekwifi", -1, 4)],
+    "P": [("power", 1, 1100), ("asVolume", 1, 5100)],
+}
+
+
+def menu_checks(tmp, exe):
+    import json
+
+    def read(name, arg=0):
+        raw = execute([str(exe), "lcd." + name, str(arg)], tmp)
+        before, live, first, second = map(json.loads, raw.splitlines())
+        return before, [live, first, second]
+
+    def series(rows, key):
+        return "/".join(str(round(r[key], 2)) if isinstance(r[key], float)
+                        else str(r[key]) for r in rows)
+
+    samples = {}
+    for menu, items in MENUS.items():
+        for i, (key, steps, target) in enumerate(items):
+            name = menu + str(i)
+            before, rows = read(name, steps)
+            if before[key] == target:
+                raise ValueError("Исходное значение совпало с целью: " + key)
+            expected = series([{key: float(target) if isinstance(before[key], float)
+                                else target}] * 3, key)
+            known = "False/True/True" if key == "fullPwr" else None
+            yield "A15", name + "." + key, series(rows, key), expected, known
+            if key == "midterm":
+                yield "A15", "abv", series(rows, "midterm_abv"), "49.2/49.2/49.2", "56.0/56.0/56.0"
+                samples["mid"] = rows[-1]
+            if key == "fullPwr":
+                samples["power"] = rows[-1]
+
+    for name, target, known in [
+        ("cancel", "True/True/True", None),
+        ("reverse", "True/True/True", "True/False/False"),
+        ("blank", "False/False/False", "False/True/True"),
+        ("masked", "False/False/False", None),
+    ]:
+        yield "A15", name, series(read(name)[1], "fullPwr"), target, known
+    yield "A15", "heater2", "/".join(map(str, read("heater")[1])), "0/0/0", "0/1/1"
+    for name in ("webAbv", "webBoth"):
+        rows = read(name)[1]
+        pairs = "/".join(f"{r['midterm']:.1f}+{r['midterm_abv']:.1f}" for r in rows)
+        yield "A15", name, pairs, "94.0+49.2/94.0+49.2/94.0+49.2", None
+    samples["web"] = read("web")[1][-1]
+    samples["low"] = read("low")[1][-1]
+    pages = json.loads(execute(["node", str(HERE / "web.cjs"), "menu", json.dumps(samples)], ROOT))
+    for page in ("index.html", "index_landscape_knob.html"):
+        data = pages[page]
+        yield "A15", page + ".power", data["power"]["full"], "NO", "YES"
+        yield "A15", page + ".web", data["web"]["pair"], "94.0/49.2", None
+        yield "A15", page + ".lcd", data["mid"]["pair"], "94.0/49.2", "94.0/56.0"
+        for which, name, target, known in [("mid", "post", 94, 92), ("low", "lowpost", 35, 78.5)]:
+            payload = data[which]["payload"]
+            rows = read(name, payload)[1]
+            yield "A15", page + "." + name, series(rows, "midterm"), "/".join(
+                [str(float(target))] * 3), "/".join([str(float(known))] * 3)
+
+
 def native_checks(tmp, groups, frames):
     exe = build(tmp)
+    if "A15" in groups:
+        yield from menu_checks(tmp, exe)
     if "A11" in groups:
         yield from timer_checks(tmp, exe, frames)
     for group, test, modes, target, known in CASES:
@@ -269,7 +368,7 @@ def main():
     parser.add_argument("--strict", action="store_true", help="Код 1 также при известных ошибках")
     parser.add_argument("-v", "--verbose", action="store_true", help="Все наблюдения и цели")
     args = parser.parse_args()
-    available = {row[0] for row in CASES} | {"A11"}
+    available = {row[0] for row in CASES} | {"A11", "A15"}
     groups = {item.upper().replace("А", "A") for item in args.items} or available
     if groups - available:
         parser.error("Неизвестный пункт: " + ", ".join(sorted(groups - available)))

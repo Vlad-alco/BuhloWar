@@ -12,6 +12,9 @@
 
 ProcessEngine processEngine;
 bool needMainMenuRedraw = false;
+#include "menu_dist_setup.h"
+#include "menu_rect_setup.h"
+#include "menu_settings.h"
 SemaphoreHandle_t statusMutex = 1, configMutex = 1;
 QueueHandle_t commandQueue = 1;
 using Stage = ProcessEngine::Stage;
@@ -323,6 +326,90 @@ static void migrationProbe(const string& scenario) {
     }
 }
 
+// А15. Используем обработчики кнопок самих меню. «Назад» при редактировании
+// отменяет ввод, а после подтверждения вызывает сохранение при выходе.
+template<class Menu>
+static void editItem(Menu& menu, int index, int steps, bool cancel) {
+    for (int i = 0; i < index; ++i) menu.handleDownButton();
+    menu.handleSetButton();
+    for (int i = 0; i < std::abs(steps); ++i) {
+        if (steps > 0) menu.handleUpButton();
+        else menu.handleDownButton();
+    }
+    if (cancel) menu.handleBackButton();
+    else menu.handleSetButton();
+    menu.handleBackButton();
+}
+
+static void menuProbe(const string& scenario, const char* payload) {
+    auto& cfg = configManager.getConfig();
+    cfg = SystemConfig{};
+    cfg.power = 1000;
+    cfg.tsaLimit = 50;
+    cfg.valve_body_capacity_heads = cfg.calibFlushSec; // изолируем А13
+    cfg.fullPwr = scenario != "reverse";
+    EEPROM.write(ADDR_CONFIG_VERSION, 2); // пересчёт А14 уже выполнен
+    cfg.midterm = 900;
+    applyMidterm(cfg, R"({"midterm":92.0})");
+    assert(cfg.midterm == 920 && cfg.midterm_abv == 560);
+    configManager.saveConfig();
+    if (scenario == "blank") EEPROM.write(ADDR_FULL_PWR, 255);
+    auto reload = [&]() {
+        cfg = SystemConfig{};
+        configManager.loadConfig();
+    };
+    reload();
+    std::cout << menuJson() << "\n";
+    DistSetupMenu dist(&lcd, &configManager);
+    RectSetupMenu rect(&lcd, &configManager);
+    AppState state = STATE_SETTINGS_MENU;
+    SettingsMenu general(&lcd, &configManager, &state);
+    if (scenario == "web") {
+        applyMidterm(cfg, R"({"midterm":94.0})");
+        handleApiSettingsProbe(cfg);
+    } else if (scenario == "webAbv" || scenario == "webBoth") {
+        if (scenario == "webAbv") applyMidterm(cfg, R"({"midterm":92.0,"midterm_abv":49.2})");
+        else applyMidterm(cfg, R"({"midterm":94.0,"midterm_abv":51.1})");
+        handleApiSettingsProbe(cfg);
+    } else if (scenario == "low" || scenario == "lowpost") {
+        applyMidterm(cfg, R"({"midterm":35.0})");
+        handleApiSettingsProbe(cfg);
+        if (scenario == "lowpost") {
+            applyMidterm(cfg, payload);
+            handleApiSettingsProbe(cfg);
+        }
+    } else if (scenario == "post") {
+        editItem(dist, 2, 20, false);
+        reload();
+        applyMidterm(cfg, payload);
+        handleApiSettingsProbe(cfg);
+    } else if (scenario == "cancel" || scenario == "blank" || scenario == "reverse" ||
+               scenario == "masked" || scenario == "heater") {
+        editItem(dist, 4, scenario == "reverse" ? 1 : -1, scenario == "cancel");
+        if (scenario == "masked") configManager.saveConfig();
+    } else {
+        const int index = std::stoi(scenario.substr(1));
+        const int steps = std::stoi(payload);
+        switch (scenario.front()) {
+            case 'D': editItem(dist, index, steps, false); break;
+            case 'R': editItem(rect, index, steps, false); break;
+            case 'S': editItem(general, index, steps, false); break;
+            case 'P': editItem(*engine.setPwAsMenu, index, steps, false); break;
+            default: throw std::invalid_argument(scenario);
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (i) reload();
+        if (scenario == "heater") {
+            engine.activeProcess = PROCESS_DIST;
+            sensors.currentData.tank.value = 25;
+            engine.handleRazgon();
+            assert(pins.at(HEATER_PIN1) && pins.at(CONTACTOR_PIN));
+            std::cout << pins.at(HEATER_PIN2) << "\n";
+        } else std::cout << menuJson() << "\n";
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     const string test = argv[1];
@@ -357,6 +444,10 @@ int main(int argc, char** argv) {
     }
     outputs.begin(cfg.bodyValveNC);
     engine.begin(&lcd, &sensors, &outputs, &configManager);
+    if (test.rfind("lcd.", 0) == 0) {
+        menuProbe(test.substr(4), argv[2]);
+        return 0;
+    }
     if (test.rfind("mig.", 0) == 0) {
         migrationProbe(test.substr(4));
         return 0;
