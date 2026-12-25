@@ -186,10 +186,46 @@ function menuProbe(file, samples) {
     return result;
 }
 
+// А17. Используем обработчик кнопки и фактический шаг из разметки.
+function rangeProbe(file) {
+    const html = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+    const functions = ['getEditCfg', 'adjCfg', 'updateConfigDisplay', 'saveSettings'].map(name => source(html, name));
+    if (file !== 'index.html') {
+        functions.unshift(one(html, /^        const cfgRanges = \{[\s\S]*?^        const cfgAutoSave = \[[^\n]*;/gm));
+    }
+    const result = {};
+    for (const [key, value] of Object.entries({
+        mixerOffTime: 300, power: 100, cycleLim: 1, speedBodyCorr: 10, minOpenTime: 1500
+    })) {
+        const ctx = vm.createContext({
+            currentData: {cfg: {[key]: value}}, pendingCfg: null, cloudMode: false,
+            updateCloudModeUI() {}, document: {getElementById: () => null},
+            console: {log() {}, error() {}},
+            fetch(url, request) {
+                assert.equal(url, '/api/settings');
+                assert.equal(request.method, 'POST');
+                result.payload = request.body;
+                return new Promise(() => {});
+            },
+            autoSaveSetting(field, v) { assert.equal(field, key); result[key] = v; }
+        });
+        const action = key === 'minOpenTime' ? 'updateConfigDisplay()'
+            : one(html, new RegExp("adjCfg\\('" + key + "',\\s*-\\d+\\)", 'g'));
+        vm.runInContext([...functions, action].join('\n'), ctx, {timeout: 1000});
+        if (key === 'mixerOffTime') {
+            ctx.saveSettings();
+            assert.ok(result.payload);
+        }
+        result[key] ??= (ctx.pendingCfg || ctx.currentData.cfg)[key];
+    }
+    return result;
+}
+
 (async () => {
     const result = {};
     for (const file of ['index.html', 'index_landscape_knob.html']) {
-        result[file] = process.argv[2] === 'menu'
+        result[file] = process.argv[2] === 'range' ? rangeProbe(file)
+            : process.argv[2] === 'menu'
             ? menuProbe(file, JSON.parse(process.argv[3]))
             : await probe(file, file !== 'index.html');
     }

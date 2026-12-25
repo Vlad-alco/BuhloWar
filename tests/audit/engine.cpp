@@ -504,6 +504,46 @@ static void overlapProbe(const string& scenario, const char* arg) {
     }
 }
 
+static void rangeProbe(const string& mode, const char* payload) {
+    auto& cfg = configManager.getConfig();
+    cfg = SystemConfig{};
+    cfg.valve_body_capacity_heads = cfg.calibFlushSec; // изолируем А13
+    cfg.midterm = 920;
+    cfg.midterm_abv = 560;
+    EEPROM.write(ADDR_CONFIG_VERSION, 2);
+    configManager.saveConfig();
+    if (mode == "settings") {
+        http.body = payload;
+        settingsRequest(&http, [](){});
+    } else if (mode == "profile" || mode == "active") {
+        if (mode == "active") {
+            engine.handleCommand(Cmd::START_DIST, 0);
+            engine.update();
+            assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
+        }
+        profileRequest(&http, payload);
+    } else if (mode == "mixer") {
+        DistSetupMenu dist(&lcd, &configManager);
+        assert(cfg.mixerOffTime == 300);
+        editItem(dist, 8, -1, false);
+    } else if (mode == "general" || mode == "stage") {
+        cfg.power = 4200;
+        configManager.saveConfig();
+        AppState state = STATE_SETTINGS_MENU;
+        SettingsMenu general(&lcd, &configManager, &state);
+        int steps = std::stoi(payload);
+        if (mode == "general") editItem(general, 4, steps, false);
+        else editItem(*engine.setPwAsMenu, 0, steps, false);
+    } else throw std::invalid_argument(mode);
+    auto report = [&]() {
+        std::cout << "[" << http.code << "," << menuJson() << "," << cfg.shporaCorr << "]\n";
+    };
+    report();
+    cfg = SystemConfig{};
+    configManager.loadConfig();
+    report();
+}
+
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     const string test = argv[1];
@@ -557,6 +597,10 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if (test.rfind("range.", 0) == 0) {
+        rangeProbe(test.substr(6), argv[2]);
+        return 0;
+    }
     if (test.rfind("overlap.", 0) == 0) {
         overlapProbe(test.substr(8), argv[2]);
         return 0;

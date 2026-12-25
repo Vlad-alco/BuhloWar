@@ -101,6 +101,14 @@ void settingsRequest(FakeServer* server, Event afterSnapshot) {
 """).replace(snapshot, snapshot + "\n    afterSnapshot();") + "\n"
     reset = extract(ino, r"^  if \(configManager\.isProcessRunning\(\)\) \{.*?^  \}")
     wrapper += "void clearOnBoot() {\n" + reset + "\n}\n"
+    # А17. Подменяем только чтение файла с SD и окружение обработчика.
+    profile = extract(network, r"^void AppNetwork::handleLoadProfile\(\)\s*\{.*?^\}")
+    wrapper += """
+void profileRequest(FakeServer* server, String content) {
+    auto* configManager = &::configManager;
+    auto constrain = [](int v, int lo, int hi) { return std::clamp(v, lo, hi); };
+    String filename = "test";
+""" + extract(profile, r"^    SystemConfig cfg;.*?^\}") + "\n"
     (tmp / "extracted.inc").write_text(buttons + "\n" + endpoint + wrapper, encoding="utf-8")
     exe = tmp / "model"
     execute([os.environ.get("CXX", "g++"), "-std=c++17", "-I.", "engine.cpp", "-o", str(exe)], tmp)
@@ -343,8 +351,75 @@ def overlap_checks(tmp, exe):
         yield "A16", name, run(name), target, known
 
 
+def range_checks(tmp, exe):
+    import json
+
+    def read(mode, payload, key):
+        data = json.dumps(payload, separators=(",", ":"))
+        raw = execute([str(exe), "range." + mode, data], tmp)
+        first, second = map(json.loads, raw.splitlines())
+        values = []
+        for code, cfg, corr in (first, second):
+            if mode in {"settings", "profile", "active"} and code != 200:
+                raise ValueError(f"{mode} {payload} вернул {code}, проверить обработку отказа")
+            values.append(corr if key == "shporaCorr" else cfg[key])
+        return values
+
+    # Ориентиры для сравнения по №14. Спорные границы уточняются в А17.
+    for mode in ("settings", "profile"):
+        for key, lo, hi, protected in [
+            ("power", 100, 7000, False), ("asVolume", 1000, 10000, False),
+            ("cycleLim", 1, 5, False), ("razgonTemp", 40, 99, False),
+            ("minOpenTime", 50, 2000, False), ("speedHeadCorr", 10, 200, False),
+            ("speedBodyCorr", 10, 200, False), ("headsManualMl", 0, 3000, True),
+            ("headOpenMs", 1, 60, True), ("midterm", 0, 98, True),
+        ]:
+            step = 0.1 if key == "midterm" else 1
+            for v in (lo - step, lo, hi, hi + step):
+                target = min(hi, max(lo, v))
+                known = None if protected or v == target else [v, v]
+                if mode == "settings" and key == "midterm" and v < 0:
+                    # Любое отрицательное число обработчик считает отсутствующим ключом.
+                    known = [92, 92]
+                yield "A17", f"{mode}.{key}.{v}", read(mode, {key: v}, key), [target] * 2, known
+        for label, payload, target, known in [
+            ("missing", {}, 3500, None), ("null", {"power": None}, 3500, 0),
+            ("text", {"power": "ошибка"}, 3500, 0), ("zero", {"power": 0}, 100, 0)
+        ]:
+            yield ("A17", f"{mode}.power.{label}", read(mode, payload, "power"),
+                   [target] * 2, None if known is None else [known] * 2)
+        yield "A17", mode + ".pause", read(mode, {"mixerOffTime": 295}, "mixerOffTime"), [295] * 2, None
+
+    for v in (0, 1.04, 1.05, 1.50, 1.51):
+        target = min(1.50, max(1.05, v))
+        actual = read("settings", {"shporaCorr": v}, "shporaCorr")
+        yield "A17", f"settings.shporaCorr.{v}", actual, [target] * 2, None if v == target else [v] * 2
+    yield "A17", "profile.water", read("active", {"power": 4200}, "power"), [3500] * 2, [4200] * 2
+    yield "A17", "lcd.mixer", read("mixer", {}, "mixerOffTime"), [295] * 2, None
+    for mode in ("general", "stage"):
+        for step in (-1, 1):
+            known = [3500] * 2 if mode == "stage" and step == 1 else None
+            yield ("A17", f"lcd.{mode}.{step}", read(mode, step, "power"),
+                   [4200 + 100 * step] * 2, known)
+
+    pages = json.loads(execute(["node", str(HERE / "web.cjs"), "range"], ROOT))
+    for file in ("index.html", "index_landscape_knob.html"):
+        payload = json.loads(pages[file]["payload"])
+        saved = read("settings", payload, "mixerOffTime")
+        yield "A17", file + ".saved", saved, [295, 295], None if file == "index.html" else [120, 120]
+        for key, target, portrait, landscape in [
+            ("mixerOffTime", 295, None, 120), ("power", 100, 0, None),
+            ("cycleLim", 1, 0, None), ("speedBodyCorr", 10, 9, None),
+            ("minOpenTime", 1500, 100, None),
+        ]:
+            known = portrait if file == "index.html" else landscape
+            yield "A17", file + "." + key, pages[file][key], target, known
+
+
 def native_checks(tmp, groups, frames):
     exe = build(tmp)
+    if "A17" in groups:
+        yield from range_checks(tmp, exe)
     if "A16" in groups:
         yield from overlap_checks(tmp, exe)
     if "A15" in groups:
@@ -413,7 +488,7 @@ def main():
     parser.add_argument("--strict", action="store_true", help="Код 1 также при известных ошибках")
     parser.add_argument("-v", "--verbose", action="store_true", help="Все наблюдения и цели")
     args = parser.parse_args()
-    available = {row[0] for row in CASES} | {"A11", "A15", "A16"}
+    available = {row[0] for row in CASES} | {"A11", "A15", "A16", "A17"}
     groups = {item.upper().replace("А", "A") for item in args.items} or available
     if groups - available:
         parser.error("Неизвестный пункт: " + ", ".join(sorted(groups - available)))
