@@ -230,6 +230,99 @@ static void storageProbe(const string& scenario) {
     }
 }
 
+// А14. Готовим данные до обновления. Проверяем и саму память, и то,
+// как два последовательных чтения влияют на команды движка.
+static void migrationProbe(const string& scenario) {
+    auto& cfg = configManager.getConfig();
+    auto& out = std::cout;
+    const bool v1 = scenario == "v1";
+    const bool v2 = scenario == "current" || scenario == "small";
+    const bool blank = scenario == "blank";
+    if (!blank) {
+        if (v1 || v2) EEPROM.write(ADDR_CONFIG_VERSION, v1 ? 1 : 2);
+        configManager.writeInt(ADDR_HEAD_OPEN_SEC, v1 || v2 ? 1 : 1200);
+        configManager.writeInt(ADDR_HEAD_CLOSE_SEC, v1 || v2 ? 3 : 3000);
+        configManager.writeInt(ADDR_BODY_OPEN_SEC, v1 || v2 ? 2 : 2000);
+        configManager.writeInt(ADDR_BODY_CLOSE_SEC, v1 || v2 ? 4 : 4000);
+        configManager.writeInt(ADDR_MIDTERM, scenario == "current" ? 920 : 92);
+        configManager.writeInt(ADDR_MIDTERM_ABV, scenario == "current" ? 430 : 43);
+        configManager.writeInt(ADDR_BAK_STOP_TEMP, 99);
+        configManager.writeInt(ADDR_HEADS_MANUAL_ML, 234);
+    }
+    const auto original = EEPROM.bytes;
+    EEPROM.trace = true;
+    configManager.begin();
+    EEPROM.trace = false;
+    const auto first = cfg;
+    auto values = [&](const SystemConfig& c) {
+        out << c.headOpenSec << "/" << c.headCloseSec << "/" << c.bodyOpenSec << "/"
+            << c.bodyCloseSec << "/" << c.midterm << "/" << c.midterm_abv;
+    };
+    if (scenario == "commits") {
+        // Ни одна сохранённая версия не должна обещать пересчёт, которого ещё нет.
+        bool times = true, tenths = true, reached = false;
+        for (const auto& saved : EEPROM.snapshots) {
+            EEPROM.bytes = saved;
+            const auto v = EEPROM.read(ADDR_CONFIG_VERSION);
+            if (v == 255) continue;
+            if (v >= 1)
+                times &= configManager.readInt(ADDR_HEAD_OPEN_SEC, -1) == 1 &&
+                         configManager.readInt(ADDR_HEAD_CLOSE_SEC, -1) == 3 &&
+                         configManager.readInt(ADDR_BODY_OPEN_SEC, -1) == 2 &&
+                         configManager.readInt(ADDR_BODY_CLOSE_SEC, -1) == 4;
+            if (v >= 2) {
+                reached = true;
+                tenths &= configManager.readInt(ADDR_MIDTERM, -1) == 920 &&
+                          configManager.readInt(ADDR_MIDTERM_ABV, -1) == 430;
+            }
+        }
+        out << reached << "/" << times << "/" << tenths;
+        return;
+    }
+    if (scenario == "untouched") {
+        auto after = EEPROM.bytes;
+        // Пропускаем только поля обеих миграций и ячейки из А13.
+        for (int addr : {ADDR_HEAD_OPEN_SEC, ADDR_HEAD_CLOSE_SEC, ADDR_BODY_OPEN_SEC,
+                         ADDR_BODY_CLOSE_SEC, ADDR_MIDTERM, ADDR_MIDTERM_ABV,
+                         ADDR_VALVE_BODY_CAP_HEADS, ADDR_ENG_CALIB_FLUSH_SEC})
+            for (int i = 0; i < 4; ++i) after.at(addr+i) = original.at(addr+i);
+        after.at(ADDR_CONFIG_VERSION) = original.at(ADDR_CONFIG_VERSION);
+        out << (after == original);
+        return;
+    }
+    if (scenario == "full") configManager.saveConfig();
+    if (scenario == "dist") configManager.saveDistConfig();
+    if (scenario == "rect") configManager.saveRectConfig();
+    if (scenario == "both") { configManager.saveDistConfig(); configManager.saveRectConfig(); }
+    const auto saved = EEPROM.bytes;
+    cfg = SystemConfig{};
+    configManager.loadConfig();
+    if (scenario == "threshold1" || scenario == "threshold2") {
+        if (scenario == "threshold1") cfg = first;
+        engine.activeProcess = PROCESS_DIST;
+        engine.currentStatus.bmeAvailable = false;  // 760 мм рт. ст.
+        engine.changeStage(Stage::OTBOR);
+        sensors.currentData.tank.value = 80;
+        engine.handleDistOtbor();
+        assert(engine.currentStage == Stage::OTBOR || engine.currentStage == Stage::REPLACEMENT);
+        out << (engine.currentStage == Stage::REPLACEMENT);
+    } else if (scenario == "head1" || scenario == "head2") {
+        if (scenario == "head1") cfg = first;
+        engine.handleCommand(Cmd::TEST_HEAD, 0);
+        assert(engine.headTestStatus.active && outputs.headValveCycling);
+        out << outputs.headValveOpenMs << "/" << outputs.headValveCloseMs;
+        clockms += 1000UL * cfg.active_test;
+        engine.update();
+        out << "/" << outputs.headValveCycling;
+    } else if (scenario == "repeat") {
+        out << (saved == EEPROM.bytes);
+    } else {
+        values(first);
+        out << "|";
+        values(cfg);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     const string test = argv[1];
@@ -264,6 +357,10 @@ int main(int argc, char** argv) {
     }
     outputs.begin(cfg.bodyValveNC);
     engine.begin(&lcd, &sensors, &outputs, &configManager);
+    if (test.rfind("mig.", 0) == 0) {
+        migrationProbe(test.substr(4));
+        return 0;
+    }
     if (test.rfind("mem.", 0) == 0) {
         storageProbe(test.substr(4));
         return 0;

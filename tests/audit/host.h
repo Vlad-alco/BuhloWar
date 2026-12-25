@@ -75,7 +75,13 @@ struct Memory {
     std::array<byte, 512> bytes;
     Memory() { bytes.fill(255); }
     bool begin(int) { return true; }
-    bool commit() { return true; }
+    // А14. Снимки содержимого при успешных commit только в опытах миграции.
+    bool trace = false;
+    std::vector<std::array<byte, 512>> snapshots;
+    bool commit() {
+        if (trace) snapshots.push_back(bytes);
+        return true;
+    }
     void write(int i, byte v) { bytes.at(i) = v; }
     byte read(int i) { return bytes.at(i); }
 } EEPROM;

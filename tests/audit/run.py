@@ -80,6 +80,10 @@ void emitCodes(SafetyState value) {
 BOTH = ("DIST", "RECT")
 RECT = ("RECT",)
 ONCE = ("host",)
+# А14. До и после повторного чтения данных старой платы.
+corrected = "1/3/2/4/920/430|1/3/2/4/920/430"
+stale = "1/3/2/4/920/430|1200/3000/2000/4000/92/43"
+old_threshold = "1/3/2/4/920/430|1/3/2/4/92/43"
 CASES = [
     ("A01", "stop", BOTH, "1/0/1", None),
     ("A01", "twice", BOTH, "1/0/1", "1/1/0"),
@@ -141,6 +145,23 @@ CASES = [
     ("A13", "mem.control", RECT, "100/11900", None),
     ("A13", "mem.standard", RECT, "100/11900", "100/1700"),
     ("A13", "mem.kss", RECT, "100/11900", "100/1700"),
+    # А14. Четыре времени клапанов, температура и крепость в десятых долях.
+    ("A14", "mig.blank", ONCE, "1/10/2/10/350/0|1/10/2/10/350/0", "1/10/2/10/350/0|1/10/2/10/35/0"),
+    ("A14", "mig.old", ONCE, corrected, stale),
+    ("A14", "mig.v1", ONCE, corrected, old_threshold),
+    ("A14", "mig.current", ONCE, corrected, None),
+    ("A14", "mig.small", ONCE, "1/3/2/4/92/43|1/3/2/4/92/43", None),
+    ("A14", "mig.full", ONCE, corrected, None),
+    ("A14", "mig.dist", ONCE, corrected, "1/3/2/4/920/430|1200/3000/2000/4000/920/430"),
+    ("A14", "mig.rect", ONCE, corrected, old_threshold),
+    ("A14", "mig.both", ONCE, corrected, None),
+    ("A14", "mig.commits", ONCE, "1/1/1", "1/0/0"),
+    ("A14", "mig.untouched", ONCE, "1", None),
+    ("A14", "mig.repeat", ONCE, "1", None),
+    ("A14", "mig.threshold1", ("DIST",), "0", None),
+    ("A14", "mig.threshold2", ("DIST",), "0", "1"),
+    ("A14", "mig.head1", ONCE, "1000/3000/0", None),
+    ("A14", "mig.head2", ONCE, "1000/3000/0", "1200000/3000000/0"),
 ]
 
 
