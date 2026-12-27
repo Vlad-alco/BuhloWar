@@ -18,6 +18,12 @@
 #include "SDLogger.h"
 #include "CloudManager.h"
 #include <RTClib.h>
+#include <esp_sntp.h>
+#include <atomic>
+
+static RTC_DS3231 rtc;
+static bool rtcAvailable = false;
+static std::atomic<bool> networkTimeReceived{false};
 #include <esp_system.h> // Для получения причины сброса
 #include <esp_task_wdt.h>       // Сторожевой таймер задач (этап 2: авто-перезагрузка при зависании loop)
 #include <esp_arduino_version.h> // Определяет ESP_ARDUINO_VERSION_MAJOR (совместимость API ядра 2.x / 3.x)
@@ -138,39 +144,31 @@ void setup() {
   }
 
    // === СИНХРОНИЗАЦИЯ ВРЕМЕНИ С DS3231 ===
-  RTC_DS3231 rtc;
-  if (rtc.begin(&Wire)) {
-    DateTime now = rtc.now();
-    
-    // Получаем настройку часового пояса из конфига (теперь — реальную из EEPROM)
-    // Часовой пояс хранится как смещение в часах (например, 3 для Москвы)
-    int tzOffset = configManager.getConfig().timezoneOffset;
-    
-    // ВАЖНО: DS3231 хранит локальное время, а системе нужно UTC.
-    // Вычитаем часы, чтобы получить UTC (например, 17:07 - 3ч = 14:07 UTC)
-    time_t utcTime = now.unixtime() - (tzOffset * 3600);
-    
-    struct timeval tv;
-    tv.tv_sec = utcTime;
-    tv.tv_usec = 0;
-    settimeofday(&tv, NULL);
-    
-    // Устанавливаем переменную окружения для часового пояса (чтобы localtime() работал верно)
-    // Формат: "UTC-3" для Москвы (знак минус, так как UTC = Local - Offset)
-    char tzSign = (tzOffset >= 0) ? '+' : '-';
-    int absOffset = (tzOffset >= 0) ? tzOffset : -tzOffset;
-    String tzStr = "UTC" + tzSign + String(absOffset);
-    setenv("TZ", tzStr.c_str(), 1);
-    tzset();
-    
-    Serial.println("[System] Time synced from DS3231 (adjusted for TZ)");
+  // Только сетевой клиент подтверждает получение точного времени.
+  // В его задаче меняем один флаг, шину I2C обслуживает только loopTask.
+  sntp_set_time_sync_notification_cb([](struct timeval*) {
+    networkTimeReceived.store(true);
+  });
+  // POSIX задаёт обратный знак смещения. Москва UTC+3 записывается UTC-3.
+  const int offsetHours = configManager.getConfig().timezoneOffset;
+  char timezoneRule[20];
+  snprintf(timezoneRule, sizeof(timezoneRule), "UTC%+d", -offsetHours);
+  setenv("TZ", timezoneRule, 1);
+  tzset();
+
+  rtcAvailable = rtc.begin(&Wire);
+  if (rtcAvailable) {
+    // DS3231 хранит UTC. Местный пояс применяется только при отображении.
+    struct timeval tv = {};
+    tv.tv_sec = rtc.now().unixtime();
+    settimeofday(&tv, nullptr);
+    Serial.println("[System] Time synced from DS3231 (UTC)");
     logger.log("Time synced from RTC");
   } else {
     Serial.println("[System] DS3231 not found");
     logger.log("DS3231 RTC not found!");
   }
 
-  
   pinMode(BUTTON_UP_PIN, INPUT_PULLUP);
   pinMode(BUTTON_DOWN_PIN, INPUT_PULLUP);
   pinMode(BUTTON_SET_PIN, INPUT_PULLUP);
@@ -354,6 +352,23 @@ void loop() {
   // Вызывается каждый оборот — если loop() где-то зависнет, кормление
   // прекратится и через 30 с ESP32 перезагрузится (см. setup(), шаг 9).
   esp_task_wdt_reset();
+  // После первого ответа сервера сверяем часы раз в минуту.
+  // Вычитание без знака сохраняет интервал при переполнении millis().
+  static uint32_t lastRtcCheck = 0;
+  const uint32_t rtcTick = millis();
+  if (rtcAvailable && networkTimeReceived.load() && rtcTick - lastRtcCheck >= 60000UL) {
+    lastRtcCheck = rtcTick;
+    const DateTime reading = rtc.now();
+    const int64_t utc = time(nullptr);
+    const int64_t delta = utc - int64_t(reading.unixtime());
+    // Не записываем при некорректном чтении или разнице ровно две секунды.
+    if (reading.year() >= 2020 && reading.year() <= 2099 &&
+        utc >= 1577836800LL && utc < 4102444800LL && (delta > 2 || delta < -2)) {
+      rtc.adjust(DateTime(uint32_t(utc)));
+      logger.log("RTC adjusted from network time (UTC)");
+    }
+  }
+
 
   // === ВАЖНО: appNetwork.update() больше НЕ вызывается здесь! ===
   // Network Task запущен на Core 0 через startTask() в setup()

@@ -482,19 +482,77 @@ def classify(actual, target, known):
     return "FAIL"
 
 
+def clock_checks(tmp):
+    # Исполняем фрагменты скетча. Вместо микросхемы считаем чтения и записи.
+    ino = (ROOT / "BuhloWar.ino").read_text(encoding="utf-8")
+    tick = ino[ino.index("static uint32_t lastRtcCheck"):].split("\n  }", 1)[0] + "\n  }"
+    zone = ino[ino.index("char timezoneRule"):ino.index("setenv(", ino.index("char timezoneRule"))]
+    source = """
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+struct DateTime {
+    uint32_t value;
+    DateTime(uint32_t n):value(n){}
+    int year() const {return 2026;}
+    uint32_t unixtime() const {return value;}
+};
+struct Clock {
+    int reads=0, writes=0;
+    uint32_t value=1800000000;
+    DateTime now(){++reads; return value;}
+    void adjust(DateTime d){++writes; value=d.value;}
+} rtc;
+struct Log { void log(const char*){} } logger;
+std::atomic<bool> networkTimeReceived{false};
+bool rtcAvailable=true;
+uint32_t ms=60000, second=1800000010;
+uint32_t millis(){return ms;}
+#define time(x) second
+void step(){
+""" + tick + """
+}
+int main(){
+    for(int offsetHours: {3,-5,0}){
+""" + zone + """
+        puts(timezoneRule);
+    }
+    step(); printf("%d ",rtc.reads);
+    networkTimeReceived=true; rtcAvailable=false; step(); printf("%d ",rtc.reads);
+    rtcAvailable=true; ms=59999; step(); printf("%d ",rtc.reads);
+    for(int delta: {-2,2,-3,3,0}){
+        ms+=60000; second=rtc.value+delta; step(); printf("%d ",rtc.writes);
+    }
+    printf("%u",rtc.value);
+}
+"""
+    (tmp / "clock.cpp").write_text("#include <initializer_list>\n" + source, encoding="utf-8")
+    exe = tmp / "clock"
+    execute([os.environ.get("CXX", "g++"), "-std=c++17", "clock.cpp", "-o", str(exe)], tmp)
+    actual = execute([str(exe)], tmp).split()
+    names = "UTC+3 UTC-5 UTC0 offline absent early minus2 plus2 minus3 plus3 equal value".split()
+    expected = "UTC-3 UTC+5 UTC+0 0 0 0 0 0 1 2 2 1800000000".split()
+    if len(actual) != len(expected):
+        raise ValueError("Неполный ответ модели часов")
+    for name, result, goal in zip(names, actual, expected):
+        yield "A35", name, result, goal, None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("items", nargs="*", help="Например A01 А04 A09. Без номеров — весь набор.")
     parser.add_argument("--strict", action="store_true", help="Код 1 также при известных ошибках")
     parser.add_argument("-v", "--verbose", action="store_true", help="Все наблюдения и цели")
     args = parser.parse_args()
-    available = {row[0] for row in CASES} | {"A11", "A15", "A16", "A17"}
+    available = {row[0] for row in CASES} | {"A11", "A15", "A16", "A17", "A35"}
     groups = {item.upper().replace("А", "A") for item in args.items} or available
     if groups - available:
         parser.error("Неизвестный пункт: " + ", ".join(sorted(groups - available)))
     with tempfile.TemporaryDirectory(prefix="buhlowar-") as folder:
         frames = {}
         checks = list(native_checks(Path(folder), groups, frames))
+        if "A35" in groups:
+            checks.extend(clock_checks(Path(folder)))
         if groups.intersection({"A04", "A10", "A11"}):
             checks.extend(web_checks(groups, frames))
 
