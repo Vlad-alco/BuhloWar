@@ -2924,12 +2924,14 @@
 
             // Status + counter
             let statusText='НОРМА',statusClass='normal',counterVal=currentData.stageTimeSec||0;
-            if(currentData.tsa>=tsaLimit){statusText='АВАРИЯ';statusClass='alarm';counterVal=currentData.alarmTimerSec||0;}
+            if(currentData.tsa>=tsaLimit){statusText='АВАРИЯ';statusClass='alarm';}
             else if(currentData.box_temp>boxMax){statusText='ВНИМАНИЕ';statusClass='warn';}
             if(stage==='NASEBYA'&&cfg){const t=(cfg.nasebTime||10)*60;counterVal=t-(currentData.stageTimeSec||0);if(counterVal<0)counterVal=0;}
-            else if(stage==='FINISHING_WORK'){counterVal=currentData.finishingRemainSec||0;}
+            else if(stage==='FINISHING'||stage==='FINISHING_WORK'){counterVal=currentData.finishingRemainSec||0;}
             const se=document.getElementById('mon-sys-status');if(se){if(se.firstChild)se.firstChild.nodeValue=statusText;se.className='status-tag '+statusClass;}
-            document.getElementById('mon-counter').textContent=formatTime(counterVal);
+            // Шкала сохраняет время этапа, главный счётчик при аварии показывает таймер TSA.
+            const mainTime=currentData.tsa>=tsaLimit?(currentData.alarmTimerSec||0):counterVal;
+            document.getElementById('mon-counter').textContent=formatTime(mainTime);
             document.getElementById('center-time-val').textContent=formatTime(currentData.time||0);
             updateStageTimeline(stage,counterVal);
             drawBadges();

@@ -219,8 +219,8 @@ CASES = [
 # В случае alarm основной индикатор должен показывать VREAC.
 # На горизонтальной шкале проверяем отдельно остаток самого этапа.
 TIMERS = {
-    "cool": ("04:00", "01:00", BOTH),
-    "coolEnd": ("00:10", "04:50", BOTH),
+    "cool": ("04:00", None, BOTH),
+    "coolEnd": ("00:10", None, BOTH),
     "first": ("08:00", None, RECT),
     "short": ("01:00", "08:00", RECT),
     "long": ("06:00", "00:00", RECT),
@@ -465,7 +465,7 @@ def web_checks(groups, frames):
                 target, known, _ = TIMERS[case]
                 key = channel + "." + name
                 if case == "alarm":
-                    target, known = "02:10", "08:00"
+                    target, known = "02:10", None
                 yield "A11", file + "." + key, pages[file][key], target, known
                 if file == "index_landscape_knob.html":
                     # Время шкалы должно соответствовать этапу, независимо от тревоги.

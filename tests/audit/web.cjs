@@ -26,7 +26,7 @@ async function probe(file, landscape) {
     const monitor = source(html, landscape ? 'updateMonitoringHUD' : 'updateMonitoringPage');
     const controls = landscape
         ? one(monitor, /const stage=currentData\.stage[^\n]*\n[^\n]*const cfg=[^\n]*\n[^\n]*const tsaLimit=[^\n]*\n[^\n]*const boxMax=[^\n]*/g)
-          + '\n' + one(monitor, /let statusText=[\s\S]*?getElementById\('mon-counter'\).*?formatTime\(counterVal\);/g)
+          + '\n' + one(monitor, /let statusText=[\s\S]*?getElementById\('mon-counter'\).*?formatTime\(mainTime\);/g)
         : one(monitor, /const statusEl = document\.getElementById\('mon-sys-status'\)[\s\S]*?counterEl\.textContent = formatTime\(counterVal\);/g);
     const nodes = {'mon-sys-status': {firstChild: {}}, 'mon-counter': {}, 'tl-cells': {}};
     const timeline = landscape
@@ -77,6 +77,15 @@ async function probe(file, landscape) {
     }
 
     if (process.argv[2] === 'stage2') {
+        // Проверяем обе подписи охлаждения и приоритет TSA на главном индикаторе.
+        for (const stage of ['FINISHING', 'FINISHING_WORK']) {
+            for (const remote of [false, true]) {
+                const cooling = {stage, stageTimeSec: 60, finishingRemainSec: 240};
+                assert.equal((await read(remote, 2, 92, 25, 130, cooling)).split('/')[1], '02:10');
+                if (landscape) assert.match(nodes['tl-cells'].innerHTML, /tl-cell active[^<]*<span[^>]*>ФИНИШ<\/span><span[^>]*>04:00</);
+                assert.equal((await read(remote, 0, 80, 25, 0, cooling)).split('/')[1], '04:00');
+            }
+        }
         const messages = {textContent:''};
         ctx.document.querySelectorAll = selector => selector === '.command-notice' ? [messages] : [];
         const base = {bootId:'bootA',runId:'bootA-1',snapshot:1,head:0,volumesValid:true,
