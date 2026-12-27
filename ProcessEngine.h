@@ -30,6 +30,7 @@ struct ProcessFrame {
     uint32_t atMs = 0;
     String bootId, runId;
     bool rectVolumes = false;
+    bool headCycling = false, bodyCycling = false;
     bool heat = false, mixer = false, water = false, head = false, body = false;
     float referenceTemp = 0, referencePressure = 0;
     uint32_t rejected[SENSOR_COUNT]{}, stale[SENSOR_COUNT]{}, measuredMs[SENSOR_COUNT]{};

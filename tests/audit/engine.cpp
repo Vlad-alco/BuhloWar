@@ -718,6 +718,23 @@ int main(int argc, char** argv) {
         out << ok;
         return 0;
     }
+    if (test == "outletCycle") {
+        // Пауза между импульсами не завершает отбор.
+        ProcessFrame f;
+        if (rect) outputs.startHeadValveCycling(100, 900);
+        else outputs.startBodyValveCycling(100, 900);
+        clockms += 500;
+        outputs.update();
+        engine.publishStatus();
+        assert(engine.getFrame(f));
+        bool ok = f.headCycling == rect && f.bodyCycling == !rect &&
+                  !(rect ? f.head : f.body);
+        outputs.stopValveCycling();
+        engine.publishStatus();
+        assert(engine.getFrame(f));
+        out << (ok && !f.headCycling && !f.bodyCycling);
+        return 0;
+    }
     if (test == "bodyAfterDist") {
         // Последовательность с платы. Охлаждение завершаем по времени.
         cfg.bodyValveNC = true;

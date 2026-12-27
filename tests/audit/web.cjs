@@ -23,12 +23,13 @@ async function probe(file, landscape) {
     // Синтаксис проверяем для целых встроенных скриптов, затем исполняем выбранные функции.
     for (const script of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)) new vm.Script(script[1]);
     const functions = ['acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'checkSafetyAlarm', 'formatTime'];
+    if (landscape) functions.push('rectOutlets','drawRectOutlets');
     const monitor = source(html, landscape ? 'updateMonitoringHUD' : 'updateMonitoringPage');
     const controls = landscape
         ? one(monitor, /const stage=currentData\.stage[^\n]*\n[^\n]*const cfg=[^\n]*\n[^\n]*const tsaLimit=[^\n]*\n[^\n]*const boxMax=[^\n]*/g)
           + '\n' + one(monitor, /let statusText=[\s\S]*?getElementById\('mon-counter'\).*?formatTime\(mainTime\);/g)
         : one(monitor, /const statusEl = document\.getElementById\('mon-sys-status'\)[\s\S]*?counterEl\.textContent = formatTime\(counterVal\);/g);
-    const nodes = {'mon-sys-status': {firstChild: {}}, 'mon-counter': {}, 'tl-cells': {}};
+    const nodes = {'mon-sys-status': {firstChild: {}}, 'mon-counter': {}, 'tl-cells': {querySelector:()=>null}};
     const timeline = landscape
         ? one(html, /const TL_SEQ = \{[\s\S]*?let tlPrevStage=null,tlStageStart=0,tlElapsed=\{\};/g)
           + '\n' + source(html, 'updateStageTimeline')
@@ -77,6 +78,37 @@ async function probe(file, landscape) {
     }
 
     if (process.argv[2] === 'stage2') {
+        if (landscape) {
+            for (const id of ['headBranch','headSymbol','headMark','headDrops','headLabel',
+                              'valveBody','valveMark','bodyDrops','bodyLabel']) {
+                assert.ok(html.includes('id="'+id+'"'));
+                nodes[id]={style:{},setAttribute(k,v){this[k]=v;}};
+            }
+            // В паузе оба выхода закрыты. Капли есть только у работающего цикла.
+            for (const remote of [false,true]) {
+                const f={stage:'GOLOVY',headValveOpen:false,bodyValveOpen:false,
+                    headValveCycling:true,bodyValveCycling:false,useHeadValve:true};
+                await read(remote,0,80,25,0,f);
+                ctx.drawRectOutlets(ctx.currentData.outlets);
+                assert.equal(nodes.headBranch.style.display,'');
+                assert.equal(nodes.headDrops.style.display,'');
+                assert.equal(nodes.bodyDrops.style.display,'none');
+                const shared={...f,useHeadValve:false,headValveCycling:false,bodyValveCycling:true};
+                for(const [stage,label] of [['GOLOVY','Головы'],['TELO','Тело'],['IDLE','Отбор']]){
+                    await read(remote,0,80,25,0,{...shared,stage,bodyValveCycling:stage!=='IDLE'});
+                    ctx.drawRectOutlets(ctx.currentData.outlets);
+                    assert.equal(nodes.headBranch.style.display,'none');
+                    assert.equal(nodes.bodyLabel.textContent,label);
+                    assert.equal(nodes.bodyDrops.style.display,stage==='IDLE'?'none':'');
+                }
+                ctx.drawRectOutlets(ctx.rectOutlets({...f,headValveCycling:false,bodyValveOpen:true}));
+                assert.equal(nodes.headDrops.style.display,'none');
+                assert.equal(nodes.bodyDrops.style.display,'');
+                ctx.drawRectOutlets(null);
+                assert.equal(nodes.bodyDrops.style.display,'none');
+                assert.ok(nodes.bodyLabel.textContent.endsWith('?'));
+            }
+        }
         // Проверяем обе подписи охлаждения и приоритет TSA на главном индикаторе.
         for (const stage of ['FINISHING', 'FINISHING_WORK']) {
             for (const remote of [false, true]) {

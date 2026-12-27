@@ -662,6 +662,8 @@ static void appendFrameInfo(String& json, const ProcessFrame& f) {
     json += "\"paused\":" + String(f.status.isPaused ? "true" : "false") + ",";
     json += "\"headValveOpen\":" + String(f.head ? "true" : "false") + ",";
     json += "\"bodyValveOpen\":" + String(f.body ? "true" : "false") + ",";
+    json += "\"headValveCycling\":" + String(f.headCycling ? "true" : "false") + ",";
+    json += "\"bodyValveCycling\":" + String(f.bodyCycling ? "true" : "false") + ",";
     json += "\"volumesValid\":" + String(f.rectVolumes ? "true" : "false") + ",";
     json += "\"sensorValid\":{\"tsa\":" + String(f.sensors.isTsaValid() ? "true" : "false");
     json += ",\"tank\":" + String(f.sensors.isTankValid() ? "true" : "false");

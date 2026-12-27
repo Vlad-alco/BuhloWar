@@ -1330,15 +1330,29 @@
                                 <!-- Тонкий правый блик -->
                                 <rect x="223" y="160" width="3" height="300" rx="1.5" fill="rgba(143,212,255,0.18)"></rect>
 
+                                <!-- ===== ГОЛОВЫ: отвод от стыка дефлегматора и царги ===== -->
+                                <g id="headBranch" transform="translate(-176 -47)" style="display:none">
+                                    <path d="M340 196 H300 a12 12 0 0 0 -12 12" fill="none" stroke="#33506e" stroke-width="12" stroke-linecap="round"></path>
+                                    <path d="M340 196 H300 a12 12 0 0 0 -12 12" fill="none" stroke="url(#glass)" stroke-width="7.5" stroke-linecap="round"></path>
+                                    <ellipse cx="288" cy="208" rx="16" ry="6" fill="url(#steelV)" stroke="#2c3238" stroke-width="1"></ellipse>
+                                    <circle id="headSymbol" cx="288" cy="208" r="13" fill="#16222f" stroke="#4a6785" stroke-width="2"></circle>
+                                    <path id="headMark" d="M282 208 h12" stroke="#5a6b7a" stroke-width="3" stroke-linecap="round" transform="rotate(0 288 208)"></path>
+                                    <text id="headLabel" x="288" y="181" text-anchor="middle" fill="#7fb0e6" font-size="15" font-weight="600" font-family="system-ui">Головы</text>
+                                    <path d="M283 221 h10 l-2 13 h-6 z" fill="#33506e"></path>
+                                    <use href="#rectBottle" y="47"></use>
+                                    <g id="headDrops" class="product-layer"></g>
+                                </g>
+
                                 <!-- ===== УЗЕЛ ОТБОРА + игольчатый клапан (только в ректификации) ===== -->
-                                <g>
+                                <g id="bodyBranch">
                                     <path d="M232 196 h34 a12 12 0 0 1 12 12 v14" fill="none" stroke="#33506e" stroke-width="12" stroke-linecap="round"></path>
                                     <path d="M232 196 h34 a12 12 0 0 1 12 12 v14" fill="none" stroke="url(#glass)" stroke-width="7.5" stroke-linecap="round"></path>
                                     <ellipse cx="288" cy="208" rx="16" ry="6" fill="url(#steelV)" stroke="#2c3238" stroke-width="1"></ellipse>
                                     <circle id="valveBody" cx="288" cy="208" r="13" fill="#16222f" stroke="#4a6785" stroke-width="2"></circle>
                                     <path id="valveMark" d="M282 208 h12" stroke="#5a6b7a" stroke-width="3" stroke-linecap="round" transform="rotate(0 288 208)"></path>
-                                    <text x="288" y="184" text-anchor="middle" fill="#7fb0e6" font-size="11" font-weight="600" font-family="system-ui">Отбор</text>
+                                    <text id="bodyLabel" x="288" y="181" text-anchor="middle" fill="#7fb0e6" font-size="15" font-weight="600" font-family="system-ui">Отбор</text>
                                     <path d="M283 221 h10 l-2 13 h-6 z" fill="#33506e"></path>
+                                    <g id="rectBottle">
                                     <clipPath id="bottleClip"><path d="M281 378 q-17 6 -17 28 v46 a24 12 0 0 0 48 0 v-46 q0 -22 -17 -28 z"></path></clipPath>
                                     <rect x="279" y="356" width="18" height="7" rx="3" fill="#33506e"></rect>
                                     <rect x="281" y="360" width="14" height="20" rx="3" fill="url(#glass)" stroke="#3a5674" stroke-width="1.4"></rect>
@@ -1349,7 +1363,8 @@
                                         <ellipse cx="288" cy="430" rx="24" ry="2.2" fill="#ffffff" opacity=".7"></ellipse>
                                     </g>
                                     <rect x="270" y="388" width="6" height="66" rx="3" fill="url(#tubeHi)"></rect>
-                                    <g class="product-layer"></g>
+                                    </g>
+                                    <g id="bodyDrops" class="product-layer"></g>
                                 </g>
 
                                 <!-- ===== ПЕРЕХОД ЦАРГА→КУБ (кламп) ===== -->
@@ -2780,10 +2795,15 @@
                 // Проверяем результат независимо от повторов снимка.
                 if (!cloudMode) checkReceipts(newData);
                 if ((cloudMode && currentData.online === false) || !acceptFrame(newData)) {
+                    if(!newData||newData.snapshotStale||newData.available===false||(cloudMode&&currentData.online===false)){
+                        currentData.outlets=null;
+                        drawRectOutlets(null);
+                    }
                     syncInProgress = false;
                     return;
                 }
                 if (newData.process || newData.running) currentData.startPending = false;
+                currentData.outlets=rectOutlets(newData);
                 // Copy all data fields
                 ['tsa','tsar','aqua','tank','stage','time','process','str_bak','str_out','str_bak_valid','str_out_valid',
                  'pressure','box_temp','humidity','bmeWorking','power','network_mode','online','alarmTimerSec','rectMethodName','rectSubStage',
@@ -2822,6 +2842,8 @@
                 updateValveCalibrationStatus();
                 syncInProgress=false;
             }catch(e){
+                currentData.outlets=null;
+                drawRectOutlets(null);
                 if(e.name!=='AbortError'){syncInProgress=false;const el=document.getElementById('esp32-status');if(el){el.style.background='var(--neon-red)';el.style.boxShadow='0 0 6px var(--neon-red)';}}
                 else syncInProgress=false;
             }
@@ -4257,7 +4279,9 @@
                 e.setAttribute('class','product');
                 e.style.setProperty('--pdur',dur+'s');
                 e.style.animationDelay=delay+'s';
-                e.style.display='none';
+                // В RECT видимость задаётся всей группе капель для каждого клапана.
+                if(isDist)e.style.display='none';
+                else productLayer.style.display='none';
                 productLayer.appendChild(e);
             }
         });
@@ -4302,12 +4326,46 @@
     // Обновляет:
     //   1. Какая группа видна (apparatusRect или apparatusDist) — по currentData.process
     //   2. Поворот иглы клапана (только в rect-режиме)
-    //   3. Видимость капель продукта — по valveOpen (rect) или всегда в dist
+    //   3. Видимость капель продукта — по команде или циклу в RECT, по нагреву в DIST
     //   4. Интенсивность нагрева, пара, пузырьков — по heaterOn
     //   5. Проток в дефлегматоре — по waterValveOpen (главное требование!)
     // Вызывается из updateMonitoringHUD() каждую секунду.
+        // Один снимок определяет схему и оба режима, независимо от несохранённых настроек.
+        function rectOutlets(data){
+            const separate=data.cfg?.useHeadValve ?? data.useHeadValve;
+            const heads=data.stage==='GOLOVY'||data.stage==='GOLOVY_OK';
+            function active(open,cycling){
+                // Отсутствие сведений о цикле не означает закрытый клапан.
+                if(open===true||cycling===true)return true;
+                return open===false&&cycling===false ? false : null;
+            }
+            return {
+                separate:separate===true,
+                head:active(data.headValveOpen,data.headValveCycling),
+                body:active(data.bodyValveOpen,data.bodyValveCycling),
+                label:separate===true?'Тело':heads?'Головы':data.stage==='TELO'?'Тело':'Отбор'
+            };
+        }
+
+        function drawRectOutlets(state){
+            const branch=document.getElementById('headBranch');
+            if(!branch)return;
+            // При потере связи сохраняем компоновку, но убираем признаки отбора.
+            if(state)branch.style.display=state.separate?'':'none';
+            function paint(symbol,mark,drops,label,title,on){
+                const color=on==null?'#edb75c':on?'#35e0d0':'#5a6b7a';
+                const line=document.getElementById(mark);
+                line.setAttribute('transform','rotate('+(on?80:0)+' 288 208)');
+                line.setAttribute('stroke',color);
+                document.getElementById(symbol).setAttribute('stroke',color);
+                document.getElementById(label).textContent=title+(on==null?' ?':'');
+                document.getElementById(drops).style.display=on?'':'none';
+            }
+            paint('headSymbol','headMark','headDrops','headLabel','Головы',state?.head);
+            paint('valveBody','valveMark','bodyDrops','bodyLabel',state?.label||'Отбор',state?.body);
+        }
+
     function updateApparatusSVG(){
-        const stage=currentData.stage||'';
         const heaterOn=!!currentData.heaterOn;
         const waterOn=!!currentData.waterValveOpen;
 
@@ -4324,26 +4382,8 @@
         if(rectG)rectG.style.display=(displayProcess===1)?'none':'';
         if(distG)distG.style.display=(displayProcess===1)?'':'none';
 
-        // === Логика клапана (только в ректификации) ===
-        const valveOpen=(stage==='GOLOVY'||stage==='GOLOVY_OK'||stage==='TELO'||stage==='NASEBYA');
-        const valveMark=document.getElementById('valveMark');
-        if(valveMark){
-            const angle=valveOpen?80:0;
-            valveMark.setAttribute('transform',`rotate(${angle} 288 208)`);
-            valveMark.setAttribute('stroke',valveOpen?'#35e0d0':'#5a6b7a');
-        }
-        const valveBody=document.getElementById('valveBody');
-        if(valveBody){
-            valveBody.setAttribute('stroke',valveOpen?'#35e0d0':'#4a6785');
-        }
-
-        // === Капли продукта ===
-        // В ректификации: видны когда клапан открыт (valveOpen)
-        // В дистилляции: видны всегда когда нагрев работает (конденсат капает)
-        const showProductDist=heaterOn; // в дистилляции капли зависят от нагрева
-        document.querySelectorAll('.product-layer .product').forEach(d=>{
-            d.style.display=valveOpen?'':'none';
-        });
+        drawRectOutlets(currentData.outlets);
+        const showProductDist=heaterOn;
         document.querySelectorAll('.product-layer-dist .product').forEach(d=>{
             d.style.display=showProductDist?'':'none';
         });

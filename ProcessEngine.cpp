@@ -234,6 +234,9 @@ void ProcessEngine::publishStatus() {
     back.water = outputManager->isWaterValveOpen();
     back.head = outputManager->isHeadValveOpen();
     back.body = outputManager->isBodyValveOpen();
+    // Для схемы сохраняем режим вместе с положением выходов этого прохода.
+    back.headCycling = outputManager->isHeadValveCycling();
+    back.bodyCycling = outputManager->isBodyValveCycling();
     back.referenceTemp = rtsarM;
     back.referencePressure = adPressM;
     back.bootId = bootId;

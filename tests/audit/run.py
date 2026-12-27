@@ -128,6 +128,7 @@ old_threshold = "1/3/2/4/920/430|1/3/2/4/92/43"
 CASES = [
     *[("A04", t, ONCE, "1", None) for t in ("reserve", "receipt", "order")],
     *[("A28", t, BOTH, "1", None) for t in ("restart", "repeat", "cancelTwice")],
+    ("A28", "outletCycle", BOTH, "1", None),
     ("A32", "frame", ONCE, "1", None),
     ("A32", "bodyTypeLow", BOTH, "1", None),
     ("A32", "bodyTypeHigh", BOTH, "1", None),

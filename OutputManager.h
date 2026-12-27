@@ -57,6 +57,9 @@ void setHeaterPowerOff();
     bool isHeaterOn() const;
     bool isWaterValveOpen() const;
     bool isHeadValveOpen() const;
+    // Цикл продолжается и в паузах между открытиями клапана.
+    bool isHeadValveCycling() const { return headValveCycling; }
+    bool isBodyValveCycling() const { return bodyValveCycling; }
     bool isBodyValveOpen() const;
     bool isMixerOn() const;
     bool isEmergency() const;
