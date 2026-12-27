@@ -38,7 +38,12 @@ void xSemaphoreGive(int) {}
 #define BME280_ADDRESS_ALTERNATE 0x76
 std::array<int, 64> pins{};
 void pinMode(int, int) {}
-void digitalWrite(int pin, int value) { pins.at(pin) = value; }
+// Проверяем также краткие и повторные записи с тем же уровнем.
+std::array<unsigned, 64> pinWrites{};
+void digitalWrite(int pin, int value) {
+    ++pinWrites.at(pin);
+    pins.at(pin) = value;
+}
 
 // Только операции String, которые нужны проверяемым модулям.
 struct String : string {

@@ -449,7 +449,12 @@ else if (currentAlarm == AlarmType::ATTENTION_BOX) startBeepPattern(2, 200, 200,
     }
 }
 void OutputManager::setBodyValveType(bool isNC) {
-    valveBody.isNC = isNC;
+    // А32. При той же команде реле НО и НЗ означают противоположные положения.
+    // Меняем только расчётный признак. Для смены типа записывать уровень на выход не нужно.
+    if (valveBody.isNC != isNC) {
+        valveBody.currentState = !valveBody.currentState;
+        valveBody.isNC = isNC;
+    }
     Serial.print("[OutputManager] Body Valve Type changed to: "); 
     Serial.println(valveBody.isNC ? "NC" : "NO");
 }

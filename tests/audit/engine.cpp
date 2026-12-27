@@ -701,6 +701,44 @@ int main(int argc, char** argv) {
         assert(outputs.isBodyValveOpen() && !pins.at(VALVE_BODY_PIN));
         out << 1; return 0;
     }
+    if (test == "bodyTypeLow" || test == "bodyTypeHigh") {
+        // RECT здесь задаёт исходный НЗ, DIST — НО. Проверяем оба уровня реле.
+        const bool high = test == "bodyTypeHigh";
+        outputs.setBodyValveType(rect);
+        if (high == rect) outputs.openBodyValve();
+        else outputs.closeBodyValve();
+        const auto writes = pinWrites.at(VALVE_BODY_PIN);
+        bool ok = true;
+        for (bool nc : {rect, !rect, !rect, rect}) {
+            outputs.setBodyValveType(nc);
+            ok &= pins.at(VALVE_BODY_PIN) == int(high);
+            ok &= pinWrites.at(VALVE_BODY_PIN) == writes;
+            ok &= outputs.isBodyValveOpen() == (high == nc);
+        }
+        out << ok;
+        return 0;
+    }
+    if (test == "bodyAfterDist") {
+        // Последовательность с платы. Охлаждение завершаем по времени.
+        cfg.bodyValveNC = true;
+        assert(cmd(Cmd::START_DIST) == EngineResponse::SHOW_WATER_TEST);
+        engine.update();
+        cmd(Cmd::STOP_PROCESS);
+        engine.update();
+        clockms += cfg.coolingDurationSec * 1000UL + 1;
+        engine.update();
+        assert(!engine.processRunning && !pins.at(VALVE_BODY_PIN) && outputs.isBodyValveOpen());
+        assert(cmd(Cmd::START_RECT) == EngineResponse::SHOW_WATER_TEST);
+        engine.update();
+        ProcessFrame frame;
+        assert(engine.getFrame(frame));
+        const bool closedAtStart = !frame.body && !pins.at(VALVE_BODY_PIN);
+        cmd(Cmd::DIALOG_NO);
+        engine.update();
+        assert(engine.getFrame(frame));
+        out << (closedAtStart && !engine.processRunning && !frame.body && !pins.at(VALVE_BODY_PIN));
+        return 0;
+    }
     if (test == "restart" || test == "repeat" || test == "cancelTwice") {
         const auto first = rect ? Cmd::START_RECT : Cmd::START_DIST;
         assert(cmd(first) == EngineResponse::SHOW_WATER_TEST);
