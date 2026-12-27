@@ -244,6 +244,7 @@
                         <div><h1 class="text-lg font-bold text-white">BuhloWar</h1></div>
                         <div class="flex flex-col items-center">
                             <div id="esp32-status" class="w-2 h-2 bg-green-500 rounded-full status-online"></div>
+                            <span id="wdt-state" role="status" style="font-size:10px;white-space:nowrap"></span>
                             <span class="text-gray-400 text-[10px]">On</span>
                         </div>
                         <!-- ИНДИКАТОР РЕЖИМА СЕТИ W/A/X -->
@@ -1188,6 +1189,7 @@
                 currentData.stage = newData.stage;
                 currentData.time = newData.time;
                 // console.log('[Data] raw safety:', newData.safety, 'safety_code:', newData.safety_code);
+                currentData.wdt = newData.wdt;
                 currentData.safety_code = newData.safety_code !== undefined ? newData.safety_code : (newData.safety || 0);
                 currentData.safety_text = newData.safety_text || (newData.safety_code === 0 ? 'Норма' : (newData.safety_code === 1 ? 'ВНИМАНИЕ' : 'АВАРИЯ!'));
                 currentData.safety_detail = newData.safety_detail || '';
@@ -1275,6 +1277,14 @@
         }
 
         function updateUI() {
+            // Старая прошивка не подтверждает работу защиты.
+            const wd = document.getElementById('wdt-state');
+            if (wd) {
+                const state = currentData.wdt;
+                const reasons = {CONFIG:'настройка', ADD:'подписка', STATUS:'проверка', RESET:'сброс'};
+                wd.textContent = state === 'OK' ? 'WDT 30 с' : reasons[state] ? '⚠ WDT: ' + reasons[state] : 'WDT —';
+                wd.style.color = state === 'OK' ? '#4ade80' : '#fbbf24';
+            }
             const statusEl = document.getElementById('system-status');
             if (statusEl) {
                 statusEl.textContent = currentData.safety_text || 'НОРМА';

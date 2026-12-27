@@ -937,10 +937,10 @@ void ProcessEngine::printStartupInfo() {
 
     // --- БЛОК 6: ДАТЧИКИ ---
     Serial.println(F("\n--- SENSORS (CURRENT) ---"));
-    Serial.print(F("  TSA (Cube)     : ")); Serial.print(data.tsa.value); Serial.println(" C");
-    Serial.print(F("  TSAR (Column)  : ")); Serial.print(data.tsar.value); Serial.println(" C");
+    Serial.print(F("  TSA (Column top): ")); Serial.print(data.tsa.value); Serial.println(" C");
+    Serial.print(F("  TSAR (Tsarga)  : ")); Serial.print(data.tsar.value); Serial.println(" C");
     Serial.print(F("  AQUA (Water)   : ")); Serial.print(data.aqua.value); Serial.println(" C");
-    Serial.print(F("  TANK (Def)     : ")); Serial.print(data.tank.value); Serial.println(" C");
+    Serial.print(F("  TANK (Cube)    : ")); Serial.print(data.tank.value); Serial.println(" C");
     Serial.print(F("  Pressure (hPa) : ")); Serial.println(data.pressure);
     Serial.print(F("  Box Temp       : ")); Serial.print(data.boxTemp); Serial.println(" C");
     

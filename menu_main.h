@@ -4,6 +4,8 @@
 #include <LiquidCrystal_I2C.h>
 #include "config.h"
 #include "common.h"
+#include <atomic>
+extern std::atomic<const char*> wdtState;
 #include "AppNetwork.h"
 
 // Временное объявление ConfigManager
@@ -96,6 +98,12 @@ public:
       }
     }
     
+    // Свободный край строки SETTINGS. Не закрываем RUN, LOCK и индикатор сети.
+    const char* protection = wdtState.load();
+    lcd->setCursor(9, 2);
+    lcd->print(!strcmp(protection, "OK") ? " WDT OK 30s" : " WDT!");
+    if (strcmp(protection, "OK")) lcd->print(protection);
+
     // Запоминаем текущее состояние
     lastSelected = selectedItem;
     lastOffset = scrollOffset;

@@ -26,8 +26,16 @@ static bool rtcAvailable = false;
 static std::atomic<bool> networkTimeReceived{false};
 #include <esp_system.h> // Для получения причины сброса
 #include <esp_task_wdt.h>       // Сторожевой таймер задач (этап 2: авто-перезагрузка при зависании loop)
+#include <esp_timer.h>
 #include <esp_arduino_version.h> // Определяет ESP_ARDUINO_VERSION_MAJOR (совместимость API ядра 2.x / 3.x)
 #include <freertos/semphr.h> // Для мьютекса SD карты
+
+#include "RunDiagnostics.h"
+
+// Веб читает только опубликованные значения, не меняя счётчики основного цикла.
+std::atomic<const char*> wdtState{"WAIT"};
+std::atomic<uint32_t> peakLoopUs{0};
+static LoopStats loopStats;
 
 SDLogger logger; // Создание глобального объекта
 
@@ -73,6 +81,22 @@ void handleSetButton();
 void handleBackButton();
 
 // ================= НАСТРОЙКА =================
+// Для функций без результата отмечаем лишь завершение вызова.
+static void bootMark(const char* stage, const char* result, int64_t start) {
+  const int64_t now = esp_timer_get_time();
+  Serial.printf("[BOOT] +%lld ms %s %s (%lld us)\n", now / 1000, stage, result, now - start);
+}
+
+// Записываем только переходы. Ошибка WDT не меняет правила запуска процесса.
+static void reportWatchdog(const char* reason) {
+  wdtState.store(reason);
+  String line = String("[WDT] loopTask ") + reason;
+  if (!strcmp(reason, "OK")) line += " 30s";
+  Serial.println(line);
+  if (logger.isSdAvailable()) logger.log(line);
+  if (currentState == STATE_MAIN_MENU && mainMenu) mainMenu->display();
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.println("BuhloWar System v2.0");
@@ -99,11 +123,14 @@ void setup() {
 
   // === РАННЯЯ ИНИЦИАЛИЗАЦИЯ SD КАРТЫ ===
   // Важно: SD должна быть инициализирована ДО первого logger.log()
-  appNetwork.initSD();
+  int64_t stageStart = esp_timer_get_time();
+  const bool sdReady = appNetwork.initSD();
+  bootMark("SD", sdReady ? "OK" : "unavailable", stageStart);
   // =====================================
   
   // === ИНИЦИАЛИЗАЦИЯ ЛОГЕРА (сразу после SD) ===
   logger.init();
+
   // =============================================
 
 // === АНАЛИЗ ПРИЧИНЫ СБРОСА ===
@@ -134,7 +161,10 @@ void setup() {
   // не реальный часовой пояс пользователя, а дефолт структуры (UTC+3).
   // У пользователя с другим поясом системное время (логи, веб, Telegram)
   // уходило на разницу. Теперь конфиг загружается первым.
+  stageStart = esp_timer_get_time();
   configManager.begin();
+  bootMark("config", "done", stageStart);
+
   logger.log("Config loaded OK");
   
   // Проверка "призрачного" процесса
@@ -146,6 +176,7 @@ void setup() {
    // === СИНХРОНИЗАЦИЯ ВРЕМЕНИ С DS3231 ===
   // Только сетевой клиент подтверждает получение точного времени.
   // В его задаче меняем один флаг, шину I2C обслуживает только loopTask.
+  stageStart = esp_timer_get_time();
   sntp_set_time_sync_notification_cb([](struct timeval*) {
     networkTimeReceived.store(true);
   });
@@ -168,7 +199,7 @@ void setup() {
     Serial.println("[System] DS3231 not found");
     logger.log("DS3231 RTC not found!");
   }
-
+  bootMark("RTC", rtcAvailable ? "UTC" : "absent", stageStart);
   pinMode(BUTTON_UP_PIN, INPUT_PULLUP);
   pinMode(BUTTON_DOWN_PIN, INPUT_PULLUP);
   pinMode(BUTTON_SET_PIN, INPUT_PULLUP);
@@ -179,22 +210,26 @@ void setup() {
   lcd.clear();
   
   // 2. Инициализация датчиков
+  stageStart = esp_timer_get_time();
   sensorManager = SensorManager::getInstance();
   sensorManager->begin();
   
-  if (sensorAdapter.begin(sensorManager, &Wire)) {
+  const bool sensorReady = sensorAdapter.begin(sensorManager, &Wire);
+  if (sensorReady) {
     Serial.println("Sensors: OK");
     logger.log("Sensors: OK");
   } else {
     Serial.println("Sensors: INIT ERROR");
     logger.log("Sensors: INIT ERROR");
   }
+  bootMark("sensors", sensorReady ? "OK" : "error", stageStart);
   // 3. Инициализация сети (WEB и WiFi)
   lcd.clear();
   lcd.setCursor(0, 0); lcd.print("Starting Web...");
   
   // === ВАЖНО: Запускаем WebServer СРАЗУ (в AP режиме) ===
   // Web доступен по 192.168.4.1 даже до подключения к WiFi!
+  stageStart = esp_timer_get_time();
   appNetwork.startWebServerEarly();
   Serial.println("[System] WebServer started (AP mode)");
   lcd.setCursor(0, 1); lcd.print("Web: 192.168.4.1");
@@ -275,16 +310,22 @@ void setup() {
       logger.log("Network: OFFLINE");
       delay(500);
   }
-  
+  bootMark("network", netMode == NetworkMode::STA_MODE ? "STA" : netMode == NetworkMode::AP_MODE ? "AP" : "offline", stageStart);
   // 5. Инициализация ProcessEngine (основная логика)
+  stageStart = esp_timer_get_time();
   processEngine.begin(&lcd, &sensorAdapter, &outputManager, &configManager);
+  bootMark("engine", "done", stageStart);
+
   
   // 6. Инициализация меню
+  stageStart = esp_timer_get_time();
   mainMenu = new MainMenu(&lcd, &configManager, &currentState);
   distMenu = new DistMenu(&lcd, &configManager, &currentState, mainMenu);
   rectMenu = new RectMenu(&lcd, &configManager, &currentState, mainMenu);
   settingsMenu = new SettingsMenu(&lcd, &configManager, &currentState);
   sensorsMenu = new SensorsMenu(&lcd, &configManager, &currentState);
+  bootMark("menu", "done", stageStart);
+
 
   // 7. Стартовый экран
   lcd.setCursor(0, 0);
@@ -316,42 +357,25 @@ void setup() {
   // процесса 1 с) — запас 15-кратный, ложных срабатываний не будет.
   // API различается между версиями ядра ESP32, поэтому выбор через #if.
   // ================================================================
-  #if ESP_ARDUINO_VERSION_MAJOR >= 3
-  {
-      // Ядро ESP32 3.x (IDF 5.x): таймаут задаётся структурой конфигурации (мс)
-      esp_task_wdt_config_t wdtCfg;           // Структура настроек сторожевого таймера
-      wdtCfg.timeout_ms = 30000;              // 30 секунд без кормления = зависание
-      wdtCfg.idle_core_mask = 0;              // Не следить за idle-задачами — ТОЛЬКО loopTask
-      wdtCfg.trigger_panic = true;            // При срабатывании — паника и перезагрузка
-      // WDT уже инициализирован системой: меняем его настройки; если вдруг нет — инициализируем
-      if (esp_task_wdt_reconfigure(&wdtCfg) != ESP_OK) {
-          esp_task_wdt_init(&wdtCfg);
-      }
-  }
-  #else
-  {
-      // Ядро ESP32 2.x (IDF 4.4): таймаут задаётся числом секунд
-      // Система инициализировала WDT сама (5 с, без перезагрузки) — переинициализируем:
-      if (esp_task_wdt_init(30, true) != ESP_OK) { // 30 с, panic=true → перезагрузка
-          esp_task_wdt_deinit();                   // Не вышло: снимаем системную инициализацию
-          esp_task_wdt_init(30, true);             // И ставим свою (30 с, с перезагрузкой)
-      }
-  }
-  #endif
-  esp_task_wdt_add(NULL);  // Подписываем текущую задачу (loopTask) на сторожевой таймер
-  logger.log("[WDT] loopTask watchdog armed: 30s timeout");
-  Serial.println("[WDT] loopTask watchdog armed: 30s timeout");
+  stageStart = esp_timer_get_time();
+  const char* initialWdt = startLoopWatchdog();
+  bootMark("WDT", initialWdt, stageStart);
+  reportWatchdog(initialWdt);
 }
 
 // ================= ОСНОВНОЙ ЦИКЛ =================
 void loop() {
-  static unsigned long loopStart = 0;
-  loopStart = micros();  // Замер времени выполнения
+  const int64_t loopStart = esp_timer_get_time();  // Замер времени выполнения
 
   // Кормим сторожевого пса (этап 2): loop() жив и работает.
   // Вызывается каждый оборот — если loop() где-то зависнет, кормление
   // прекратится и через 30 с ESP32 перезагрузится (см. setup(), шаг 9).
-  esp_task_wdt_reset();
+  // Даже при ошибке настройки продолжаем обслуживать действующую подписку.
+  static bool feeding = esp_task_wdt_status(nullptr) == ESP_OK;
+  if (feeding && esp_task_wdt_reset() != ESP_OK) {
+    feeding = esp_task_wdt_status(nullptr) == ESP_OK;
+    if (strcmp(wdtState.load(), "RESET")) reportWatchdog("RESET");
+  }
   // После первого ответа сервера сверяем часы раз в минуту.
   // Вычитание без знака сохраняет интервал при переполнении millis().
   static uint32_t lastRtcCheck = 0;
@@ -553,13 +577,15 @@ void loop() {
   }
   
   // === ДИАГНОСТИКА: время выполнения loop ===
-  static unsigned long slowLoopCount = 0;
-  unsigned long loopTime = micros() - loopStart;
-  if (loopTime > 10000) {  // > 10ms - считаем медленным
-    slowLoopCount++;
-    if (slowLoopCount % 100 == 0) {  // выводим каждые 100 медленных итераций
-      Serial.printf("[LOOP] Slow: %u us (count: %u)\n", loopTime, slowLoopCount);
-    }
+  const int64_t endUs = esp_timer_get_time();
+  const uint32_t duration = uint32_t(endUs - loopStart);
+  const bool report = loopStats.observe(duration, uint32_t(endUs / 1000));
+  if (duration > peakLoopUs.load()) peakLoopUs.store(duration);
+  // Не ждём освобождения порта и не пишем на SD в каждом обороте.
+  if (report && Serial.availableForWrite() >= 64) {
+    Serial.printf("[LOOP] slow=%u window=%u us max=%u us\n",
+                  loopStats.slow, loopStats.pendingMax, loopStats.peakUs);
+    loopStats.pendingMax = 0;
   }
 }
 

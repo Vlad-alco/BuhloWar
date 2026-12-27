@@ -1117,6 +1117,7 @@
                 <span class="hud-logo-text">BUHLOWAR</span>
                 <div style="display:flex;align-items:center;gap:3px;">
                     <div class="ind-dot pulse" id="esp32-status" style="background:var(--neon-green);box-shadow:0 0 6px var(--neon-green);"></div>
+                            <span id="wdt-state" role="status" style="font-size:10px;white-space:nowrap"></span>
                     <span style="font-size:7px;color:#5a6577;letter-spacing:0.05em;">API</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:3px;">
@@ -2785,6 +2786,7 @@
                 // копирует undefined, поэтому чистим вручную. Сессия 37: строка
                 // «СИГНАЛ» в блоке Система удалена; sig остался только для
                 // клиентских событий в логах (trackEvents).
+                currentData.wdt = newData.wdt;
                 if(newData.sig===undefined)currentData.sig=undefined;
                 // Preserve volumes: save when available, clear on new process (stage becomes NAGREV or empty with no prior data)
                 const st=newData.stage||'';
@@ -2823,6 +2825,14 @@
 
         // === UPDATE UI ===
         function updateUI(){
+            // Старая прошивка не подтверждает работу защиты.
+            const wd = document.getElementById('wdt-state');
+            if (wd) {
+                const state = currentData.wdt;
+                const reasons = {CONFIG:'настройка', ADD:'подписка', STATUS:'проверка', RESET:'сброс'};
+                wd.textContent = state === 'OK' ? 'WDT 30 с' : reasons[state] ? '⚠ WDT: ' + reasons[state] : 'WDT —';
+                wd.style.color = state === 'OK' ? '#4ade80' : '#fbbf24';
+            }
             checkSafetyAlarm();
 
             // ESP32 connection status (green = API responds)

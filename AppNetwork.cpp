@@ -1,4 +1,18 @@
 #include "AppNetwork.h"
+#include <atomic>
+#include <esp_timer.h>
+extern std::atomic<const char*> wdtState;
+extern std::atomic<uint32_t> peakLoopUs;
+
+// Одинаковая диагностика для местного и облачного просмотра.
+static void appendRunDiagnostics(String& json) {
+    json += "\"wdt\":\"";
+    json += wdtState.load();
+    json += "\",\"uptimeSec\":" + String(uint32_t(esp_timer_get_time() / 1000000));
+    json += ",\"maxLoopMs\":" + String(peakLoopUs.load() / 1000.0, 3);
+    json += ",\"heapKiB\":" + String(ESP.getFreeHeap() / 1024) + ",";
+}
+
 #include "config.h"
 // Подключаем ProcessEngine, чтобы брать из него данные
 #include "ProcessEngine.h" 
@@ -655,6 +669,7 @@ void AppNetwork::handleApiStatus() {
     // --- Сеть и Время ---
     json += "\"online\":" + String(online ? "true" : "false") + ",";
     json += "\"network_mode\":\"" + String(getNetworkSymbol()) + "\",";
+    appendRunDiagnostics(json);
     json += "\"time\":" + String(status.processTimeSec) + ",";
     
     // --- Статус системы (Safety) ---
@@ -822,6 +837,7 @@ String AppNetwork::buildTelemetryJson() {
                                               : (cfg.headsManualMl > 0 ? (float)cfg.headsManualMl : (cfg.asVolume * 0.10f));
 
     String json = "{";
+    appendRunDiagnostics(json);
     json += "\"time\":" + String(status.processTimeSec) + ",";
     json += "\"stage\":\"" + status.stageName + "\",";
     json += "\"process\":" + String(processEngine->getActiveProcessType()) + ",";

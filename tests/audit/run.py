@@ -538,21 +538,89 @@ int main(){
         yield "A35", name, result, goal, None
 
 
+def diagnostics_checks(tmp, groups):
+    for version in (2, 3):
+        exe = tmp / f"diagnostics{version}"
+        execute([os.environ.get("CXX", "g++"), "-std=c++17", "-I", str(ROOT),
+                 f"-DESP_ARDUINO_VERSION_MAJOR={version}", str(HERE / "diagnostics.cpp"),
+                 "-o", str(exe)], tmp)
+        actual = execute([str(exe)], tmp).split()
+        expected = "OK OK OK CONFIG ADD STATUS RESET CONFIG 0 1 0 0 101 900000 900000 1".split()
+        names = ("start init subscribed config add status reset init_fail threshold "
+                 "first hundred next count peak pending flush").split()
+        if len(actual) != len(expected):
+            raise ValueError("Неполный ответ модели диагностики")
+        for i, name in enumerate(names):
+            group = "A34" if i < 8 else "A35"
+            if group in groups:
+                yield group, f"core{version}.{name}", actual[i], expected[i], None
+
+
+def deployment_checks(tmp):
+    # Обработчик корневой страницы с подменой SD и HTTP.
+    net = (ROOT / "AppNetwork.cpp").read_text(encoding="utf-8")
+    handler = net.split('server->on("/", HTTP_GET, [this]() {', 1)[1].split('    });', 1)[0]
+    source = """
+#include <cstdio>
+#include <cstring>
+struct File {
+    int page = 0;
+    operator bool() const { return page != 0; }
+    void close() {}
+};
+struct Card {
+    int index = 0, landscape = 0, reads = 0;
+    File open(const char* path, const char*) {
+        ++reads;
+        return {strcmp(path, "/www/index.html") == 0 ? index : landscape};
+    }
+} SD;
+struct Http {
+    int code = 0, page = 0;
+    void streamFile(File file, const char*) { code = 200; page = file.page; }
+    void send(int n, const char*, const char*) { code = n; page = 0; }
+} http, *server = &http;
+void delay(int) {}
+void root() {
+""" + handler + """
+}
+int main() {
+    Card cases[] = {{1,2},{0,2},{2,0},{0,0}};
+    for (auto card: cases) {
+        SD = card;
+        root();
+        printf("%d/%d/%d ", http.code, http.page, SD.reads);
+    }
+}
+"""
+    (tmp / "route.cpp").write_text(source, encoding="utf-8")
+    exe = tmp / "route"
+    execute([os.environ.get("CXX", "g++"), "-std=c++17", "route.cpp", "-o", str(exe)], tmp)
+    actual = execute([str(exe)], tmp).split()
+    for i, goal in enumerate(["200/1/1", "404/0/3", "200/2/1", "404/0/3"]):
+        yield "A35", f"route.{i}", actual[i], goal, None
+    home = (ROOT / "index.html").read_text(encoding="utf-8")
+    yield "A35", "LANDSCAPE", "window.location.href='index_landscape_knob.html'" in home, True, None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("items", nargs="*", help="Например A01 А04 A09. Без номеров — весь набор.")
     parser.add_argument("--strict", action="store_true", help="Код 1 также при известных ошибках")
     parser.add_argument("-v", "--verbose", action="store_true", help="Все наблюдения и цели")
     args = parser.parse_args()
-    available = {row[0] for row in CASES} | {"A11", "A15", "A16", "A17", "A35"}
+    available = {row[0] for row in CASES} | {"A11", "A15", "A16", "A17", "A34", "A35"}
     groups = {item.upper().replace("А", "A") for item in args.items} or available
     if groups - available:
         parser.error("Неизвестный пункт: " + ", ".join(sorted(groups - available)))
     with tempfile.TemporaryDirectory(prefix="buhlowar-") as folder:
         frames = {}
         checks = list(native_checks(Path(folder), groups, frames))
+        if groups.intersection({"A34", "A35"}):
+            checks.extend(diagnostics_checks(Path(folder), groups))
         if "A35" in groups:
             checks.extend(clock_checks(Path(folder)))
+            checks.extend(deployment_checks(Path(folder)))
         if groups.intersection({"A04", "A10", "A11"}):
             checks.extend(web_checks(groups, frames))
 
