@@ -66,6 +66,7 @@ AppNetwork appNetwork;
 CloudManager cloudManager;
 // Очередь команд: AppNetwork (Core 0) → loop() (Core 1)
 QueueHandle_t commandQueue = nullptr;
+#include "CommandQueue.h"
 // Меню
 MainMenu* mainMenu = NULL;
 DistMenu* distMenu = NULL;
@@ -271,7 +272,7 @@ void setup() {
           cloudManager.onCommandReceived([](const String& command, const String& params) {
               auto sendCmd = [&](UiCommand cmd) {
                   CommandMessage msg = { cmd, 0 };
-                  if (xQueueSend(commandQueue, &msg, 0) != pdTRUE) {
+                  if (!enqueueCommand(msg)) {
                       Serial.printf("[CmdQueue] FULL! Dropped: %d\n", (int)cmd);
                   }
               };
@@ -407,7 +408,8 @@ void loop() {
   // Команды приходят из Network Task через FreeRTOS Queue
   CommandMessage msg;
   while (xQueueReceive(commandQueue, &msg, 0) == pdTRUE) {
-      processEngine.handleCommand(msg.command, msg.param);
+      commandDequeued(msg);
+      processEngine.executeQueued(msg);
   }
 
   trace.commands = esp_timer_get_time();
@@ -424,7 +426,7 @@ void loop() {
           cloudManager.onCommandReceived([](const String& command, const String& params) {
               auto sendCmd = [&](UiCommand cmd) {
                   CommandMessage msg = { cmd, 0 };
-                  if (xQueueSend(commandQueue, &msg, 0) != pdTRUE) {
+                  if (!enqueueCommand(msg)) {
                       Serial.printf("[CmdQueue] FULL! Dropped: %d\n", (int)cmd);
                   }
               };
@@ -465,7 +467,7 @@ void loop() {
       && (millis() - lastTelemetryMs >= 2000)) {   // Прошло >= 2 секунд с прошлого сбора?
       lastTelemetryMs = millis();                  // Запоминаем момент текущего сбора
       String telemetry = appNetwork.buildTelemetryJson(); // Собираем JSON (~1КБ)
-      cloudManager.update(telemetry);              // Кладём в буфер cloud-задаче + читаем очереди команд/настроек
+      if (telemetry.length()) cloudManager.update(telemetry);              // Кладём в буфер cloud-задаче + читаем очереди команд/настроек
   }
 
   trace.cloud = esp_timer_get_time();
@@ -621,11 +623,30 @@ void loop() {
 void checkButtons() {
   static unsigned long lastPress = 0;
   unsigned long currentTime = millis();
+  // ОК срабатывает один раз. Отпускание отслеживаем даже во время паузы между нажатиями.
+  static bool okLocked = false;
+  static bool releasing = false;
+  static unsigned long releasedAt = 0;
+  const bool okDown = digitalRead(BUTTON_SET_PIN) == LOW;
+  if (okDown) {
+    releasing = false;
+  } else if (okLocked) {
+    if (!releasing) {
+      releasedAt = currentTime;
+      releasing = true;
+    } else if (currentTime - releasedAt >= DEBOUNCE_DELAY) {
+      okLocked = false;
+    }
+  }
   if (currentTime - lastPress < DEBOUNCE_DELAY) return;
   
   if (digitalRead(BUTTON_UP_PIN) == LOW) { lastPress = currentTime; handleUpButton(); }
   if (digitalRead(BUTTON_DOWN_PIN) == LOW) { lastPress = currentTime; handleDownButton(); }
-  if (digitalRead(BUTTON_SET_PIN) == LOW) { lastPress = currentTime; handleSetButton(); }
+  if (okDown && !okLocked) {
+    okLocked = true;
+    lastPress = currentTime;
+    handleSetButton();
+  }
   if (digitalRead(BUTTON_BACK_PIN) == LOW) { lastPress = currentTime; handleBackButton(); }
 }
 

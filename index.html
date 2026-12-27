@@ -310,6 +310,7 @@
 
                 <!-- MONITORING PAGE -->
                 <div id="page-monitoring" class="page-content hidden space-y-3 fade-in">
+                    <button hidden class="dialog-stop" style="background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-weight:bold" onclick="sendCommand('STOP')">СТОП</button><div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px"></div>
                     <!-- Status Row: ← | время+этап+процесс+метод | НОРМА+счётчик
                          Двухстрочный при нехватке места (flex-wrap).
                          Правый кластер через width:100%+justify-end чтобы на 2-й строке быть справа -->
@@ -484,8 +485,10 @@
                             <!-- Сессия 20: ручной переход на следующий этап (виден на пропускаемых этапах) -->
                             <button id="next-stage-btn-dist" onclick="confirmNextStage()" class="hidden bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-lg text-xs font-bold transition-all">ДАЛЕЕ</button>
                             <button id="main-process-btn-dist" onclick="toggleCurrentProcess()" class="bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded-lg text-xs font-bold transition-all">СТАРТ</button>
+                            <button hidden class="pending-stop" style="background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-weight:bold" onclick="sendCommand('STOP')">СТОП</button>
                         </div>
                     </div>
+                    <div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px"></div>
                     <div class="bg-gray-800 rounded-lg p-4 border border-gray-700 text-sm">
                          <div class="grid grid-cols-2 gap-4">
                             <div class="space-y-1 text-gray-300">
@@ -529,8 +532,10 @@
                             <!-- Сессия 20: ручной переход на следующий этап (виден на пропускаемых этапах) -->
                             <button id="next-stage-btn-rect" onclick="confirmNextStage()" class="hidden bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-lg text-xs font-bold transition-all">ДАЛЕЕ</button>
                             <button id="main-process-btn-rect" onclick="toggleCurrentProcess()" class="bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded-lg text-xs font-bold transition-all">СТАРТ</button>
+                            <button hidden class="pending-stop" style="background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-weight:bold" onclick="sendCommand('STOP')">СТОП</button>
                         </div>
                     </div>
+                    <div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px"></div>
                     
                     <!-- Info Block -->
                     <div class="bg-gray-800 rounded-lg p-4 border border-gray-700 text-sm">
@@ -742,6 +747,7 @@
         <div class="dialog-backdrop" onclick="closeDialogPanel()"></div>
         <div class="dialog-content">
             <h3 id="dialog-title" class="text-xl font-bold text-white mb-2"></h3>
+            <button hidden class="dialog-stop" style="background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-weight:bold" onclick="sendCommand('STOP')">СТОП</button><div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px"></div>
             <p id="dialog-text" class="text-gray-300 mb-6 text-sm"></p>
             <div id="dialog-buttons" class="flex justify-center gap-4"></div>
         </div>
@@ -751,6 +757,7 @@
     <div id="alert-panel" class="dialog-panel">
         <div class="dialog-backdrop"></div>
         <div class="dialog-content">
+            <button hidden class="dialog-stop" style="background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-weight:bold" onclick="sendCommand('STOP')">СТОП</button><div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px"></div>
             <h3 id="alert-title" class="text-xl font-bold text-yellow-400 mb-2"></h3>
             <p id="alert-text" class="text-gray-300 mb-4 text-sm"></p>
             <div class="flex justify-center gap-4 flex-col">
@@ -818,6 +825,7 @@
         <div class="dialog-backdrop"></div>
         <div class="dialog-content" style="max-width: 450px;">
             <h3 class="text-xl font-bold text-white mb-2" id="calib-wizard-title">Калибровка клапана</h3>
+            <button hidden class="dialog-stop" style="background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-weight:bold" onclick="sendCommand('STOP')">СТОП</button><div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px"></div>
             
             <!-- Шаг 1: Dry Run (общий для всех) -->
             <div id="calib-step-1" class="calib-step hidden">
@@ -1182,6 +1190,13 @@
                     newData = await response.json();
                 }
                 
+                // Проверяем результат независимо от повторов снимка.
+                if (!cloudMode) checkReceipts(newData);
+                if ((cloudMode && currentData.online === false) || !acceptFrame(newData)) {
+                    syncInProgress = false;
+                    return;
+                }
+                if (newData.process || newData.running) currentData.startPending = false;
                 currentData.tsa = newData.tsa;
                 currentData.tsar = newData.tsar;
                 currentData.aqua = newData.aqua;
@@ -1278,6 +1293,13 @@
 
         function updateUI() {
             // Старая прошивка не подтверждает работу защиты.
+            const active = Boolean(currentData.process);
+            for (const el of document.querySelectorAll('.pending-stop')) el.hidden = active || !currentData.startPending;
+            for (const el of document.querySelectorAll('.dialog-stop')) el.hidden = !active && !currentData.startPending;
+            if (currentData.stage === 'FINISHING' || currentData.stage === 'FINISHING_WORK') {
+                const wizard = document.getElementById('calib-wizard-panel');
+                if (wizard) wizard.style.display = 'none';
+            }
             const wd = document.getElementById('wdt-state');
             if (wd) {
                 const state = currentData.wdt;
@@ -1348,15 +1370,9 @@
             const updateBtn = (id) => {
                 const btn = document.getElementById(id);
                 if(!btn) return;
-                if (stage === 'VALVE_CAL' || stage === 'SET_PW_AS') {
-                    btn.textContent = 'ДАЛЕЕ';
-                    btn.className = 'bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded-lg text-xs font-bold transition-all';
-                    btn.onclick = function() { sendCommand('NEXT_STAGE'); };
-                } else {
-                    btn.textContent = isRunning ? 'СТОП' : 'СТАРТ';
-                    btn.className = 'text-white px-3 py-2 rounded-lg text-xs font-bold transition-all ' + (isRunning ? 'bg-red-600 hover:bg-red-700' : 'bg-green-600 hover:bg-green-700');
-                    btn.onclick = toggleCurrentProcess;
-                }
+                btn.textContent = isRunning ? 'СТОП' : 'СТАРТ';
+                btn.className = 'text-white px-3 py-2 rounded-lg text-xs font-bold transition-all ' + (isRunning ? 'bg-red-600 hover:bg-red-700' : 'bg-green-600 hover:bg-green-700');
+                btn.onclick = toggleCurrentProcess;
             };
             
             updateBtn('main-process-btn-dist');
@@ -1365,7 +1381,7 @@
             // === Сессия 20: кнопки «ДАЛЕЕ» (ручной переход) в шапках Дистилляция/Ректификация ===
             // Видны только при запущенном процессе на этапе без собственного диалога
             // (WATER_TEST/REPLACEMENT/GOLOVY_OK имеют диалоги, VALVE_CAL/SET_PW_AS — свою кнопку ДАЛЕЕ)
-            const skippable = ['RAZGON','WAITING','OTBOR','BAKSTOP','NASEBYA','GOLOVY','TELO','FINISHING','FINISHING_WORK'];
+            const skippable = ['VALVE_CAL','SET_PW_AS','RAZGON','WAITING','OTBOR','BAKSTOP','NASEBYA','GOLOVY','TELO','FINISHING','FINISHING_WORK'];
             const showNext = isRunning && skippable.includes(stage);
             const updNextBtn = (id) => {
                 const nb = document.getElementById(id);
@@ -1620,6 +1636,21 @@
                 bodyRemainEl.textContent = "--:--";
                 if (bodyTotalEl) bodyTotalEl.textContent = "--";
                 if (bodyDoneEl) bodyDoneEl.textContent = "--";
+            }
+
+            // Общий итог сохраняется до принятия нового запуска. Ноль — допустимое значение.
+            const totals = currentData.finalVolumes;
+            const volumeText = n => Number.isFinite(n) ? String(Math.round(n)) : '--';
+            if (currentData.bootId) {
+                const show = (id, value) => {
+                    const el = document.getElementById(id);
+                    if (el) el.textContent = volumeText(value);
+                };
+                show('mon-head-done', totals?.head);
+                show('mon-body-done', totals?.body);
+                show('mon-head-total', totals?.target);
+                show('mon-body-total', totals && Number.isFinite(totals.asVolume) && Number.isFinite(totals.head)
+                    ? Math.max(0, totals.asVolume * 0.85 - totals.head) : null);
             }
 
             // === КРЕПОСТЬ И РЕФЕРЕНТНЫЕ ===
@@ -2023,39 +2054,99 @@
         
         function closeAlertPanel() { document.getElementById('alert-panel').style.display = 'none'; }
 
-        async function sendCommand(cmd) {
-            // Защита от спама команд (минимум 0.8 сек между командами)
-            const now = Date.now();
-            if (now - lastCommandTime < 800) {
-                console.log('Command spam blocked');
-                return;
+        // Один снимок на обновление. Смена этапа внутри прогона не сбрасывает итог.
+        function acceptFrame(data) {
+            if (!data || data.snapshotStale || data.available === false) return false;
+            if (!data.bootId) return !currentData.bootId;
+            if (!Number.isSafeInteger(data.snapshot) || data.snapshot < 1) return false;
+            if (currentData.bootId === data.bootId && data.snapshot <= currentData.snapshot) return false;
+            if (currentData.retiredBoot === data.bootId) return false;
+            if (currentData.bootId && currentData.bootId !== data.bootId) currentData.retiredBoot = currentData.bootId;
+            currentData.bootId = data.bootId;
+            currentData.snapshot = data.snapshot;
+            currentData.sensorValid = data.sensorValid;
+            currentData.readingAgeMs = data.readingAgeMs;
+            if (data.runId && data.runId !== currentData.runId) {
+                currentData.runId = data.runId;
+                currentData.finalVolumes = null;
             }
+            if (data.runId && data.volumesValid === true) {
+                currentData.finalVolumes = {
+                    head: data.headsVolDone, body: data.bodyVolDone,
+                    target: data.headsTotalTarget, asVolume: data.cfg?.asVolume
+                };
+            }
+            if (data.volumesValid === false && data.runId) currentData.finalVolumes = null;
+            return true;
+        }
+
+        function commandNotice(text) {
+            for (const el of document.querySelectorAll('.command-notice')) el.textContent = text;
+        }
+
+        // Ответ HTTP подтверждает очередь. Только результат движка подтверждает действие.
+        function checkReceipts(data) {
+            const waiting = currentData.waitingCommands;
+            if (!waiting) return;
+            for (const [id, request] of Object.entries(waiting)) {
+                const code = data.results?.[id];
+                if (typeof code !== 'number' || code < 0) continue;
+                clearTimeout(request.timer);
+                delete waiting[id];
+                const reason = {1:'занято',2:'процесс не запущен',3:data.sensorErrorMsg || 'недоступно на этом этапе',4:'авария'}[code];
+                if (reason) commandNotice(request.label + ' — ' + reason);
+                else if (currentData.unknownId === id) {
+                    currentData.unknownId = null;
+                    commandNotice('');
+                }
+                if (request.start && reason) currentData.startPending = false;
+            }
+        }
+
+        async function sendCommand(cmd) {
+            const now = Date.now();
+            if (cmd !== 'STOP' && now - lastCommandTime < 800) return;
             lastCommandTime = now;
-            
-            console.log('Send Cmd:', cmd);
+            const start = cmd === 'START_RECT' || cmd === 'START_DIST';
+            const local = !(cloudMode && cloudApiUrl);
+            const label = cmd === 'STOP' ? 'СТОП' : start ? 'СТАРТ' : cmd;
+            let id;
+            if (start) {
+                currentData.startPending = true;
+                for (const button of document.querySelectorAll('.pending-stop')) button.hidden = false;
+            }
             try {
-                if (cloudMode && cloudApiUrl) {
-                    // === ОБЛАЧНЫЙ РЕЖИМ ===
-                    await fetch(getCloudCommandUrl() + encodeURIComponent(cmd) + '&params={}', { 
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' }
-                    });
+                const options = {method:'POST',headers:{'Content-Type':'application/json'}};
+                let url;
+                if (local) {
+                    url = API_COMMAND;
+                    id = Array.from(crypto.getRandomValues(new Uint8Array(12)), n=>n.toString(16).padStart(2,'0')).join('');
+                    options.body = JSON.stringify({cmd, requestId:id});
+                    const pending = currentData.waitingCommands ||= {};
+                    pending[id] = {label,start,timer:setTimeout(()=>{
+                        if (!pending[id]) return;
+                        currentData.unknownId = id;
+                        commandNotice(cmd === 'STOP' ? 'Остановка не подтверждена' : label + ' — результат неизвестен');
+                    }, 5000)};
                 } else {
-                    // === ЛОКАЛЬНЫЙ РЕЖИМ ===
-                    await fetch(API_COMMAND, { 
-                        method: 'POST', 
-                        headers: { 'Content-Type': 'application/json' }, 
-                        body: JSON.stringify({ cmd: cmd }) 
-                    });
+                    url = getCloudCommandUrl() + encodeURIComponent(cmd) + '&params={}';
+                }
+                const response = await fetch(url, options);
+                if (!response.ok) {
+                    if (local && currentData.waitingCommands[id]) {
+                        clearTimeout(currentData.waitingCommands[id].timer);
+                        delete currentData.waitingCommands[id];
+                    }
+                    if (start) currentData.startPending = false;
+                    commandNotice(label + (response.status === 503 ? ' — очередь заполнена' : ' — отказ HTTP ' + response.status));
                 }
             } catch (e) {
-                console.error('Command failed:', e);
+                currentData.unknownId = id;
+                commandNotice(cmd === 'STOP' ? 'Остановка не подтверждена' : label + ' — результат неизвестен');
             }
-            // Принудительно запрашиваем свежие данные после команды
-            syncInProgress = false;  // Сброс блокировки
             await syncData();
         }
-        
+
         function sendDialog(resp) { sendCommand(resp); closeDialogPanel(); }
         
         function toggleCurrentProcess() {

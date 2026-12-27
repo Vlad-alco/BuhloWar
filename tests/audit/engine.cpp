@@ -63,6 +63,8 @@ int xQueueSend(QueueHandle_t, const CommandMessage* msg, int) {
     queue.push_back(*msg);
     return 1;
 }
+#include "CommandQueue.h"
+#include "LocalReceipts.h"
 struct CommandEndpoint {
     FakeServer* server = &http;
     void handleApiCommand();
@@ -466,7 +468,30 @@ static void overlapProbe(const string& scenario, const char* arg) {
         std::cout << "/" << cfg.razgonTemp << "/" << cfg.mixerEnabled;
         return;
     }
-    if (scenario == "before") { start(false); save(patch, none); }
+    if (scenario == "busyRead" || scenario == "busyWrite") {
+        http.body = patch;
+        if (scenario == "busyRead") blockedMutex = configMutex;
+        settingsRequest(&http, [&]() { blockedMutex = configMutex; });
+        assert(http.code == 503 && cfg.mixerEnabled);
+        assert(engine.handleCommand(Cmd::START_DIST, 0) == EngineResponse::ERROR_BUSY);
+        blockedMutex = -1;
+        std::cout << !cfg.processRunning << "/" << !engine.processRunning;
+        return;
+    }
+    if (scenario == "slowCommit") {
+        EEPROM.commitDelayMs = 37;  // На плате запись не мгновенна.
+        start(true);
+    }
+    else if (scenario == "calibration") {
+        SystemConfig old;
+        assert(configManager.getConfigCopy(old));
+        start(true);
+        old.valve_head_capacity = 789;
+        assert(configManager.setConfig(old));
+        configManager.saveRectConfig();
+        assert(cfg.valve_head_capacity == 789);
+    }
+    else if (scenario == "before") { start(false); save(patch, none); }
     else if (scenario == "after") { save(patch, none); start(false); }
     else if (scenario == "start") save(patch, [&]() { start(false); });
     else if (scenario == "cancel" || scenario == "restart" || scenario == "boot") {
@@ -622,6 +647,96 @@ int main(int argc, char** argv) {
             emitCodes(v);
         return 0;
     }
+    if (test == "reserve") {
+        for (int i = 0; i < 31; ++i) assert(enqueueCommand(CommandMessage(Cmd::UP, 0)));
+        assert(!enqueueCommand(CommandMessage(Cmd::START_DIST, 0)));
+        assert(enqueueCommand(CommandMessage(Cmd::STOP_PROCESS, 0)));
+        assert(queue.size() == 32 && queue.back().command == Cmd::STOP_PROCESS);
+        out << 1; return 0;
+    }
+    if (test == "receipt") {
+        http.body = R"({"cmd":"STOP","requestId":"b2a1"})";
+        CommandEndpoint{}.handleApiCommand();
+        CommandEndpoint{}.handleApiCommand();
+        assert(queue.size() == 1 && queue[0].receipt && string(queue[0].receipt->id) == "b2a1");
+        assert(queue[0].receipt->result.load() == -1);
+        engine.executeQueued(queue[0]);
+        assert(queue[0].receipt->result.load() == int(EngineResponse::ERROR_NO_PROCESS));
+        CommandEndpoint{}.handleApiCommand();
+        assert(queue.size() == 1);
+        out << 1; return 0;
+    }
+    if (test == "order") {
+        for (Cmd c : {Cmd::START_RECT, Cmd::STOP_PROCESS, Cmd::START_DIST}) assert(enqueueCommand(CommandMessage(c, 0)));
+        for (auto& msg : queue) {
+            commandDequeued(msg);
+            engine.executeQueued(msg);
+            if (msg.command == Cmd::START_RECT) assert(engine.currentStage == Stage::WATER_TEST);
+        }
+        assert(reports == 1 && engine.currentStage == Stage::FINISHING_WORK && !powered());
+        assert(outdatedStart(queue.back()));
+        out << 1; return 0;
+    }
+    if (test == "frame") {
+        ProcessFrame before, after;
+        assert(engine.getFrame(before));
+        const auto initial = statusMutex;
+        statusMutex = 0;
+        assert(!engine.getFrame(after));
+        statusMutex = initial;
+        blockedMutex = statusMutex;
+        assert(!engine.getFrame(after));
+        engine.update();
+        blockedMutex = -1;
+        cfg.power++;
+        data.tank.value += 3;
+        assert(engine.getFrame(after));
+        assert(after.number == before.number && after.config.power == before.config.power);
+        assert(after.sensors.tank.value == before.sensors.tank.value);
+        engine.update();
+        assert(engine.getFrame(after) && after.number > before.number);
+        assert(after.config.power == cfg.power && after.status.currentTank == after.sensors.tank.value);
+        outputs.setBodyValveType(false);
+        outputs.powerOffBodyValve();
+        assert(outputs.isBodyValveOpen() && !pins.at(VALVE_BODY_PIN));
+        out << 1; return 0;
+    }
+    if (test == "restart" || test == "repeat" || test == "cancelTwice") {
+        const auto first = rect ? Cmd::START_RECT : Cmd::START_DIST;
+        assert(cmd(first) == EngineResponse::SHOW_WATER_TEST);
+        engine.update();
+        auto id = engine.runId;
+        if (test == "cancelTwice") {
+            cmd(Cmd::DIALOG_NO);
+            cmd(first);
+            engine.update();
+            cmd(Cmd::DIALOG_NO);
+            assert(reports == 0 && !engine.processRunning && id != engine.runId);
+            out << 1; return 0;
+        }
+        engine.bodyVolDone = state.bodyVolDone = rect ? 225 : 0;
+        engine.headsVolDone = state.headsVolDone = rect ? 10 : 0;
+        clockms += 14000;
+        engine.update();
+        assert(cmd(first) == EngineResponse::ERROR_BUSY && id == engine.runId);
+        cmd(Cmd::STOP_PROCESS);
+        assert(rows.back().volumesValid == rect && rows.back().tSec >= 14);
+        cmd(Cmd::NEXT_STAGE);
+        engine.update();
+        assert(!engine.processRunning && state.bodyVolDone == (rect ? 225 : 0));
+        cfg.processRunning = true;
+        assert(cmd(first) == EngineResponse::ERROR_BUSY && engine.runId == id);
+        cfg.processRunning = false;
+        const bool nextRect = test == "repeat" ? rect : !rect;
+        cmd(nextRect ? Cmd::START_RECT : Cmd::START_DIST);
+        assert(!rows.empty() && rows[0].tSec == 0 && !rows[0].volBody && !rows[0].volHeads);
+        assert(rows[0].volumesValid == nextRect && engine.runId != id);
+        engine.update();
+        ProcessFrame frame;
+        assert(engine.getFrame(frame) && frame.runId == engine.runId);
+        assert(frame.status.isRunning && !frame.status.bodyVolDone && !frame.status.processTimeSec);
+        out << 1; return 0;
+    }
     if (test == "queue" || test == "full") {
         full = test == "full";
         CommandEndpoint{}.handleApiCommand();
@@ -671,6 +786,31 @@ int main(int argc, char** argv) {
         tick(7000);
         assert(!data.isTankValid());
     }
+    if (test.rfind("water", 0) == 0) {
+        const int n = std::stoi(test.substr(5));
+        cfg.heaterType = n / 4;
+        cmd(rect ? Cmd::START_RECT : Cmd::START_DIST);
+        if (n % 4) engine.update();
+        if (n % 4 == 3) {
+            cmd(Cmd::DIALOG_NO);
+            assert(!engine.processRunning && !outputs.isWaterValveOpen() && !reports);
+        } else {
+            if (n % 4 == 2) cmd(Cmd::DIALOG_YES);
+            cmd(Cmd::STOP_PROCESS);
+            const auto start = engine.stageStartTime;
+            assert(!powered() && outputs.isWaterValveOpen() && !engine.dialogPending);
+            assert(reports == 1 && rows.back().waterOpen && !rows.back().heaterOn);
+            cmd(Cmd::STOP_PROCESS);
+            cmd(Cmd::DIALOG_YES);
+            engine.update();
+            assert(engine.stageStartTime == start && reports == 1 && !powered());
+            cmd(Cmd::NEXT_STAGE);
+            engine.update();
+            assert(!engine.processRunning && outputs.isWaterValveOpen() == bool(n / 4));
+        }
+        out << 1;
+        return 0;
+    }
     cmd(rect ? Cmd::START_RECT : Cmd::START_DIST);
     engine.update();
     if (test == "missingStart") {
@@ -682,6 +822,49 @@ int main(int argc, char** argv) {
     engine.update();
     assert(engine.currentStage == Stage::RAZGON && outputs.isHeaterOn() && powered());
 
+    if (test == "fallbackStop") {
+        engine.emergencyStop();
+        auto start = engine.stageStartTime;
+        engine.emergencyStop();
+        cmd(Cmd::STOP_PROCESS);
+        assert(start == engine.stageStartTime && !powered() && reports == 1);
+        assert(outputs.isWaterValveOpen() && engine.processRunning);
+        cmd(Cmd::NEXT_STAGE);
+        engine.update();
+        assert(!engine.processRunning && !configManager.isProcessRunning());
+        out << 1;
+        return 0;
+    }
+    if (test.rfind("abort", 0) == 0) {
+        const int n = std::stoi(test.substr(5));
+        engine.changeStage(Stage::VALVE_CAL);
+        auto& menu = *engine.valveCalMenu;
+        auto& w = menu.getWizardState();
+        const int valve = n % 3 + 1;
+        const auto capacity = cfg.valve_head_capacity;
+        if (n / 3 < 3) {
+            const Cmd starts[] = {Cmd::CALIB_START_DRY, Cmd::CALIB_START_FLUSH, Cmd::CALIB_START_CAPACITY};
+            engine.handleCommand(starts[n / 3], valve);
+            assert(w.isTestRunning);
+        } else {
+            menu.currentState = CalibState(n / 3 - 3);
+            w.valve = CalibValve(valve - 1);
+            w.enteredVolume = w.pendingVolume = 123;
+            w.sanityWarn = true;
+        }
+        cmd(Cmd::STOP_PROCESS);
+        engine.handleCommand(Cmd::CALIB_SET_VOLUME, 234);
+        cmd(Cmd::CALIB_SAVE_ANYWAY);
+        engine.handleCommand(Cmd::CALIB_START_CAPACITY, valve);
+        clockms += 150000;
+        cmd(Cmd::STOP_PROCESS);
+        engine.update();
+        assert(!w.isTestRunning && w.step == CalibStep::IDLE && !w.sanityWarn && !w.pendingVolume);
+        assert(!outputs.isHeadValveOpen() && !outputs.isBodyValveOpen() && !powered());
+        assert(reports == 1 && cfg.valve_head_capacity == capacity && state.finishingRemainSec <= 150);
+        out << 1;
+        return 0;
+    }
     if (test == "returnAbsent" || test == "returnValid") {
         // Стандарт. TSAR возвращается к опоре до истечения повторной стабилизации.
         cfg.teloRefDelayMin = 0;

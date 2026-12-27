@@ -17,6 +17,7 @@ public:
     // Выключение нагрева с правильной последовательностью:
 // heaterPin2 (разгонный) → heaterPin1 (рабочий) → contactor (РМ)
 void setHeaterOff();
+    void switchToCooling();
 
 // Выключение только пинов ТЭНа без контактора (для BAKSTOP):
 // heaterPin2 → heaterPin1, контактор остаётся включён

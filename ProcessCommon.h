@@ -2,6 +2,7 @@
 #define PROCESS_COMMON_H
 
 #include <Arduino.h>
+#include <atomic>
 #include "common.h"
 
 // ==================== СТАТУСЫ ДАТЧИКОВ ====================
@@ -294,7 +295,17 @@ struct DistConfig {
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
+// Результат меняет только движок, запись принадлежит веб-задаче до освобождения.
+struct CommandReceipt {
+    char id[33]{};
+    uint32_t receivedMs = 0;
+    std::atomic<int> result{-1};
+};
+
 struct CommandMessage {
+    CommandReceipt* receipt = nullptr;
+    uint32_t queuedMs = 0;
+    uint32_t generation = 0;
     UiCommand command;
     int param = 0;
     
@@ -305,4 +316,8 @@ struct CommandMessage {
 // Глобальная очередь: AppNetwork (Core 0) → loop() (Core 1)
 // Объявляем extern, определяем в .ino
 extern QueueHandle_t commandQueue;
+bool enqueueCommand(CommandMessage msg);
+void commandDequeued(const CommandMessage& msg);
+void invalidateQueuedStarts();
+bool outdatedStart(const CommandMessage& msg);
 #endif // PROCESS_COMMON_H

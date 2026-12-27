@@ -44,6 +44,7 @@ struct TelemetrySample {
 
     float speedBody  = 0.0f;  // Скорость тела, мл/ч (на ДИСТ всегда 0)
     float speedHeads = 0.0f;  // Скорость голов, мл/ч
+    bool volumesValid = false; // DIST не измеряет объёмы голов и тела
     float volHeads   = 0.0f;  // Объём голов нарастающим итогом, л
     float volBody    = 0.0f;  // Объём тела нарастающим итогом, л
 

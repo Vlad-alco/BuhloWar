@@ -748,6 +748,14 @@ public:
   }
   
   // === МЕТОД ДЛЯ ОТМЕНЫ ТЕСТА ИЗ WEB ===
+  // Выходы уже переключены движком. Здесь сбрасываем только незавершённый замер.
+  void abortForStop() {
+    wizard = CalibWizardState{};
+    exitConfirmed = false;
+    selectedItem = 0;
+    currentState = CalibState::MENU_MAIN;
+  }
+
   void cancelCalibFromWeb() {
     if (wizard.isTestRunning) {
       closeValveForTest();

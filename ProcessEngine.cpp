@@ -7,6 +7,10 @@ const float MAX_CYCLE_TIME_MS = 10000.0f; // Максимальное время
 // ==================== ИНИЦИАЛИЗАЦИЯ ====================
 
 void ProcessEngine::begin(LiquidCrystal_I2C* lcd, SensorAdapter* sensors, OutputManager* outputs, ConfigManager* cfgMgr) {
+    // Случайная метка включения не требует исправных часов и карты.
+    char boot[17];
+    snprintf(boot, sizeof(boot), "%08x%08x", unsigned(esp_random()), unsigned(esp_random()));
+    bootId = boot;
     this->sensorAdapter = sensors;
     this->outputManager = outputs;
     this->configManager = cfgMgr;
@@ -208,23 +212,63 @@ if (!SensorManager::getInstance()->isCalibrating(idx) && currentStatus.webCalibS
 // Копирует текущий статус в задний буфер и переключает front-указатель.
 // Вызывается ТОЛЬКО из ProcessEngine::update() (ядро 1, писатель).
 void ProcessEngine::publishStatus() {
-    SystemStatus& back = (publishFront == &publishA) ? publishB : publishA;
-    back = currentStatus;              // Глубокая копия (String переиспользуют буферы — без аллокаций в установившемся режиме)
-    if (statusMutex && xSemaphoreTake(statusMutex, pdMS_TO_TICKS(10))) {
-        publishFront = &back;          // Атомарное переключение снимка (микросекунды)
+    // Один писатель (loop). Читатели берут только передний буфер под защитой.
+    if (!statusMutex || !configMutex || !xSemaphoreTake(configMutex, 0)) return;
+    ProcessFrame& back = publishFront == &publishA ? publishB : publishA;
+    back.config = configManager->getConfig();
+    xSemaphoreGive(configMutex);
+    currentStatus.activeProcess = activeProcess;
+    currentStatus.isRunning = processRunning;
+    currentStatus.isPaused = processPaused;
+    back.status = currentStatus;
+    back.status.bodyVolDone = bodyVolDone;
+    back.status.headsVolDone = headsVolDone;
+    back.status.headsVolSub = headsVolSub;
+    back.sensors = sensorAdapter->getData();
+    back.status.currentTsa = back.sensors.tsa.value;
+    back.status.currentAqua = back.sensors.aqua.value;
+    back.status.currentTank = back.sensors.tank.value;
+    back.status.currentTsar = back.sensors.tsar.value;
+    back.heat = outputManager->isHeaterOn();
+    back.mixer = outputManager->isMixerOn();
+    back.water = outputManager->isWaterValveOpen();
+    back.head = outputManager->isHeadValveOpen();
+    back.body = outputManager->isBodyValveOpen();
+    back.referenceTemp = rtsarM;
+    back.referencePressure = adPressM;
+    back.bootId = bootId;
+    back.runId = runId;
+    back.rectVolumes = rectVolumes;
+    SensorManager* manager = SensorManager::getInstance();
+    for (int i = 0; i < SENSOR_COUNT; ++i) {
+        const SensorIndex index = SensorIndex(i);
+        back.rejected[i] = manager->getRejectedTotal(index);
+        back.stale[i] = manager->getStaleEpisodes(index);
+        back.measuredMs[i] = manager->lastReadingMs(index);
+    }
+    back.atMs = millis();
+    back.number = ++snapshotNumber;
+    // Не задерживаем управление из-за занятого веб-читателя.
+    if (xSemaphoreTake(statusMutex, 0)) {
+        publishFront = &back;
         xSemaphoreGive(statusMutex);
     }
 }
 
-// Потокобезопасное чтение статуса (для Web-задачи на ядре 0).
-// Возвращает согласованную копию последнего опубликованного снимка.
-void ProcessEngine::getStatusCopy(SystemStatus& out) const {
-    if (statusMutex && xSemaphoreTake(statusMutex, pdMS_TO_TICKS(50))) {
-        out = *publishFront;           // Копия целиком готового снимка
-        xSemaphoreGive(statusMutex);
-    } else {
-        out = *publishFront;           // Фоллбек: мьютекс занят/не создан — читаем как есть
-    }
+bool ProcessEngine::getFrame(ProcessFrame& out) const {
+    if (!statusMutex || !xSemaphoreTake(statusMutex, pdMS_TO_TICKS(10))) return false;
+    const bool ready = publishFront->number != 0;
+    if (ready) out = *publishFront;
+    xSemaphoreGive(statusMutex);
+    return ready;
+}
+
+bool ProcessEngine::getStatusCopy(SystemStatus& out) const {
+    if (!statusMutex || !xSemaphoreTake(statusMutex, pdMS_TO_TICKS(10))) return false;
+    const bool ready = publishFront->number != 0;
+    if (ready) out = publishFront->status;
+    xSemaphoreGive(statusMutex);
+    return ready;
 }
 
 // ==================== SAFETY ====================
@@ -263,12 +307,13 @@ void ProcessEngine::checkSafety() {
         // нормализации TSA (ветка ниже). На новый старт процесса это не влияет:
         // startProcess() сбрасывает тревогу (строки 740-741), отсчёт начинается
         // заново с полным emergencyTime.
-        if (currentStatus.alarmTimerSec == 0 && currentStage != Stage::FINISHING_WORK && processRunning) {
-    Serial.println("[Safety] VREAC time elapsed! -> FINISHING WORK");
-    logger.log("[Safety] VREAC time elapsed! -> FINISHING WORK");
-    changeStage(Stage::FINISHING_WORK);
+            if (currentStatus.alarmTimerSec == 0 && currentStage != Stage::FINISHING_WORK && processRunning) {
     currentStatus.safety = SafetyState::EMERGENCY;
-}
+            changeStage(Stage::FINISHING_WORK);
+            Serial.println("[Safety] VREAC time elapsed! -> FINISHING WORK");
+
+            logger.log("[Safety] VREAC time elapsed! -> FINISHING WORK");
+        }
     } else if (alarmTSA_Active && !data.isTsaValid()) {
         // === Этап 6: УДЕРЖАНИЕ ТРЕВОГИ при пропаже датчика TSA ===
         // Как было: если во время аварии датчик кратковременно пропадал
@@ -285,10 +330,11 @@ void ProcessEngine::checkSafety() {
         // (тот же гвард processRunning, что и выше: FIX А1 — после конца
         // процесса пропавший датчик не должен «возрождать» ФИНИШ из IDLE)
         if (currentStatus.alarmTimerSec == 0 && currentStage != Stage::FINISHING_WORK && processRunning) {
-            Serial.println("[Safety] VREAC time elapsed (TSA sensor lost)! -> FINISHING WORK");
-            logger.log("[Safety] VREAC time elapsed (TSA sensor lost)! -> FINISHING WORK");
-            changeStage(Stage::FINISHING_WORK);
             currentStatus.safety = SafetyState::EMERGENCY;
+            changeStage(Stage::FINISHING_WORK);
+            Serial.println("[Safety] VREAC time elapsed (TSA sensor lost)! -> FINISHING WORK");
+
+            logger.log("[Safety] VREAC time elapsed (TSA sensor lost)! -> FINISHING WORK");
         }
     } else {
         // Температура в норме
@@ -389,7 +435,49 @@ bool ProcessEngine::checkSensorsReady(String& errorMsg) {
 
 
 
+// Обычный результат возвращается после обработки. СТОП подтверждается
+// внутри changeStage после переключения выходов, до работы с SD.
+void ProcessEngine::executeQueued(const CommandMessage& msg) {
+    if (outdatedStart(msg)) {
+        if (msg.receipt) msg.receipt->result.store(int(EngineResponse::ERROR_INVALID_STATE));
+        return;
+    }
+    const bool stop = msg.command == UiCommand::STOP_PROCESS;
+    const bool cooling = stop && currentStage == Stage::FINISHING_WORK;
+    if (stop) stopReceipt = msg.receipt;
+    const EngineResponse result = handleCommand(msg.command, msg.param);
+    if (msg.receipt && (!stop || stopReceipt)) {
+        msg.receipt->result.store(cooling ? 100 : int(result));
+    }
+    stopReceipt = nullptr;
+}
+
 EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
+    // СТОП имеет приоритет над диалогами, включая любой экран мастера.
+    if (processRunning && (command == UiCommand::START_DIST || command == UiCommand::START_RECT))
+        return EngineResponse::ERROR_BUSY;
+    if (command == UiCommand::STOP_PROCESS) {
+        invalidateQueuedStarts();
+        if (!processRunning) {
+            logger.log("STOP: ERROR_NO_PROCESS");
+            return EngineResponse::ERROR_NO_PROCESS;
+        }
+        if (currentStage != Stage::FINISHING_WORK) {
+            changeStage(Stage::FINISHING_WORK);
+            logger.log("Command: STOP PROCESS (Manual Stop)");
+        }
+        return EngineResponse::SHOW_PROCESS_SCREEN;
+    }
+    // Запоздалые ответы и тесты не должны снова открыть отбор во время охлаждения.
+    if (currentStage == Stage::FINISHING_WORK && command != UiCommand::NEXT_STAGE)
+        return EngineResponse::ERROR_BUSY;
+    // Вне мастера работающий процесс не отдаёт клапаны запоздалому тесту.
+    if (processRunning && currentStage != Stage::VALVE_CAL &&
+        command >= UiCommand::CALIB_START_DRY && command <= UiCommand::CALIB_CANCEL)
+        return EngineResponse::ERROR_BUSY;
+    if (processRunning && (command == UiCommand::TEST_HEAD || command == UiCommand::TEST_BODY))
+        return EngineResponse::ERROR_BUSY;
+
     
 
         // === ОБРАБОТКА ЗАПУСКА ТЕСТОВ (РАЗДЕЛЬНО) ===
@@ -590,8 +678,8 @@ outputManager->startBodyValveCycling(cfg.bodyOpenSec * 1000, cfg.bodyCloseSec * 
         else if (currentStage == Stage::TELO) {
             // Тело завершено досрочно: штатная процедура finishTelo() —
             // стоп импульсов, закрытие клапанов голов/тела, -> FINISHING_WORK
-            logger.log("CMD: NEXT_STAGE (manual skip) at TELO -> FINISHING_WORK");
             finishTelo(configManager->getConfig());
+            logger.log("CMD: NEXT_STAGE (manual skip) at TELO -> FINISHING_WORK");
             return EngineResponse::SHOW_PROCESS_SCREEN;
         }
         else if (currentStage == Stage::GOLOVY_OK) {
@@ -701,13 +789,7 @@ outputManager->startBodyValveCycling(cfg.bodyOpenSec * 1000, cfg.bodyCloseSec * 
         }
     }
 
-        if (command == UiCommand::STOP_PROCESS) {
-            logger.log("Command: STOP PROCESS (Manual Stop)");
-        // Запускаем этап завершения, но НЕ останавливаем процесс таймером!
-        // processRunning должен остаться true, чтобы update() крутил логику FINISHING_WORK
-        changeStage(Stage::FINISHING_WORK);
-        return EngineResponse::SHOW_PROCESS_SCREEN;
-    }
+
 
     // === Сессия 20: ручное управление клапаном ВОДА из веб-мониторинга ===
     // Доступно ТОЛЬКО когда процесс не запущен: после IND-финала вода остаётся
@@ -742,7 +824,7 @@ outputManager->startBodyValveCycling(cfg.bodyOpenSec * 1000, cfg.bodyCloseSec * 
             return EngineResponse::ERROR_INVALID_STATE;
         }
         currentStatus.sensorErrorMsg = ""; // Сброс: датчики в норме
-        startProcess(PROCESS_DIST);
+        if (!startProcess(PROCESS_DIST)) return EngineResponse::ERROR_BUSY;
         return EngineResponse::SHOW_WATER_TEST;
     }
 
@@ -755,7 +837,7 @@ outputManager->startBodyValveCycling(cfg.bodyOpenSec * 1000, cfg.bodyCloseSec * 
             return EngineResponse::ERROR_INVALID_STATE;
         }
         currentStatus.sensorErrorMsg = ""; // Сброс: датчики в норме
-        startProcess(PROCESS_RECT);
+        if (!startProcess(PROCESS_RECT)) return EngineResponse::ERROR_BUSY;
         return EngineResponse::SHOW_WATER_TEST;
     }
     
@@ -764,9 +846,24 @@ outputManager->startBodyValveCycling(cfg.bodyOpenSec * 1000, cfg.bodyCloseSec * 
 
 bool ProcessEngine::startProcess(ProcessType type) {
     if (processRunning) return false;
-    activeProcess = type; // Сначала запоминаем тип процесса
+    // Отклонённый запуск не стирает итог предыдущего прогона.
+    if (!configManager->startProcess(type)) return false;
+    activeProcess = type;
+    runId = bootId + "-" + String(++runNumber);
+    rectVolumes = type == PROCESS_RECT;
+    bodyVolDone = headsVolSub = 0;
+    currentStatus.bodyVolDone = currentStatus.headsVolDone = currentStatus.headsVolSub = 0;
+    currentStatus.bodySpeed = currentStatus.headsSpeed = currentStatus.headsSpeedCalc = 0;
+    currentStatus.bodyCycle = currentStatus.headsVolTarget = currentStatus.rectVolumeTarget = 0;
+    currentStatus.processTimeSec = currentStatus.stageTimeSec = currentStatus.finishingRemainSec = 0;
+    currentStatus.rectTimeRemaining = 0;
+    currentGolovyStage = GolovyStage::IDLE;
+    golovyTargetTime = 0;
+    currentStatus.rectSubStage = currentStatus.rectMethodName = currentStatus.bodyMethodName = "";
+    processPaused = false;
     processRunning = true;
-    processStartTime = millis();  // Этап 2.1: часы процесса идут в сим-времени
+    // А16: регистрация уже зафиксировала время до записи EEPROM.
+    processStartTime = configManager->getConfig().processStartTime;
     counter = 0;
     nasebTimeOverride = 0;   // ФИКС L1: сброс одноразовой подмены от прошлого процесса
     
@@ -803,7 +900,7 @@ bool ProcessEngine::startProcess(ProcessType type) {
         outputManager->setBodyValveType(configManager->getConfig().bodyValveNC);
     }
     
-    configManager->startProcess(type); 
+
 String procName = getProcessName();
     Serial.print("[Process] START: ");
     Serial.println(getProcessName()); // Вывод названия процесса (исправлено)
@@ -850,17 +947,11 @@ bool ProcessEngine::stopCurrentProcess() {
 }
 
 void ProcessEngine::emergencyStop() {
-    emergencyState = true;
-    // === Этап 6 (С44): закрываем CSV на прямом аварийном пути (без ФИНИША).
-    // Идемпотентно: если авария ушла через FINISHING_WORK, файл уже закрыт там.
-    telemetry.endProcess();
-    processRunning = false;
-    outputManager->emergencyStop();
-    // === ЛОГИРОВАНИЕ ===
-    logger.log("!!! EMERGENCY STOP TRIGGERED !!!");
-    // ==================
-    changeStage(Stage::IDLE);
-    currentStatus.stageName = "EMERGENCY";
+    // Резервный вход не отключает охлаждение и не создаёт второй отчёт.
+    if (!processRunning || currentStage == Stage::FINISHING_WORK) return;
+    currentStatus.safety = SafetyState::EMERGENCY;
+    changeStage(Stage::FINISHING_WORK);
+    logger.log("Emergency stop: cooling started");
 }
 
 // ==================== STAGE HANDLERS ====================
@@ -1242,8 +1333,8 @@ void ProcessEngine::handleNasebya() {
                 changeStage(Stage::TELO);
             } else {
                 Serial.println("[Process] TSAR still high! Finishing process.");
-                logger.log("TSAR still high after stabilization! Finishing process.");
                 changeStage(Stage::FINISHING_WORK);
+                logger.log("TSAR still high after stabilization! Finishing process.");
             }
         }
     }
@@ -1794,10 +1885,10 @@ void ProcessEngine::handleTelo() {
                 float nextBaseSpeed = speedShpora / cfg.shporaCorr;
                 float nextActualSpeed = nextBaseSpeed * (cfg.speedBodyCorr / 100.0f);
                 if (nextActualSpeed < (float)cfg.minBodySpeed) {
+                    finishTelo(cfg);
                     logger.log("TELO: Next reduction would drop actual speed to " + String(nextActualSpeed, 0)
                              + " ml/h (min " + String((float)cfg.minBodySpeed, 0) + ")! Finishing without reduction.");
                     Serial.println("[TELO] Next reduction below min speed! Finishing TELO.");
-                    finishTelo(cfg);
                     return;
                 }
                 // ================================================================
@@ -1850,10 +1941,10 @@ void ProcessEngine::handleTelo() {
         float minBodySpeed = (float)cfg.minBodySpeed;
         float actualBodySpeed = speedShpora * (cfg.speedBodyCorr / 100.0f);
         if (actualBodySpeed < minBodySpeed) {
+            finishTelo(cfg);
             logger.log("TELO: Min actual speed " + String(minBodySpeed, 0) + " ml/h reached! Finishing. (actual " + String(actualBodySpeed, 1)
                      + " = base " + String(speedShpora, 1) + " x corr " + String(cfg.speedBodyCorr) + "%)");
             Serial.println("[TELO] Min speed reached! Finishing TELO.");
-            finishTelo(cfg);
             return;
         }
         // ======================================
@@ -1892,20 +1983,15 @@ void ProcessEngine::handleTelo() {
         // Сессия 16: гвард teloRefCaptured — референс ещё не зафиксирован,
         // ложных срабатываний в первые teloRefDelayMin минут нет.
         if (teloRefCaptured && data.tsar.value >= (rtsarM + cfg.histeresis + pressureCorrection)) {
-            // Вариант А: Закрываем всё при Залёте
-            outputManager->stopValveCycling();
-            if (cfg.useHeadValve) outputManager->closeHeadValve();
-            outputManager->closeBodyValve(); // Закроет и NO, и NC
-
-            // === ЛОГИРОВАНИЕ ЗАЛЁТА ===
-            logger.log("TELO: HYSTERESIS BREACH! T=" + String(data.tsar.value, 2) + "C");
-            // =========================
-
-            counter++;
-            
+            ++counter;
             if (counter >= cfg.cycleLim) {
                 finishTelo(cfg);
+                logger.log("TELO: HYSTERESIS BREACH! T=" + String(data.tsar.value, 2) + "C");
             } else {
+                outputManager->stopValveCycling();
+                if (cfg.useHeadValve) outputManager->closeHeadValve();
+                outputManager->closeBodyValve();
+                logger.log("TELO: HYSTERESIS BREACH! T=" + String(data.tsar.value, 2) + "C");
                 // Повторная стабилизация
                 
                 // ФИКС L1: время повторной стабилизации берём из reklapTime,
@@ -1932,12 +2018,7 @@ void ProcessEngine::handleTelo() {
     }
 }
 void ProcessEngine::finishTelo(SystemConfig& cfg) {
-    Serial.println("[Process] -> FINISHING WORK");
-    
-    outputManager->stopValveCycling();
-    if (cfg.useHeadValve) outputManager->closeHeadValve();
-    outputManager->closeBodyValve();
-    
+    // Клапаны и нагрев переключаются вместе, без промежуточного журналирования.
     changeStage(Stage::FINISHING_WORK);
 }
 
@@ -1976,22 +2057,7 @@ void ProcessEngine::handleFinishingWork() {
     currentStatus.stageName = "FINISHING";
     
     // Первый вход в этап
-    if (previousStage != Stage::FINISHING_WORK) {
-        // 1. Безопасность: Выключаем нагрев, открываем воду
-        outputManager->setHeaterOff();
-        outputManager->stopValveCycling();  // ← останавливаем циклы ПЕРЕД закрытием
-        outputManager->closeHeadValve();    // ← закрываем клапан голов
-        outputManager->closeBodyValve();    // ← закрываем клапан тела
-        outputManager->openWaterValve();
-        previousStage = Stage::FINISHING_WORK;
-        SystemConfig& cfgFin = configManager->getConfig();
-        Serial.println("[Process] FINISHING_WORK: Start cooling " + String(cfgFin.coolingDurationSec) + "s");
-        logger.log("FINISHING: Start cooling " + String(cfgFin.coolingDurationSec) + "s");
-    }
-
-    // Таймер 5 минут (300 сек) — досрочно завершается кнопкой «ДАЛЕЕ» (skipStageRequested,
-    // Сессия 20: одобрено автором — оператор сам решает, когда охлаждение можно прервать)
-   
+    // Отсчёт уже запущен после переключения выходов в changeStage.
     unsigned long elapsedSec = (millis() - stageStartTime) / 1000;  // Этап 2.1: задержка БАКСТОП в сим-времени
      // === НОВОЕ: Расчет остатка времени для веб-интерфейса ===
     // Если прошло меньше 300 сек, вычисляем разницу. Иначе 0.
@@ -2117,10 +2183,11 @@ void ProcessEngine::writeCsvRow() {
     // всегда свежие независимо от порядка обновления копии статуса
     s.speedBody  = currentStatus.bodySpeed;
     s.speedHeads = currentStatus.headsSpeed;
+    s.volumesValid = rectVolumes;
     s.volHeads   = headsVolDone / 1000.0f;
     s.volBody    = bodyVolDone / 1000.0f;
 
-    // Состояния выходов — существующие геттеры OutputManager (чтение пинов)
+    // Состояния команд выходам. Обратной связи о физическом положении нет.
     s.waterOpen     = outputManager->isWaterValveOpen();
     s.heaterOn      = outputManager->isHeaterOn();
     s.headValveOpen = outputManager->isHeadValveOpen();
@@ -2132,6 +2199,22 @@ void ProcessEngine::writeCsvRow() {
 // ==================== DISPLAY ====================
 
 void ProcessEngine::changeStage(Stage newStage) {
+    const bool finishing = newStage == Stage::FINISHING_WORK;
+    if (finishing) {
+        // Единый вход для ручного СТОП, тревоги и штатного окончания.
+        if (!processRunning || currentStage == Stage::FINISHING_WORK) return;
+        outputManager->switchToCooling();
+        dialogPending = false;
+        headTestStatus = TestStatus{};
+        bodyTestStatus = TestStatus{};
+        if (valveCalMenu) valveCalMenu->abortForStop();
+        currentStatus.calibWizard = {};
+        currentStatus.headTestActive = currentStatus.bodyTestActive = false;
+        currentStatus.headTestRemainingSec = currentStatus.bodyTestRemainingSec = 0;
+        currentStatus.headTestTotalSec = currentStatus.bodyTestTotalSec = 0;
+        currentStatus.testAwaitingInput = false;
+        currentStatus.testAwaitingType = "";
+    }
     previousStage = currentStage;
     currentStage = newStage;
     stageStartTime = millis();  // Этап 2.1: таймер этапа в сим-времени
@@ -2140,6 +2223,20 @@ void ProcessEngine::changeStage(Stage newStage) {
     skipStageRequested = false;
     if (newStage != Stage::RAZGON) razgonMixerStarted = false;
     currentStatus.stageName = getStageName(newStage);
+    if (finishing) {
+        currentStatus.finishingRemainSec = configManager->getConfig().coolingDurationSec;
+        currentStatus.processTimeSec = (stageStartTime - processStartTime) / 1000;
+        currentStatus.stageTimeSec = 0;
+        if (stopReceipt) {
+            stopReceipt->result.store(int(EngineResponse::SHOW_PROCESS_SCREEN));
+            stopReceipt = nullptr; // запись теперь может использоваться повторно
+        }
+        // Публикуем начало охлаждения до возможной задержки записи отчёта.
+        publishStatus();
+        logger.log("[OutputMgr] Heater OFF, takeoff closed, water command: " +
+                   String(outputManager->isWaterValveOpen() ? "OPEN" : "CLOSED"));
+        logger.log("FINISHING: Start cooling " + String(currentStatus.finishingRemainSec) + "s");
+    }
     
     // Вывод читаемого названия этапа
     Serial.print("[Engine] Stage: ");
@@ -2152,7 +2249,7 @@ void ProcessEngine::changeStage(Stage newStage) {
     lastSnapshotMs = millis();
     
     // === Этап 6 (С44): строка CSV при смене этапа ===
-    // Гвард processRunning: stopCurrentProcess()/emergencyStop() сбрасывают
+    // Гвард processRunning: отмена и окончание охлаждения сбрасывают
     // флаг ДО changeStage(IDLE) — в IDLE строка не пишется.
     if (processRunning && telemetry.isOpen()) {
         writeCsvRow();

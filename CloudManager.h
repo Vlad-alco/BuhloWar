@@ -264,7 +264,8 @@ private:
                 QueueItem item;
                 memset(item.data, 0, QUEUE_DATA_SIZE);
                 strncpy(item.data, cmdName.c_str(), QUEUE_DATA_SIZE - 1);
-                if (xQueueSend(_commandQueue, &item, 0) != pdTRUE) {
+                if ((cmdName != "STOP" && uxQueueSpacesAvailable(_commandQueue) <= 1) ||
+                    xQueueSend(_commandQueue, &item, 0) != pdTRUE) {
                     Serial.println("[Cloud] WARNING: command queue full!");
                 }
                 Serial.printf("[Cloud] Command queued: %s\n", cmdName.c_str());

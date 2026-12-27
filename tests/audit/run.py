@@ -56,6 +56,7 @@ void emitCodes(SafetyState value) {
     SystemStatus status;
     status.safety = value;
     auto& sensors = ::sensors.currentData;
+    auto& cfg = ::configManager.getConfig();
     auto* configManager = &::configManager;
     String json;
 """ + local + "\n" + cloud + """
@@ -66,11 +67,11 @@ void emitCodes(SafetyState value) {
     # До setConfig находятся разбор HTTP/JSON и чтение SD, их здесь не моделируем.
     for name in ("handleApiSettings", "handleLoadProfile"):
         handler = extract(network, rf"^void AppNetwork::{name}\(\)\s*\{{.*?^\}}")
-        sequence = extract(handler, r"^ +configManager->setConfig\(cfg\);.*?^ +configManager->loadConfig\(\);")
+        sequence = extract(handler, r"^ +if \(!configManager->setConfig\(cfg\)\).*?(?=^ +Serial.println)")
         wrapper += (f"\nvoid {name}Probe(SystemConfig cfg) {{\n"
-                    "    auto* configManager = &::configManager;\n" + sequence + "\n}\n")
+                    "    FakeServer http; auto* server = &http; auto* configManager = &::configManager;\n" + sequence + "\n}\n")
     # А15. Формируем поля настроек и пересчитываем MIDTERM кодом HTTP-обработчика.
-    cfg_fn = extract(network, r"^String AppNetwork::buildCfgJson\(\)\s*\{.*?^\}")
+    cfg_fn = extract(network, r"^String AppNetwork::buildCfgJson\(const SystemConfig& cfg\)\s*\{.*?^\}")
     fields = extract(cfg_fn, r'^ +json \+= .*?\\"emergencyTime\\".*?^ +json \+= .*?\\"speedBodyCorr\\"[^\n]+')
     settings = extract(network, r"^void AppNetwork::handleApiSettings\(\)\s*\{.*?^\}")
     get_float = extract(settings, r"^ +auto getFloat = .*?^    \};")
@@ -90,7 +91,7 @@ void applyMidterm(SystemConfig& cfg, String body) {
     auto constrain = [](int v, int lo, int hi) { return std::clamp(v, lo, hi); };
 """ + get_float + "\n" + convert + "\n}\n"
     # А16. В копии обработчика вставляем управляемое событие после получения снимка.
-    snapshot = "configManager->getConfigCopy(cfg);"
+    snapshot = 'if (!configManager->getConfigCopy(cfg)) {\n        server->send(503, "text/plain", "Config busy");\n        return;\n    }'
     if settings.count(snapshot) != 1:
         raise ValueError("Проверить место получения настроек в handleApiSettings")
     wrapper += settings.replace("void AppNetwork::handleApiSettings() {", """
@@ -125,20 +126,26 @@ corrected = "1/3/2/4/920/430|1/3/2/4/920/430"
 stale = "1/3/2/4/920/430|1200/3000/2000/4000/92/43"
 old_threshold = "1/3/2/4/920/430|1/3/2/4/92/43"
 CASES = [
+    *[("A04", t, ONCE, "1", None) for t in ("reserve", "receipt", "order")],
+    *[("A28", t, BOTH, "1", None) for t in ("restart", "repeat", "cancelTwice")],
+    ("A32", "frame", ONCE, "1", None),
+    *[("A02", f"abort{i}", RECT, "1", None) for i in range(30)],
+    *[("A03", f"water{i}", BOTH, "1", None) for i in range(8)],
+    ("A32", "fallbackStop", BOTH, "1", None),
     ("A01", "stop", BOTH, "1/0/1", None),
-    ("A01", "twice", BOTH, "1/0/1", "1/1/0"),
-    ("A01", "late", BOTH, "1", "0"),
-    ("A01", "idle", ONCE, "1/0", "0/1"),
-    ("A02", "wizard", RECT, "1/0/1", "0/1/0"),
-    ("A02", "activeValve", RECT, "0/0/0", "1/1/1"),
-    ("A03", "report", BOTH, "0", "1"),
-    ("A03", "timeoutReport", BOTH, "0", "1"),
-    ("A03", "lastRow", BOTH, "0", "1"),
+    ("A01", "twice", BOTH, "1/0/1", None),
+    ("A01", "late", BOTH, "1", None),
+    ("A01", "idle", ONCE, "1/0", None),
+    ("A02", "wizard", RECT, "1/0/1", None),
+    ("A02", "activeValve", RECT, "0/0/0", None),
+    ("A03", "report", BOTH, "0", None),
+    ("A03", "timeoutReport", BOTH, "0", None),
+    ("A03", "lastRow", BOTH, "0", None),
     ("A04", "queue", ONCE, "1/200", None),
     # Проверяем отказ очереди. Конкретный HTTP-код уточнить при реализации.
-    ("A04", "full", ONCE, "0/4xx-5xx", "0/200"),
+    ("A04", "full", ONCE, "0/4xx-5xx", None),
     ("A05", "two", ONCE, "2", None),
-    ("A05", "hold", ONCE, "1", "6"),
+    ("A05", "hold", ONCE, "1", None),
     ("A06", "missingStart", BOTH, "0/0", None),
     ("A06", "loss", BOTH, "1", "0"),
     ("A06", "pair", BOTH, "1/1", "0/0"),
@@ -340,13 +347,17 @@ def overlap_checks(tmp, exe):
     for name, target, known in [
         ("patch", "79/0/79/0", None),
         ("duringEdit", "79/0/79/0", "78/0/78/0"),
+        ("busyRead", "1/1", None),
+        ("busyWrite", "1/1", None),
+        ("slowCommit", "1/1/1/1", None),
+        ("calibration", "1/1/1/1", None),
         ("before", "1/1/1/1", None),
         ("after", "1/1/1/1", None),
-        ("start", "1/1/1/1", "1/0/0/0"),
-        ("cancel", "0/0/1/1", "0/1/0/0"),
-        ("restart", "1/1/1/1/RECT", "1/1/0/0/DIST"),
+        ("start", "1/1/1/1", None),
+        ("cancel", "0/0/1/1", None),
+        ("restart", "1/1/1/1/RECT", None),
         ("boot", "0/0", None),
-        ("profile", "1/1/1/1", "1/0/0/0"),
+        ("profile", "1/1/1/1", None),
     ]:
         yield "A16", name, run(name), target, known
 
@@ -461,7 +472,7 @@ def web_checks(groups, frames):
             if channel == "cloud":
                 old_code = "0/2/1/3" if file == "index.html" else "0/0/0/0"
             for group, case, target, known in [
-                ("A04", "stop100", "START_RECT/STOP", "START_RECT"),
+                ("A04", "stop100", "START_RECT/STOP", None),
                 ("A04", "stop1000", "START_RECT/STOP", None),
                 ("A10", "box", "ВНИМАНИЕ/06:57/0", None),
                 ("A10", "hot", "АВАРИЯ/02:10/1", None),
@@ -621,6 +632,11 @@ def main():
         checks = list(native_checks(Path(folder), groups, frames))
         if groups.intersection({"A34", "A35"}):
             checks.extend(diagnostics_checks(Path(folder), groups))
+        if "A28" in groups:
+            import json
+            pages = json.loads(execute(["node", str(HERE / "web.cjs"), "stage2"], ROOT))
+            for page in ("index.html", "index_landscape_knob.html"):
+                checks.append(("A28", page + ".frames", pages[page], "ok", None))
         if "A35" in groups:
             checks.extend(clock_checks(Path(folder)))
             checks.extend(deployment_checks(Path(folder)))

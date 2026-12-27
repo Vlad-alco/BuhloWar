@@ -219,14 +219,14 @@ public:
   ConfigManager() {}
   
   void begin();
-  void loadConfig();
+  void loadConfig(bool restoreProcess = true);
   void saveConfig();
   
   SystemConfig& getConfig();
   // Этап 4 (C2): потокобезопасная копия конфига для задачи на другом ядре.
   // Копируется под мьютексом — читающий поток не увидит «половину» записи.
-  void getConfigCopy(SystemConfig& out);
-  void setConfig(const SystemConfig& newConfig);
+  bool getConfigCopy(SystemConfig& out);
+  bool setConfig(const SystemConfig& newConfig);
   
   bool startProcess(ProcessType process);
   void stopProcess();

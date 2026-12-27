@@ -285,10 +285,12 @@ bool ReportGenerator::scanCsv(const String& csvPath, Scan& sc) {
         if (parseF(fl[9], v) && v > sc.speedMax) sc.speedMax = v;   // скор_гол
         if (parseF(fl[10], v)) {                                    // объём_гол
             if (v > sc.volMax) sc.volMax = v;
+            sc.hasHeads = true;
             sc.volHeadsLast = v;                                    // последняя строка = итог
         }
         if (parseF(fl[11], v)) {                                    // объём_тело
             if (v > sc.volMax) sc.volMax = v;
+            sc.hasBody = true;
             sc.volBodyLast = v;
         }
         if (parseF(fl[6], v)) sc.strengthLast = v;                  // крепость
@@ -525,8 +527,8 @@ bool ReportGenerator::writeHtml(const String& repPath, const String& csvPath,
     else h += " · время старта неизвестно (часы не были синхронизированы)";
     h += "</div>\n<table class=\"sum\">\n";
     h += "<tr><td>Длительность</td><td>" + fmtDur(sc.t1 - sc.t0) + "</td></tr>\n";
-    h += "<tr><td>Головы, итого</td><td>" + fmtNum(sc.volHeadsLast, 2) + " л</td></tr>\n";
-    h += "<tr><td>Тело, итого</td><td>" + fmtNum(sc.volBodyLast, 2) + " л</td></tr>\n";
+    h += "<tr><td>Головы, итого</td><td>" + (sc.hasHeads ? fmtNum(sc.volHeadsLast, 2) + " л" : String("—")) + "</td></tr>\n";
+    h += "<tr><td>Тело, итого</td><td>" + (sc.hasBody ? fmtNum(sc.volBodyLast, 2) + " л" : String("—")) + "</td></tr>\n";
     if (sc.strengthLast > 0)
         h += "<tr><td>Крепость в струе (в конце)</td><td>" + fmtNum(sc.strengthLast, 1) + " %</td></tr>\n";
     h += "</table>\n</div>\n";

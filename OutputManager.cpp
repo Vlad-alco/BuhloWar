@@ -108,6 +108,19 @@ void OutputManager::setHeater(bool enable, bool fullPower) {
     }
 }
 
+// Первое действие при завершении. До переключения всех выходов не обращаемся к SD.
+void OutputManager::switchToCooling() {
+    heaterPin2.write(false);
+    heaterPin1.write(false);
+    contactor.write(false);
+    headValveCycling = false;
+    bodyValveCycling = false;
+    closeHeadValve();
+    closeBodyValve();
+    // Как в openWaterValve, сохраняем блокировку выходов аппаратного менеджера.
+    if (!emergencyState) valveWater.write(true);
+}
+
 void OutputManager::setHeaterOff() {
     heaterPin2.write(false);  // разгонный
     heaterPin1.write(false);  // рабочий
@@ -165,7 +178,8 @@ void OutputManager::powerOffBodyValve() {
    // ПРИМЕЧАНИЕ (аудит L3, согласовано с автором): для НО-клапана (bodyValveNC == false)
    // LOW = «питание снято» = клапан ФИЗИЧЕСКИ ОТКРЫТ, а не закрыт. Это сознательно:
    // вызов происходит при завершении работы, когда система уже обесточена и отбора нет.
-    digitalWrite(valveBody.pin, LOW);
+    // Для нормально открытого клапана обесточенное реле означает открытие.
+    valveBody.write(!valveBody.isNC);
     Serial.println("[OutputManager] Body Valve Safe Close");
     logger.log("[OutputManager] Body Valve Safe Close");
 }

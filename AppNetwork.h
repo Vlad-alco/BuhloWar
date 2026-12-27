@@ -14,6 +14,7 @@
 // Предварительное объявление классов
 class ProcessEngine;
 class ConfigManager;
+struct SystemConfig;
 
 // Telegram ОТКЛЮЧЁН — библиотека не подключается
 // #include <UniversalTelegramBot.h>
@@ -118,7 +119,7 @@ private:
     void handleReportFile();   // GET /report?name=... — отдача одного отчёта с SD
     // С49-2 (Л-3а): полный экспорт журнала
     void handleApiLogFile();   // GET /api/logfile — весь /system.log файлом на скачивание
-    String buildCfgJson();
+    String buildCfgJson(const SystemConfig& cfg);
     String transliterate(String input); // транслитерация для имени файла
 
 public:

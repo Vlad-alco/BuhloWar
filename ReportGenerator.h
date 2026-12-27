@@ -57,6 +57,7 @@ private:
         bool  tHas[4] = {false, false, false, false}; // была ли валидная точка
         float speedMax = 0;                // максимум скоростей (мл/ч)
         float volMax = 0;                  // максимум объёмов (л)
+        bool hasHeads = false, hasBody = false;
         float volHeadsLast = 0;            // итоговый объём голов (из последней строки)
         float volBodyLast = 0;             // итоговый объём тела
         float strengthLast = 0;            // последняя крепость в струе, %

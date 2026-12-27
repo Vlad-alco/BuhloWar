@@ -1,6 +1,7 @@
 #pragma once
 // Только для ПК. Виртуальные часы не ждут реального времени.
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -21,12 +22,16 @@ unsigned long clockms = 3000;
 unsigned long millis() { return clockms; }
 void delay(unsigned long ms) { clockms += ms; }
 int pdMS_TO_TICKS(int v) { return v; }
-int xSemaphoreTake(int, int) { return 1; }
+constexpr int portMAX_DELAY = -1;
+int blockedMutex = -1;
+int xSemaphoreTake(int id, int) { return id != blockedMutex; }
+uint32_t esp_random() { static uint32_t seq = 20; return ++seq; }
 void xSemaphoreGive(int) {}
 
 #define F(x) x
 #define LOW 0
 #define HIGH 1
+#define pdTRUE 1
 #define OUTPUT 1
 #define HEX 16
 #define DEVICE_DISCONNECTED_C -127
@@ -88,7 +93,9 @@ struct Memory {
     // А14. Снимки содержимого при успешных commit только в опытах миграции.
     bool trace = false;
     std::vector<std::array<byte, 512>> snapshots;
+    unsigned commitDelayMs = 0;
     bool commit() {
+        clockms += commitDelayMs;
         if (trace) snapshots.push_back(bytes);
         return true;
     }

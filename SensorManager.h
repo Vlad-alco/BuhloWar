@@ -147,6 +147,7 @@ public:
     void begin();
     void update();
     
+    unsigned long lastReadingMs(SensorIndex index) const { return sensorData[index].lastValidRead; }
     float getTemperature(SensorIndex index);
     bool isConnected(SensorIndex index);
 

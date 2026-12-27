@@ -21,11 +21,26 @@ struct TestStatus {
     int closeSec = 0;   // headCloseSec или bodyCloseSec (секунды)
     bool awaitingInput = false;  // тест завершён, ждём мл от оператора
 };
+// Копия одного такта. В JSON передаются только публичные параметры конфигурации.
+struct ProcessFrame {
+    SystemStatus status;
+    SensorData sensors;
+    SystemConfig config;
+    uint64_t number = 0;
+    uint32_t atMs = 0;
+    String bootId, runId;
+    bool rectVolumes = false;
+    bool heat = false, mixer = false, water = false, head = false, body = false;
+    float referenceTemp = 0, referencePressure = 0;
+    uint32_t rejected[SENSOR_COUNT]{}, stale[SENSOR_COUNT]{}, measuredMs[SENSOR_COUNT]{};
+};
+
 class ProcessEngine {
 public:
     // ИЗМЕНЕНО: Добавлен lcd
     void begin(LiquidCrystal_I2C* lcd, SensorAdapter* sensors, OutputManager* outputs, ConfigManager* cfgMgr);
-    void update(); 
+    void update();
+    void executeQueued(const CommandMessage& msg);
     EngineResponse handleCommand(UiCommand command, int param = 0);  // param для команд калибровки
     const SystemStatus& getStatus() const;
     // === Этап 4 (C2): потокобезопасное чтение статуса из другого ядра ===
@@ -33,7 +48,8 @@ public:
     // он возвращает согласованную копию из опубликованного снимка.
     // Прямая ссылка getStatus() остаётся для использования на ядре 1
     // (меню, loop) — там писатель и читатель в одной задаче.
-    void getStatusCopy(SystemStatus& out) const;
+    bool getStatusCopy(SystemStatus& out) const;
+    bool getFrame(ProcessFrame& out) const;
     const SensorData& getSensorData() { return sensorAdapter->getData(); } // Геттер датчиков
     bool startProcess(ProcessType type);
     bool stopCurrentProcess();
@@ -95,6 +111,7 @@ private:
     DistConfig distConfig;  // ПРИМЕЧАНИЕ (аудит): не используется — кандидат на удаление (отдельное согласование)
     
     SystemStatus currentStatus;
+    CommandReceipt* stopReceipt = nullptr;
     
     // === Этап 4 (C2): двойной буфер статуса ===
     // Как это работает (для новичка): ядро 1 непрерывно пишет в currentStatus.
@@ -103,9 +120,12 @@ private:
     // готовый статус целиком копируется в один из двух буферов-снимков,
     // и указатель front переключается под мьютексом (микросекунды).
     // Читатель (ядро 0) всегда забирает ЦЕЛИКОМ готовый снимок.
-    SystemStatus publishA;             // Снимок A
-    SystemStatus publishB;             // Снимок B
-    const SystemStatus* publishFront = &publishB;  // Текущий «передний» снимок для читателей
+    ProcessFrame publishA, publishB;
+    const ProcessFrame* publishFront = &publishB;
+    String bootId, runId;
+    uint32_t runNumber = 0;
+    uint64_t snapshotNumber = 0;
+    bool rectVolumes = false;
     void publishStatus();              // Публикация снимка в конце update() (ядро 1)
     // =========================================
     

@@ -20,7 +20,9 @@ function source(html, name) {
 
 async function probe(file, landscape) {
     const html = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
-    const functions = ['syncData', 'sendCommand', 'checkSafetyAlarm', 'formatTime'];
+    // Синтаксис проверяем для целых встроенных скриптов, затем исполняем выбранные функции.
+    for (const script of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)) new vm.Script(script[1]);
+    const functions = ['acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'checkSafetyAlarm', 'formatTime'];
     const monitor = source(html, landscape ? 'updateMonitoringHUD' : 'updateMonitoringPage');
     const controls = landscape
         ? one(monitor, /const stage=currentData\.stage[^\n]*\n[^\n]*const cfg=[^\n]*\n[^\n]*const tsaLimit=[^\n]*\n[^\n]*const boxMax=[^\n]*/g)
@@ -42,7 +44,7 @@ async function probe(file, landscape) {
         preservedHeadsTotalTarget: 0, preservedAsVolume: 0,
         API_COMMAND: 'cmd', API_STATUS: 'status', getCloudStatusUrl: () => 'remote',
         getCloudCommandUrl: () => 'send/', Date: {now: () => now}, AbortController,
-        document: {getElementById: id => nodes[id]}, console: {log: noop, error: noop},
+        crypto: require('node:crypto').webcrypto, document: {querySelectorAll:()=>[],getElementById: id => nodes[id]}, console: {log: noop, error: noop},
         setTimeout: noop, clearTimeout: noop, updateLogConsole: noop, trackEvents: noop,
         checkModals: noop, updateTestUI: noop, updateValveButtons: noop,
         updateValveTypeLabel: noop, updateValveCalibrationStatus: noop,
@@ -74,6 +76,35 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if (process.argv[2] === 'stage2') {
+        const messages = {textContent:''};
+        ctx.document.querySelectorAll = selector => selector === '.command-notice' ? [messages] : [];
+        const base = {bootId:'bootA',runId:'bootA-1',snapshot:1,head:0,volumesValid:true,
+                      headsVolDone:0,bodyVolDone:300,stage:'TELO',process:2};
+        assert.ok(ctx.acceptFrame(base));
+        assert.equal(ctx.currentData.finalVolumes.head,0);
+        assert.equal(ctx.currentData.finalVolumes.body,300);
+        assert.ok(!ctx.acceptFrame({...base,runId:'old',bodyVolDone:666}));
+        assert.ok(!ctx.acceptFrame({...base,snapshot:2,snapshotStale:true}));
+        assert.ok(ctx.acceptFrame({...base,snapshot:3,stage:'ENDED',process:0}));
+        assert.equal(ctx.currentData.finalVolumes.body,300);
+        assert.ok(ctx.acceptFrame({bootId:'bootB',runId:'',snapshot:1,volumesValid:false}));
+        assert.equal(ctx.currentData.finalVolumes.body,300);
+        assert.ok(!ctx.acceptFrame({...base,snapshot:4}));
+        assert.ok(ctx.acceptFrame({bootId:'bootB',runId:'bootB-1',snapshot:2,volumesValid:false}));
+        assert.equal(ctx.currentData.finalVolumes,null);
+        ctx.currentData.waitingCommands = {abc:{label:'СТОП'}};
+        ctx.currentData.unknownId = 'abc';
+        messages.textContent = 'Остановка не подтверждена';
+        ctx.checkReceipts({results:{xyz:5,abc:-1}});
+        assert.ok(messages.textContent);
+        ctx.checkReceipts({results:{abc:100}});
+        assert.equal(messages.textContent,'');
+        ctx.currentData.waitingCommands = {def:{label:'СТОП'}};
+        ctx.checkReceipts({results:{def:2}});
+        assert.match(messages.textContent,/не запущен/);
+        return 'ok';
+    }
     const values = {};
     if (process.argv[2] === 'overlap') {
         // Один оператор. Пауза между действиями не связана с длительностью запроса.

@@ -99,8 +99,8 @@ void TelemetryLogger::writeRow(const TelemetrySample& s) {
     row += ";" + (s.pressureValid ? String(s.pressureMm, 0) : String(""));
     row += ";" + String(s.speedBody, 0);
     row += ";" + String(s.speedHeads, 0);
-    row += ";" + String(s.volHeads, 2);
-    row += ";" + String(s.volBody, 2);
+    row += ";" + (s.volumesValid ? String(s.volHeads, 2) : String(""));
+    row += ";" + (s.volumesValid ? String(s.volBody, 2) : String(""));
     row += ";" + String(s.waterOpen ? 1 : 0);
     row += ";" + String(s.heaterOn ? 1 : 0);
     row += ";" + String(s.headValveOpen ? 1 : 0);

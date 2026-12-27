@@ -175,7 +175,7 @@ void ConfigManager::begin() {
   Serial.println("ConfigManager initialized with EEPROM");
 }
 
-void ConfigManager::loadConfig() {
+void ConfigManager::loadConfig(bool restoreProcess) {
   // Основные настройки
   currentConfig.heaterType = readInt(ADDR_HEATER_TYPE, 0);
   currentConfig.power = readInt(ADDR_POWER, 3500);
@@ -235,11 +235,13 @@ void ConfigManager::loadConfig() {
   currentConfig.reklapTime = readInt(ADDR_REKLAP_TIME, 10);
   currentConfig.boxMaxTemp = readInt(ADDR_BOX_MAX_TEMP, 60);
   
-  // Процессы
-  currentConfig.activeProcess = (ProcessType)readInt(ADDR_ACTIVE_PROCESS, PROCESS_NONE);
-  currentConfig.processRunning = readBool(ADDR_PROCESS_RUNNING, false);
-  currentConfig.processStartTime = readULong(ADDR_PROCESS_START_TIME, 0);
-  
+  // Состояние процесса восстанавливаем только при загрузке платы.
+  if (restoreProcess) {
+    currentConfig.activeProcess = (ProcessType)readInt(ADDR_ACTIVE_PROCESS, PROCESS_NONE);
+    currentConfig.processRunning = readBool(ADDR_PROCESS_RUNNING, false);
+    currentConfig.processStartTime = readULong(ADDR_PROCESS_START_TIME, 0);
+  }
+
   // Служебные переменные
   currentConfig.syncInProgress = readBool(ADDR_SYNC_IN_PROGRESS, false);
 
@@ -362,10 +364,7 @@ void ConfigManager::saveConfig() {
   writeInt(ADDR_REKLAP_TIME, currentConfig.reklapTime);
   writeInt(ADDR_BOX_MAX_TEMP, currentConfig.boxMaxTemp);
   
-  // Процессы
-  writeInt(ADDR_ACTIVE_PROCESS, currentConfig.activeProcess);
-  writeBool(ADDR_PROCESS_RUNNING, currentConfig.processRunning);
-  writeULong(ADDR_PROCESS_START_TIME, currentConfig.processStartTime);
+  // А16: эти три поля сохраняют только startProcess и stopProcess.
   
   // Служебные переменные
   writeBool(ADDR_SYNC_IN_PROGRESS, currentConfig.syncInProgress);
@@ -489,28 +488,31 @@ SystemConfig& ConfigManager::getConfig() {
 // делаем ПОЛНУЮ копию конфига в буфер вызывающего — дальше ядро 0
 // работает со своей личной копией, и никакая запись не помешает чтению.
 // SystemConfig не содержит String — копия это быстрое побайтовое копирование.
-void ConfigManager::getConfigCopy(SystemConfig& out) {
-  if (configMutex && xSemaphoreTake(configMutex, pdMS_TO_TICKS(50))) {
-    out = currentConfig;
-    xSemaphoreGive(configMutex);
-  } else {
-    out = currentConfig;  // Мьютекс не готов (ранний старт) — читаем как есть
-  }
+bool ConfigManager::getConfigCopy(SystemConfig& out) {
+  // При занятости не читаем частично обновлённые данные.
+  if (!configMutex || !xSemaphoreTake(configMutex, pdMS_TO_TICKS(50))) return false;
+  out = currentConfig;
+  xSemaphoreGive(configMutex);
+  return true;
 }
 
-void ConfigManager::setConfig(const SystemConfig& newConfig) {
-  // Запись конфига из Web-задачи (ядро 0) — под мьютексом, чтобы
-  // getConfigCopy() не увидел промежуточное состояние.
-  if (configMutex && xSemaphoreTake(configMutex, pdMS_TO_TICKS(50))) {
-    currentConfig = newConfig;
-    xSemaphoreGive(configMutex);
-  } else {
-    currentConfig = newConfig;  // Фоллбек (ранний старт, мьютекс ещё не создан)
-  }
+bool ConfigManager::setConfig(const SystemConfig& newConfig) {
+  // А16: состояние принадлежит движку, даже если веб начал правку до запуска.
+  SystemConfig merged = newConfig;
+  if (!configMutex || !xSemaphoreTake(configMutex, pdMS_TO_TICKS(50))) return false;
+  merged.activeProcess = currentConfig.activeProcess;
+  merged.processRunning = currentConfig.processRunning;
+  merged.processStartTime = currentConfig.processStartTime;
+  currentConfig = merged;
+  xSemaphoreGive(configMutex);
+  return true;
 }
 
 bool ConfigManager::startProcess(ProcessType process) {
+  // Не начинаем процесс, если его нельзя зарегистрировать.
+  if (!configMutex || !xSemaphoreTake(configMutex, 0)) return false;
   if (currentConfig.processRunning) {
+    xSemaphoreGive(configMutex);
     Serial.println("Cannot start process: another process is running");
     return false;
   }
@@ -518,6 +520,7 @@ bool ConfigManager::startProcess(ProcessType process) {
   currentConfig.activeProcess = process;
   currentConfig.processRunning = true;
   currentConfig.processStartTime = millis();
+  xSemaphoreGive(configMutex);  // Запись EEPROM вне защиты копии.
   
   writeInt(ADDR_ACTIVE_PROCESS, currentConfig.activeProcess);
   writeBool(ADDR_PROCESS_RUNNING, currentConfig.processRunning);
@@ -530,9 +533,12 @@ bool ConfigManager::startProcess(ProcessType process) {
 }
 
 void ConfigManager::stopProcess() {
+  // Ждём только копирования в RAM. Без мьютекса веб-запись и запуск закрыты.
+  if (configMutex) xSemaphoreTake(configMutex, portMAX_DELAY);
   currentConfig.processRunning = false;
   currentConfig.activeProcess = PROCESS_NONE;
   currentConfig.processStartTime = 0;
+  if (configMutex) xSemaphoreGive(configMutex);
   
   writeInt(ADDR_ACTIVE_PROCESS, currentConfig.activeProcess);
   writeBool(ADDR_PROCESS_RUNNING, currentConfig.processRunning);

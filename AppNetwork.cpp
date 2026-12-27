@@ -15,7 +15,8 @@ static void appendRunDiagnostics(String& json) {
 
 #include "config.h"
 // Подключаем ProcessEngine, чтобы брать из него данные
-#include "ProcessEngine.h" 
+#include "ProcessEngine.h"
+#include "LocalReceipts.h"
 #include "preferences.h"
 #include "SDLogger.h"
 #include <freertos/FreeRTOS.h>
@@ -648,20 +649,48 @@ void AppNetwork::update() {
 
 // ================== API HANDLERS ==================
 
+// Идентификаторы не зависят от календарных часов. Показания и команды
+// выводам относятся к одному проходу. Возраст датчика считаем от последнего чтения.
+static void appendFrameInfo(String& json, const ProcessFrame& f) {
+    const uint32_t age = uint32_t(millis() - f.atMs);
+    // Данные старше двух периодов облачной отправки не выдаём за свежие.
+    json += "\"snapshotStale\":" + String(age > 4000 ? "true" : "false") + ",";
+    json += "\"bootId\":\"" + f.bootId + "\",\"runId\":\"" + f.runId + "\",";
+    json += "\"snapshot\":" + String((unsigned long long)f.number) + ",";
+    json += "\"snapshotMs\":" + String(f.atMs) + ",\"snapshotAgeMs\":" + String(age) + ",";
+    json += "\"running\":" + String(f.status.isRunning ? "true" : "false") + ",";
+    json += "\"paused\":" + String(f.status.isPaused ? "true" : "false") + ",";
+    json += "\"headValveOpen\":" + String(f.head ? "true" : "false") + ",";
+    json += "\"bodyValveOpen\":" + String(f.body ? "true" : "false") + ",";
+    json += "\"volumesValid\":" + String(f.rectVolumes ? "true" : "false") + ",";
+    json += "\"sensorValid\":{\"tsa\":" + String(f.sensors.isTsaValid() ? "true" : "false");
+    json += ",\"tank\":" + String(f.sensors.isTankValid() ? "true" : "false");
+    json += ",\"tsar\":" + String(f.sensors.isTsarValid() ? "true" : "false");
+    json += ",\"aqua\":" + String(f.sensors.isAquaValid() ? "true" : "false") + "},";
+    json += "\"readingAgeMs\":{";
+    const char* names[] = {"tsa", "aqua", "tsar", "tank"};
+    for (int i = 0; i < SENSOR_COUNT; ++i) {
+        if (i) json += ",";
+        json += "\"" + String(names[i]) + "\":";
+        json += f.measuredMs[i] ? String(uint32_t(f.atMs - f.measuredMs[i])) : String("null");
+    }
+    json += "},";
+}
+
 void AppNetwork::handleApiStatus() {
     if (!processEngine || !configManager) {
         server->send(500, "application/json", "{\"error\":\"Engine not linked\"}");
         return;
     }
 
-    // Этап 4 (C2): читаем СТАТУС и КОНФИГ через потокобезопасные копии.
+    // Один снимок цикла для датчиков, процесса, выходов и настроек.
     // Web-задача крутится на ядре 0, процесс — на ядре 1; прямая ссылка на
     // общие структуры могла «порваться» под одновременной записью.
-    SystemStatus status;                       // Локальная копия статуса
-    processEngine->getStatusCopy(status);      // Снимок целиком (двойной буфер)
-    SensorData sensors = processEngine->getSensorData(); // Копия датчиков (не ссылка!)
-    SystemConfig cfg;                          // Локальная копия конфига
-    configManager->getConfigCopy(cfg);
+    ProcessFrame frame;
+    if (!processEngine->getFrame(frame)) { server->send(503, "application/json", "{\"available\":false}"); return; }
+    const SystemStatus& status = frame.status;
+    const SensorData& sensors = frame.sensors;
+    const SystemConfig& cfg = frame.config;
 
     // Формируем JSON вручную
     String json = "{";
@@ -670,6 +699,7 @@ void AppNetwork::handleApiStatus() {
     json += "\"online\":" + String(online ? "true" : "false") + ",";
     json += "\"network_mode\":\"" + String(getNetworkSymbol()) + "\",";
     appendRunDiagnostics(json);
+    appendFrameInfo(json, frame);
     json += "\"time\":" + String(status.processTimeSec) + ",";
     
     // --- Статус системы (Safety) ---
@@ -685,7 +715,7 @@ void AppNetwork::handleApiStatus() {
     else if (status.safety == SafetyState::WARNING_TSA) { 
         safetyCode = 2; 
         safetyText = "АВАРИЯ: TSA"; 
-        safetyDetail = "TSA: " + String(status.currentTsa, 1) + "C (лимит: " + String(configManager->getConfig().tsaLimit, 0) + "C)";
+        safetyDetail = "TSA: " + String(status.currentTsa, 1) + "C (лимит: " + String(cfg.tsaLimit, 0) + "C)";
     }
     else if (status.safety == SafetyState::EMERGENCY) { 
         safetyCode = 3; 
@@ -698,7 +728,7 @@ void AppNetwork::handleApiStatus() {
     json += "\"safety_detail\":\"" + safetyDetail + "\",";
 
     // --- Процесс ---
-    json += "\"process\":" + String(processEngine->getActiveProcessType()) + ",";
+    json += "\"process\":" + String(status.activeProcess) + ",";
     json += "\"stage\":\"" + status.stageName + "\",";
 
     // --- Датчики ---
@@ -707,18 +737,12 @@ void AppNetwork::handleApiStatus() {
     json += "\"aqua\":" + String(status.currentAqua) + ",";
     json += "\"tank\":" + String(status.currentTank) + ",";
 
-    // === Этап 1: счётчики качества сигнала (медиана/stale; гейт убран в С41) ===
-    // Формат: "sig":{"tsa":[отбросы,подвисания],...} — счётчики монотонно
-    // растут, веб показывает их как TSAR x/y. Счётчики живут в SensorManager
-    // (ядро 1), веб-хендлер — на ядре 0. Чтение 32-битного выровненного
-    // счётчика без блокировки безопасно: худшее — значение на один опрос
-    // старее. Диагностика, не управляющие данные — синхронизация не нужна.
+    // Счётчики относятся к тому же такту, что и температуры.
     {
-        SensorManager* sm = SensorManager::getInstance();
-        json += "\"sig\":{\"tsa\":[" + String((unsigned long)sm->getRejectedTotal(SENSOR_TSA)) + "," + String((unsigned long)sm->getStaleEpisodes(SENSOR_TSA)) + "]";
-        json += ",\"aqua\":[" + String((unsigned long)sm->getRejectedTotal(SENSOR_AQUA)) + "," + String((unsigned long)sm->getStaleEpisodes(SENSOR_AQUA)) + "]";
-        json += ",\"tsar\":[" + String((unsigned long)sm->getRejectedTotal(SENSOR_TSAR)) + "," + String((unsigned long)sm->getStaleEpisodes(SENSOR_TSAR)) + "]";
-        json += ",\"tank\":[" + String((unsigned long)sm->getRejectedTotal(SENSOR_TANK)) + "," + String((unsigned long)sm->getStaleEpisodes(SENSOR_TANK)) + "]";
+        json += "\"sig\":{\"tsa\":[" + String((unsigned long)frame.rejected[SENSOR_TSA]) + "," + String((unsigned long)frame.stale[SENSOR_TSA]) + "]";
+        json += ",\"aqua\":[" + String((unsigned long)frame.rejected[SENSOR_AQUA]) + "," + String((unsigned long)frame.stale[SENSOR_AQUA]) + "]";
+        json += ",\"tsar\":[" + String((unsigned long)frame.rejected[SENSOR_TSAR]) + "," + String((unsigned long)frame.stale[SENSOR_TSAR]) + "]";
+        json += ",\"tank\":[" + String((unsigned long)frame.rejected[SENSOR_TANK]) + "," + String((unsigned long)frame.stale[SENSOR_TANK]) + "]";
         json += "},";
     }
 
@@ -743,27 +767,27 @@ void AppNetwork::handleApiStatus() {
     json += "\"rectVolumeTarget\":" + String(status.rectVolumeTarget) + ",";
     json += "\"bodyMethodName\":\"" + status.bodyMethodName + "\",";
     json += "\"bodySpeed\":" + String(status.bodySpeed, 1) + ",";
-    json += "\"bodyVolDone\":" + String(status.bodyVolDone, 1) + ",";
+    json += "\"bodyVolDone\":" + (frame.rectVolumes ? String(status.bodyVolDone, 1) : String("null")) + ",";
     json += "\"headsSpeed\":" + String(status.headsSpeed, 1) + ",";
     json += "\"headsSpeedCalc\":" + String(status.headsSpeedCalc, 1) + ",";
     json += "\"bodyCycle\":" + String(status.bodyCycle) + ",";
     
     // === Накопленный объём ===
-    json += "\"headsVolDone\":" + String(status.headsVolDone, 0) + ",";
-    json += "\"headsVolSub\":" + String(status.headsVolSub, 1) + ",";
+    json += "\"headsVolDone\":" + (frame.rectVolumes ? String(status.headsVolDone, 0) : String("null")) + ",";
+    json += "\"headsVolSub\":" + (frame.rectVolumes ? String(status.headsVolSub, 1) : String("null")) + ",";
     json += "\"headsVolTarget\":" + String(status.headsVolTarget) + ",";
     json += "\"finishingRemainSec\":" + String(status.finishingRemainSec) + ",";
     json += "\"stageTimeSec\":" + String(status.stageTimeSec) + ",";
     json += "\"alarmTimerSec\":" + String(status.alarmTimerSec) + ",";
     
     // === Статусы выходов ===
-    json += "\"heaterOn\":" + String(processEngine->isHeaterOn() ? "true" : "false") + ",";
-    json += "\"mixerOn\":" + String(processEngine->isMixerOn() ? "true" : "false") + ",";
-    json += "\"waterValveOpen\":" + String(processEngine->isWaterValveOpen() ? "true" : "false") + ",";
+    json += "\"heaterOn\":" + String(frame.heat ? "true" : "false") + ",";
+    json += "\"mixerOn\":" + String(frame.mixer ? "true" : "false") + ",";
+    json += "\"waterValveOpen\":" + String(frame.water ? "true" : "false") + ",";
     
     // === Референтные значения ===
-    json += "\"rtsarM\":" + String(processEngine->getRtsarM(), 2) + ",";
-    json += "\"adPressM\":" + String(processEngine->getAdPressM(), 1) + ",";
+    json += "\"rtsarM\":" + String(frame.referenceTemp, 2) + ",";
+    json += "\"adPressM\":" + String(frame.referencePressure, 1) + ",";
     
     // === Общий объём голов ===
     // Сессия 14: в ST при заданном ручном объёме показываем его (иначе шапка
@@ -775,7 +799,7 @@ void AppNetwork::handleApiStatus() {
     // --- Настройки ---
     json += "\"power\":" + String(cfg.power) + ",";
     json += "\"heater\":" + String(cfg.heaterType) + ",";
-    json += "\"cfg\": " + buildCfgJson();
+    json += "\"cfg\": " + buildCfgJson(cfg);
 
     // --- Статус тестов клапанов ---
     json += ",\"headTest\":{";
@@ -818,29 +842,43 @@ void AppNetwork::handleApiStatus() {
     json += ",\"logs\":" + logger.getLastLogLinesJson(30);
     json += "}";
     
+    // Один номер на нажатие. Уже завершённые записи видны до минуты.
+    json.remove(json.length() - 1);
+    json += ",\"results\":{";
+    bool firstResult = true;
+    for (const auto& r : receipts) {
+        if (!r.id[0]) continue;
+        const int value = r.result.load();
+        if (value >= 0 && uint32_t(millis() - r.receivedMs) > 60000) continue;
+        if (!firstResult) json += ",";
+        firstResult = false;
+        json += "\"" + String(r.id) + "\":" + String(value);
+    }
+    json += "}}";
     server->send(200, "application/json", json);
 }
 
 String AppNetwork::buildTelemetryJson() {
     if (!processEngine || !configManager) {
-        return "{}";
+        return "";
     }
 
     // Этап 4 (C2): потокобезопасные копии статуса/конфига/датчиков (см. handleApiStatus)
-    SystemStatus status;
-    processEngine->getStatusCopy(status);
-    SensorData sensors = processEngine->getSensorData();
-    SystemConfig cfg;
-    configManager->getConfigCopy(cfg);
+    ProcessFrame frame;
+    if (!processEngine->getFrame(frame)) { return ""; }
+    const SystemStatus& status = frame.status;
+    const SensorData& sensors = frame.sensors;
+    const SystemConfig& cfg = frame.config;
 
     float headsTotalTarget = cfg.headsTypeKSS ? (cfg.asVolume * 0.20f)
                                               : (cfg.headsManualMl > 0 ? (float)cfg.headsManualMl : (cfg.asVolume * 0.10f));
 
     String json = "{";
     appendRunDiagnostics(json);
+    appendFrameInfo(json, frame);
     json += "\"time\":" + String(status.processTimeSec) + ",";
     json += "\"stage\":\"" + status.stageName + "\",";
-    json += "\"process\":" + String(processEngine->getActiveProcessType()) + ",";
+    json += "\"process\":" + String(status.activeProcess) + ",";
     json += "\"tsa\":" + String(status.currentTsa) + ",";
     json += "\"tsar\":" + String(status.currentTsar) + ",";
     json += "\"aqua\":" + String(status.currentAqua) + ",";
@@ -863,20 +901,20 @@ String AppNetwork::buildTelemetryJson() {
     json += "\"rectVolumeTarget\":" + String(status.rectVolumeTarget) + ",";
     json += "\"bodyMethodName\":\"" + status.bodyMethodName + "\",";
     json += "\"bodySpeed\":" + String(status.bodySpeed, 1) + ",";
-    json += "\"bodyVolDone\":" + String(status.bodyVolDone, 1) + ",";
+    json += "\"bodyVolDone\":" + (frame.rectVolumes ? String(status.bodyVolDone, 1) : String("null")) + ",";
     json += "\"bodyCycle\":" + String(status.bodyCycle) + ",";
     json += "\"headsSpeed\":" + String(status.headsSpeed, 1) + ",";
     json += "\"headsSpeedCalc\":" + String(status.headsSpeedCalc, 1) + ",";
-    json += "\"headsVolDone\":" + String(status.headsVolDone, 0) + ",";
-    json += "\"headsVolSub\":" + String(status.headsVolSub, 1) + ",";
+    json += "\"headsVolDone\":" + (frame.rectVolumes ? String(status.headsVolDone, 0) : String("null")) + ",";
+    json += "\"headsVolSub\":" + (frame.rectVolumes ? String(status.headsVolSub, 1) : String("null")) + ",";
     json += "\"headsVolTarget\":" + String(status.headsVolTarget) + ",";
     json += "\"headsTotalTarget\":" + String((int)headsTotalTarget) + ",";
-    json += "\"heaterOn\":" + String(processEngine->isHeaterOn() ? "true" : "false") + ",";
-    json += "\"mixerOn\":" + String(processEngine->isMixerOn() ? "true" : "false") + ",";
-    json += "\"waterValveOpen\":" + String(processEngine->isWaterValveOpen() ? "true" : "false") + ",";
-    json += "\"running\":" + String(processEngine->isProcessRunning() ? "true" : "false") + ",";
-    json += "\"rtsarM\":" + String(processEngine->getRtsarM(), 2) + ",";
-    json += "\"adPressM\":" + String(processEngine->getAdPressM(), 1) + ",";
+    json += "\"heaterOn\":" + String(frame.heat ? "true" : "false") + ",";
+    json += "\"mixerOn\":" + String(frame.mixer ? "true" : "false") + ",";
+    json += "\"waterValveOpen\":" + String(frame.water ? "true" : "false") + ",";
+
+    json += "\"rtsarM\":" + String(frame.referenceTemp, 2) + ",";
+    json += "\"adPressM\":" + String(frame.referencePressure, 1) + ",";
     json += "\"useHeadValve\":" + String(cfg.useHeadValve ? "true" : "false") + ",";
     json += "\"bodyValveNC\":" + String(cfg.bodyValveNC ? "true" : "false") + ",";
     json += "\"headsTypeKSS\":" + String(cfg.headsTypeKSS ? "true" : "false") + ",";
@@ -893,8 +931,8 @@ String AppNetwork::buildTelemetryJson() {
     json += "\"speedHeadCorr\":" + String(cfg.speedHeadCorr) + ",";
     json += "\"speedBodyCorr\":" + String(cfg.speedBodyCorr);
     json += ",";
-    // Используем готовый buildCfgJson()
-    json += "\"cfg\": " + buildCfgJson();
+    // Используем готовый buildCfgJson(cfg)
+    json += "\"cfg\": " + buildCfgJson(cfg);
     
     // === ОТПРАВКА НОВЫХ ЛОГОВ В ОБЛАКО ===
     String newLogs = logger.readNewLog(lastLogSize);
@@ -921,9 +959,17 @@ void AppNetwork::handleApiCommand() {
     String body = server->arg("plain");
     Serial.println("[API] Command: " + body);
 
-    auto sendCmd = [](UiCommand cmd, int param = 0) {
-        CommandMessage msg = { cmd, param };
-        xQueueSend(commandQueue, &msg, 0);
+    String id;
+    const int marker = body.indexOf("\"requestId\":\"");
+    if (marker >= 0) {
+        const int from = marker + 13;
+        const int end = body.indexOf('"', from);
+        if (end <= from) { server->send(400, "text/plain", "Invalid requestId"); return; }
+        id = body.substring(from, end);
+    }
+    bool accepted = false;
+    auto sendCmd = [&](UiCommand cmd, int param = 0) {
+        accepted = submitLocal(cmd, param, id);
     };
     
     auto getValveParam = [&body]() -> int {
@@ -987,6 +1033,7 @@ void AppNetwork::handleApiCommand() {
         return;
     }
 
+    if (!accepted) { server->send(503, "text/plain", "Command rejected"); return; }
     server->send(200, "text/plain", "OK");
 }
 
@@ -1008,7 +1055,10 @@ void AppNetwork::handleApiSettings() {
     // под мьютексом (setConfig). Прямое редактирование общей структуры
     // гоняло процесс на ядре 1 с Web-потоком.
     SystemConfig cfg;
-    configManager->getConfigCopy(cfg);
+    if (!configManager->getConfigCopy(cfg)) {
+        server->send(503, "text/plain", "Config busy");
+        return;
+    }
 
     auto getInt = [&](const char* key, int defaultVal) -> int {
         String searchKey = "\"" + String(key) + "\":";
@@ -1203,13 +1253,16 @@ void AppNetwork::handleApiSettings() {
     Serial.println("[API] Saving config...");
     // Этап 4 (C2): перед сохранением целиком записываем локальную копию
     // в общий конфиг (под мьютексом внутри setConfig)
-    configManager->setConfig(cfg);
+    if (!configManager->setConfig(cfg)) {
+        server->send(503, "text/plain", "Config busy");
+        return;
+    }
     configManager->saveConfig();
     configManager->saveDistConfig();
     configManager->saveRectConfig();
     
-    // Перезагружаем конфиг в память чтобы ProcessEngine увидел изменения
-    configManager->loadConfig();
+    // Сохраняем прежнее чтение остальных настроек, исключая состояние движка.
+    configManager->loadConfig(false);
     
     Serial.println("[API] Settings SAVED to EEPROM.");
     server->send(200, "text/plain", "Settings Saved");
@@ -1330,12 +1383,7 @@ void AppNetwork::startTask() {
 
 // === ВСПОМОГАТЕЛЬНЫЕ ===
 
-String AppNetwork::buildCfgJson() {
-    if (!configManager) return "{}";
-    // Этап 4 (C2): потокобезопасная копия конфига
-    SystemConfig cfg;
-    configManager->getConfigCopy(cfg);
-    
+String AppNetwork::buildCfgJson(const SystemConfig& cfg) {
     String json = "{";
     json += "\"emergencyTime\":" + String(cfg.emergencyTime) + ",";
     json += "\"nasebTime\":" + String(cfg.nasebTime) + ",";
@@ -1501,7 +1549,10 @@ void AppNetwork::handleSaveProfile() {
     // Сохраняем текущий конфиг
     // Этап 4 (C2): потокобезопасная копия конфига
     SystemConfig cfg;
-    configManager->getConfigCopy(cfg);
+    if (!configManager->getConfigCopy(cfg)) {
+        server->send(503, "text/plain", "Config busy");
+        return;
+    }
     
     String json = "{";
     json += "\"name\":\"" + name + "\",";
@@ -1824,7 +1875,10 @@ void AppNetwork::handleLoadProfile() {
     // Этап 4 (C2): профиль применяется к ЛОКАЛЬНОЙ копии конфига, в конце
     // обработчика она целиком записывается в configManager под мьютексом.
     SystemConfig cfg;
-    configManager->getConfigCopy(cfg);
+    if (!configManager->getConfigCopy(cfg)) {
+        server->send(503, "text/plain", "Config busy");
+        return;
+    }
     
     auto getInt = [&](const char* key, int defaultVal) -> int {
         String searchKey = "\"" + String(key) + "\":";
@@ -1918,13 +1972,16 @@ void AppNetwork::handleLoadProfile() {
     cfg.speedBodyCorr = getInt("speedBodyCorr", cfg.speedBodyCorr);
     
     // Этап 4 (C2): целиком записываем локальную копию в общий конфиг
-    configManager->setConfig(cfg);
+    if (!configManager->setConfig(cfg)) {
+        server->send(503, "text/plain", "Config busy");
+        return;
+    }
     configManager->saveConfig();
     configManager->saveDistConfig();
     configManager->saveRectConfig();
     
-    // Перезагружаем конфиг в память чтобы ProcessEngine увидел изменения
-    configManager->loadConfig();
+    // Сохраняем прежнее чтение остальных настроек, исключая состояние движка.
+    configManager->loadConfig(false);
     
     Serial.println("[Profile] Loaded: " + filename);
     logger.log("[Profile] Loaded: " + filename);
@@ -1972,13 +2029,19 @@ void AppNetwork::handleCalcValve() {
     // Сохраняем в конфиг
     // Этап 4 (C2): правим локальную копию и целиком записываем под мьютексом
     SystemConfig cfg;
-    configManager->getConfigCopy(cfg);
+    if (!configManager->getConfigCopy(cfg)) {
+        server->send(503, "text/plain", "Config busy");
+        return;
+    }
     if (type == "head") {
         cfg.valve_head_capacity = (int)capacity;
     } else {
         cfg.valve_body_capacity = (int)capacity;
     }
-    configManager->setConfig(cfg);
+    if (!configManager->setConfig(cfg)) {
+        server->send(503, "text/plain", "Config busy");
+        return;
+    }
     configManager->saveRectConfig();
     
     Serial.printf("[CalcValve] type=%s, ml=%.1f, capacity=%.1f ml/min\n", type.c_str(), ml, capacity);
