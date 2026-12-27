@@ -1,14 +1,44 @@
 #pragma once
 #include <stdint.h>
 
+// Все отметки в микросекундах от включения. Порядок совпадает с loop().
+struct LoopTrace {
+    int64_t start, watchdog, rtc, commands, network, engine, cloud, lcd, sensors, buttons, end;
+};
+
+// В отчёт попадает один целый проход, без смешивания пиков разных итераций.
+struct LoopBreakdown {
+    uint64_t startMs;
+    uint32_t wdt, rtc, cmd, net, engine, cloud, lcd, sensors, buttons, menu;
+    void capture(const LoopTrace& t) {
+        startMs = uint64_t(t.start / 1000);
+        wdt = uint32_t(t.watchdog - t.start);
+        rtc = uint32_t(t.rtc - t.watchdog);
+        cmd = uint32_t(t.commands - t.rtc);
+        net = uint32_t(t.network - t.commands);
+        engine = uint32_t(t.engine - t.network);
+        cloud = uint32_t(t.cloud - t.engine);
+        lcd = uint32_t(t.lcd - t.cloud);
+        sensors = uint32_t(t.sensors - t.lcd);
+        buttons = uint32_t(t.buttons - t.sensors);
+        menu = uint32_t(t.end - t.buttons);
+    }
+};
+
 // Длительности не зависят от сетевой коррекции календарных часов.
 struct LoopStats {
     uint32_t peakUs = 0, slow = 0, lastReport = 0, pendingMax = 0;
-    bool observe(uint32_t duration, uint32_t nowMs) {
+    LoopBreakdown longest{};
+    bool observe(const LoopTrace& trace) {
+        const uint32_t duration = uint32_t(trace.end - trace.start);
+        const uint32_t nowMs = uint32_t(trace.end / 1000);
         if (duration > peakUs) peakUs = duration;
         if (duration > 10000) {
             ++slow;
-            if (duration > pendingMax) pendingMax = duration;
+            if (duration > pendingMax) {
+                pendingMax = duration;
+                longest.capture(trace);
+            }
         }
         // Первую задержку показываем сразу. Остальные объединяем за 10 секунд.
         if (!pendingMax || (reported && nowMs - lastReport < 10000)) return false;

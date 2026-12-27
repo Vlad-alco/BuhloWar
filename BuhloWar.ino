@@ -365,7 +365,9 @@ void setup() {
 
 // ================= ОСНОВНОЙ ЦИКЛ =================
 void loop() {
-  const int64_t loopStart = esp_timer_get_time();  // Замер времени выполнения
+  // Границы соседних участков совпадают, включая ожидание внутри вызовов.
+  LoopTrace trace;
+  trace.start = esp_timer_get_time();
 
   // Кормим сторожевого пса (этап 2): loop() жив и работает.
   // Вызывается каждый оборот — если loop() где-то зависнет, кормление
@@ -376,6 +378,7 @@ void loop() {
     feeding = esp_task_wdt_status(nullptr) == ESP_OK;
     if (strcmp(wdtState.load(), "RESET")) reportWatchdog("RESET");
   }
+  trace.watchdog = esp_timer_get_time();
   // После первого ответа сервера сверяем часы раз в минуту.
   // Вычитание без знака сохраняет интервал при переполнении millis().
   static uint32_t lastRtcCheck = 0;
@@ -394,6 +397,7 @@ void loop() {
   }
 
 
+  trace.rtc = esp_timer_get_time();
   // === ВАЖНО: appNetwork.update() больше НЕ вызывается здесь! ===
   // Network Task запущен на Core 0 через startTask() в setup()
   // loop() работает на Core 1 и не блокируется Telegram
@@ -406,6 +410,7 @@ void loop() {
       processEngine.handleCommand(msg.command, msg.param);
   }
 
+  trace.commands = esp_timer_get_time();
   // === ПЕРЕХОД AP→STA: инициализация CloudManager при фоновом подключении ===
   // Если WiFi подключился в фоне (после неудачного begin()), AppNetwork
   // устанавливает флаг switchedToSTA. Здесь мы инициализируем CloudManager,
@@ -439,9 +444,11 @@ void loop() {
   }
   // ==========================================================================
 
+  trace.network = esp_timer_get_time();
   // 2. Потом ДВИЖОК (обработал команду, обновил температуры, сформировал строки line0-line3)
   processEngine.update(); 
 
+  trace.engine = esp_timer_get_time();
   // 2.5 Облачная синхронизация
   // ----------------------------------------------------------------
   // ФИКС C3 (этап 2): сбор телеметрии НЕ чаще 1 раза в 2 секунды.
@@ -461,6 +468,7 @@ void loop() {
       cloudManager.update(telemetry);              // Кладём в буфер cloud-задаче + читаем очереди команд/настроек
   }
 
+  trace.cloud = esp_timer_get_time();
   // 3. Синхронизация Web -> LCD (переключение меню)
   
   // === Обновление символа сети на LCD (ВСЕГДА, не только при процессе) ===
@@ -542,13 +550,16 @@ void loop() {
   }
   
 
+  trace.lcd = esp_timer_get_time();
   // 5. Датчики (не критично, можно и тут)
   sensorAdapter.update();
   
+  trace.sensors = esp_timer_get_time();
   // 6. Кнопки
   checkButtons();
   
     // 7. Обновление экрана по таймеру (500ms - баланс между отзывчивостью и нагрузкой)
+  trace.buttons = esp_timer_get_time();
   static unsigned long lastUpdate = 0;
   if (millis() - lastUpdate > 500) {
     lastUpdate = millis();
@@ -577,14 +588,31 @@ void loop() {
   }
   
   // === ДИАГНОСТИКА: время выполнения loop ===
-  const int64_t endUs = esp_timer_get_time();
-  const uint32_t duration = uint32_t(endUs - loopStart);
-  const bool report = loopStats.observe(duration, uint32_t(endUs / 1000));
-  if (duration > peakLoopUs.load()) peakLoopUs.store(duration);
-  // Не ждём освобождения порта и не пишем на SD в каждом обороте.
-  if (report && Serial.availableForWrite() >= 64) {
+  trace.end = esp_timer_get_time();
+  const bool report = loopStats.observe(trace);
+  if (loopStats.peakUs > peakLoopUs.load()) peakLoopUs.store(loopStats.peakUs);
+
+  // Передаём строки по одной при наличии места. Не ждём UART и не обращаемся к SD.
+  static char detail[2][144];
+  static uint8_t nextLine = 2;
+  if (nextLine < 2) {
+    const size_t length = strlen(detail[nextLine]);
+    if (Serial.availableForWrite() >= int(length)) {
+      Serial.write(reinterpret_cast<const uint8_t*>(detail[nextLine]), length);
+      ++nextLine;
+    }
+  } else if (report && Serial.availableForWrite() >= 80) {
+    const LoopBreakdown& t = loopStats.longest;
+    // Одинаковая метка начала связывает строки при выводе из разных задач.
+    snprintf(detail[0], sizeof(detail[0]),
+             "[PART] ms=%llu us: wdt=%u rtc=%u cmd=%u net=%u engine=%u\n",
+             t.startMs, t.wdt, t.rtc, t.cmd, t.net, t.engine);
+    snprintf(detail[1], sizeof(detail[1]),
+             "[PART] ms=%llu us: cloud=%u lcd=%u sensors=%u buttons=%u menu=%u\n",
+             t.startMs, t.cloud, t.lcd, t.sensors, t.buttons, t.menu);
     Serial.printf("[LOOP] slow=%u window=%u us max=%u us\n",
                   loopStats.slow, loopStats.pendingMax, loopStats.peakUs);
+    nextLine = 0;
     loopStats.pendingMax = 0;
   }
 }

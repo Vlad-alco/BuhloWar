@@ -548,7 +548,10 @@ def diagnostics_checks(tmp, groups):
         expected = "OK OK OK CONFIG ADD STATUS RESET CONFIG 0 1 0 0 101 900000 900000 1".split()
         names = ("start init subscribed config add status reset init_fail threshold "
                  "first hundred next count peak pending flush").split()
-        if len(actual) != len(expected):
+        expected += "1 2000 1 2 3 4 5 6 7 2011770 9 10 2011817 12000 0 2011817".split()
+        names += ("late start_ms wdt_us rtc_us cmd_us net_us engine_us cloud_us lcd_us "
+                  "sensors_us buttons_us menu_us total_us new_menu new_sensors all_time").split()
+        if len(actual) != len(expected) or len(names) != len(expected):
             raise ValueError("Неполный ответ модели диагностики")
         for i, name in enumerate(names):
             group = "A34" if i < 8 else "A35"
