@@ -22,26 +22,8 @@ enum SensorIndex {
 #define CALIBRATION_TEMP_INCREASE 5.0f  // ИЗМЕНЕНО: 5 градусов по вашему ТЗ
 #define CALIBRATION_TIMEOUT 30000
 
-// === Этап 1 (сигнальные гарды): анти-выброс и диагностика шины ===
-// История: до Сессии 41 рядом со stale-детектором стоял «гейт
-// правдоподобия» (|кандидат − фильтр| > SIGNAL_MAX_JUMP_C 3.0 C →
-// отброс). Убран решением автора: гейт отказывался принимать УСТОЙЧИВЫЙ
-// реальный сдвиг (прогрев датчика рукой +7 C — плашка замерзала на
-// старом значении ~80 с, визуал и контур управления слепы), а серий
-// мусорных отсчётов, от которых он должен был защищать, за весь прогон
-// system5.log не было ни одной. Продолжение Сессии 41 (решение автора):
-// скользящее среднее-5 убрано совсем — система и плашки читали ОДНО
-// значение, а среднее растягивало устойчивое изменение до ~13 с. Итог
-// для всех читателей (движок, LCD, веб) — медиана-3: одиночный выброс
-// исчезает целиком, устойчивое изменение видно на 2-м замере (~3.6 с).
-// stale-детектор (ниже) — только диагностика в лог/веб.
-// «Подвисание» (stale): сырое значение 1-Wire не изменилось бит-в-бит
-// дольше этого времени. Порог 120 с (Сессия 41, решение автора — В3):
-// датчик в спокойной комнате законно показывает одно и то же дольше
-// минуты (шаг точности DS18B20 — 0.0625 C, при ровной температуре он
-// честно «не дрожит»). В system5.log при пороге 60 с все 16 эпизодов
-// были ложными, 12 из 16 короче 120 с — теперь они в журнал не пишутся.
-#define STALE_UNCHANGED_MS     120000UL
+// Одинаковые результаты разных измерений допустимы. Фильтр остаётся медианой трёх.
+constexpr uint8_t DS_RECOVERY_READS = 3;
 
 // Максимальное количество устройств на шине для сканирования
 #define MAX_CALIBRATION_DEVICES 15
@@ -73,20 +55,20 @@ private:
         int medianIndex = 0;
         bool medianFilled = false;
 
-        // === Этап 1: детектор подвисания (stale) ===
-        // Сырое значение сравнивается бит-в-бит: живой датчик хотя бы
-        // изредка «дрожит» на младший бит (0.0625 C) из-за шума.
-        float lastRawTemp = -127.0f;          // последнее сырое значение
-        unsigned long lastRawChangeMs = 0;    // millis() последнего изменения сырого
-        unsigned long staleStartMs = 0;       // начало текущего эпизода (для длительности в логе)
-        bool staleLogged = false;             // событие STALE записано (1 раз на эпизод)
+        // Первый замер при включении разрешён сразу. После отказа нужна серия из трёх.
+        bool received = false;
+        bool recovering = false;
+        uint8_t goodReads = 0;
+        void loseReading() {
+            isConnected = false;
+            recovering = true;
+            goodReads = 0;
+        }
 
         // === Этап 1: счётчики диагностики (в веб через /api/status "sig") ===
         unsigned long rejectedTotal = 0;      // отбросы — всего. Гейт убран в Сессии 41,
                                               // счётчик сохранён для совместимости
                                               // /api/status и портретной страницы: теперь всегда 0
-        unsigned long staleEpisodes = 0;      // зафиксировано эпизодов подвисания
-        
         // Для калибровки (индивидуальная логика остается для совместимости с Web)
         float calibrationInitialTemp = -127.0f;
         bool calibrationInProgress = false;
@@ -130,12 +112,7 @@ private:
     void finishCalibScan();
     
     void updateSensorData();
-    // === Этап 1: сигнальные гарды одного сырого отсчёта ===
-    // На входе — сырой DS18B20, на выходе — итоговое значение (медиана-3,
-    // пишется в filteredTemperature). Параллельно ведёт stale-детектор
-    // и счётчики диагностики. Гейт правдоподобия и скользящее среднее
-    // убраны в Сессии 41 (решение автора — см. шапку).
-    float applySignalGuards(int index, float rawTemp, unsigned long now);
+    float applySignalGuards(int index, float rawTemp);
     void loadAddressesFromConfig();
     void saveAddressToConfig(SensorIndex index);
     
@@ -150,10 +127,12 @@ public:
     unsigned long lastReadingMs(SensorIndex index) const { return sensorData[index].lastValidRead; }
     float getTemperature(SensorIndex index);
     bool isConnected(SensorIndex index);
+    bool isReady(SensorIndex index) const;
 
     // === Этап 1: счётчики качества сигнала (для /api/status и мониторинга) ===
     unsigned long getRejectedTotal(SensorIndex index); // отбросов — всего (гейт убран в С41, всегда 0)
-    unsigned long getStaleEpisodes(SensorIndex index); // эпизодов подвисания
+    // Данные измерения переносятся в снимок вместе с температурой.
+    void copyReading(SensorIndex index, ::SensorData::TempSensor& dest) const;
     
     float getTSA();
     float getAQUA();

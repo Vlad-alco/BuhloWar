@@ -34,7 +34,6 @@ private:
     void updateDS18B20Data();
     void updateBME280Data();
     void updateCurrentDataStruct();
-    SensorStatus convertDsStatus(SensorIndex index) const;
     
     // Утилиты
     String sensorStatusToString(SensorStatus status) const;

@@ -29,11 +29,27 @@ enum class AlarmType {
 };
 
 // ==================== СТРУКТУРА ДАННЫХ ДАТЧИКОВ ====================
+// Возраст проверяем по времени чтения каждого DS18B20, а не публикации экрана.
+constexpr uint32_t DS_MAX_AGE_MS = 4000;
+inline bool dsFresh(uint32_t now, uint32_t readAt) {
+    return uint32_t(now - readAt) < DS_MAX_AGE_MS;
+}
+
 struct SensorData {
     struct TempSensor {
         float value = -127.0f;         // Фильтрованное значение температуры
         SensorStatus status = SensorStatus::NOT_FOUND;
         String name = "";
+        uint32_t readAt = 0;
+        bool received = false;
+        bool confirmed = false;
+        uint8_t consecutive = 0; // новые чтения после ошибки, отдельно для каждого канала
+        // Свежий ответ доступен для обнаружения перегрева уже во время восстановления.
+        bool fresh() const {
+            return received && status == SensorStatus::OK && dsFresh(millis(), readAt)
+                && value >= -55.0f && value <= 125.0f;
+        }
+        bool ready() const { return confirmed && fresh(); }
     };
     
     // DS18B20 датчики
@@ -51,10 +67,10 @@ struct SensorData {
     unsigned long timestamp = 0; // Время считывания (мс)
     
     // Методы валидации
-    bool isTsaValid() const { return tsa.status == SensorStatus::OK; }
-    bool isTsarValid() const { return tsar.status == SensorStatus::OK; }
-    bool isTankValid() const { return tank.status == SensorStatus::OK; }
-    bool isAquaValid() const { return aqua.status == SensorStatus::OK; }
+    bool isTsaValid() const { return tsa.ready(); }
+    bool isTsarValid() const { return tsar.ready(); }
+    bool isTankValid() const { return tank.ready(); }
+    bool isAquaValid() const { return aqua.ready(); }
     bool isBmeValid() const { return bmeStatus == SensorStatus::OK; }
     
     // Возвращает давление в мм рт.ст. с fallback на 760 при неработающем датчике

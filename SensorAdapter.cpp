@@ -183,21 +183,11 @@ void SensorAdapter::updateCurrentDataStruct() {
     currentData.timestamp = millis();
     
     if (dsManager) {
-        // TSA
-        currentData.tsa.value = dsManager->getTSA();
-        currentData.tsa.status = convertDsStatus(SENSOR_TSA);
-        
-        // AQUA
-        currentData.aqua.value = dsManager->getAQUA();
-        currentData.aqua.status = convertDsStatus(SENSOR_AQUA);
-        
-        // TSAR
-        currentData.tsar.value = dsManager->getTSAR();
-        currentData.tsar.status = convertDsStatus(SENSOR_TSAR);
-        
-        // TANK
-        currentData.tank.value = dsManager->getTANK();
-        currentData.tank.status = convertDsStatus(SENSOR_TANK);
+        // Число, время и состояние относятся к одному чтению конкретного датчика.
+        dsManager->copyReading(SENSOR_TSA, currentData.tsa);
+        dsManager->copyReading(SENSOR_AQUA, currentData.aqua);
+        dsManager->copyReading(SENSOR_TSAR, currentData.tsar);
+        dsManager->copyReading(SENSOR_TANK, currentData.tank);
     } else {
         currentData.tsa.status = SensorStatus::NOT_FOUND;
         currentData.aqua.status = SensorStatus::NOT_FOUND;
@@ -210,38 +200,6 @@ void SensorAdapter::updateCurrentDataStruct() {
     } else {
         currentData.bmeStatus = SensorStatus::NOT_FOUND;
     }
-}
-
-SensorStatus SensorAdapter::convertDsStatus(SensorIndex index) const {
-    if (!dsManager) return SensorStatus::NOT_FOUND;
-    
-    bool connected = false;
-    switch (index) {
-        case SENSOR_TSA: 
-            connected = dsManager->isTSAConnected(); 
-            break;
-        case SENSOR_AQUA: 
-            connected = dsManager->isAQUAConnected(); 
-            break;
-        case SENSOR_TSAR: 
-            connected = dsManager->isTSARConnected(); 
-            break;
-        case SENSOR_TANK: 
-            connected = dsManager->isTANKConnected(); 
-            break;
-        default: 
-            return SensorStatus::NOT_FOUND;
-    }
-    
-    if (!connected) {
-        return SensorStatus::OFF;
-    }
-    
-    if (!dsManager->isCalibrated(index)) {
-        return SensorStatus::NOT_FOUND;
-    }
-    
-    return SensorStatus::OK;
 }
 
 // ==================== СТАТУС СИСТЕМЫ ====================

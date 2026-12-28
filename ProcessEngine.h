@@ -29,6 +29,8 @@ public:
     // ИЗМЕНЕНО: Добавлен lcd
     void begin(LiquidCrystal_I2C* lcd, SensorAdapter* sensors, OutputManager* outputs, ConfigManager* cfgMgr);
     void update();
+    // Сетевое ядро выгружает события датчиков без ожидания SD в цикле управления.
+    void flushSensorEvent();
     void executeQueued(const CommandMessage& msg);
     EngineResponse handleCommand(UiCommand command, int param = 0);  // param для команд калибровки
     const SystemStatus& getStatus() const;
@@ -71,6 +73,17 @@ private:
     DistConfig distConfig;  // ПРИМЕЧАНИЕ (аудит): не используется — кандидат на удаление (отдельное согласование)
     
     SystemStatus currentStatus;
+    void monitorTemperatures();
+    struct SensorEpisode {
+        bool lost = false;
+        uint8_t consecutive = 0;
+        uint32_t since = 0;
+    } episodes[SENSOR_COUNT];
+    // Один писатель (управление), один читатель (сетевая задача).
+    static constexpr unsigned SENSOR_EVENTS = 16;
+    String sensorEvents[SENSOR_EVENTS];
+    std::atomic<unsigned> eventWrite{0}, eventRead{0}, missedEvents{0};
+    void postSensorEvent(const String& line);
     CommandReceipt* stopReceipt = nullptr;
     
     // === Этап 4 (C2): двойной буфер статуса ===

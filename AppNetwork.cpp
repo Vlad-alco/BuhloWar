@@ -493,6 +493,8 @@ void AppNetwork::setSystemReady(bool ready) {
 
 
 void AppNetwork::update() {
+    // За проход обрабатываем одно событие, команды управления не ждут записи на SD.
+    if (processEngine) processEngine->flushSensorEvent();
     if (!server) return; 
     unsigned long now = millis();
     
@@ -652,6 +654,9 @@ void AppNetwork::update() {
 // выводам относятся к одному проходу. Возраст датчика считаем от последнего чтения.
 static void appendFrameInfo(String& json, const ProcessFrame& f) {
     const uint32_t age = uint32_t(millis() - f.atMs);
+    // В сообщении только имена из фиксированного списка датчиков, без пользовательского ввода.
+    if (f.status.sensorErrorMsg.length())
+        json += "\"sensorErrorMsg\":\"Нет достоверных данных: " + f.status.sensorErrorMsg + "\",";
     // Данные старше двух периодов облачной отправки не выдаём за свежие.
     json += "\"snapshotStale\":" + String(age > 4000 ? "true" : "false") + ",";
     json += "\"bootId\":\"" + f.bootId + "\",\"runId\":\"" + f.runId + "\",";

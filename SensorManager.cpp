@@ -26,9 +26,7 @@ void SensorManager::SensorData::resetFilter() {
 // всегда (гейт правдоподобия убран в Сессии 41: вешал визуал и
 // управление на устойчивых реальных сдвигах — история в шапке
 // SensorManager.h; скользящее среднее убрано там же, решение автора).
-// Параллельно: stale-детектор и счётчики для веба.
-float SensorManager::applySignalGuards(int index, float rawTemp, unsigned long now) {
-    static const char* const SLOT_NAMES[SENSOR_COUNT] = {"TSA", "AQUA", "TSAR", "TANK"};
+float SensorManager::applySignalGuards(int index, float rawTemp) {
     SensorData& sd = sensorData[index];
 
     // --- 1) МЕДИАНА-3: сырой отсчёт в кольцевой буфер, берём середину окна ---
@@ -54,42 +52,6 @@ float SensorManager::applySignalGuards(int index, float rawTemp, unsigned long n
     // движок (охрана/этапы/клапан), LCD и веб-плашки.
     sd.filteredTemperature = candidate;
 
-    // --- 2) ДЕТЕКТОР ПОДВИСАНИЯ (stale) ---
-    // Бит-в-бит одинаковые сырые значения дольше STALE_UNCHANGED_MS —
-    // признак возврата старого буфера без реальной конвертации. Работает
-    // по сырому отсчёту и только ПИШЕТ события в SD-лог + staleEpisodes
-    // для веба — на фильтр и показания не влияет.
-    if (rawTemp == sd.lastRawTemp) {
-        if (!sd.staleLogged && sd.lastRawChangeMs != 0 &&
-            (now - sd.lastRawChangeMs) >= STALE_UNCHANGED_MS) {
-            sd.staleLogged = true;
-            sd.staleEpisodes++;
-            sd.staleStartMs = sd.lastRawChangeMs;
-            String msg = "SIGNAL: ";
-            msg += SLOT_NAMES[index];
-            msg += ": сырое значение не меняется ";
-            msg += String((now - sd.lastRawChangeMs) / 1000);
-            msg += "с (";
-            msg += String(rawTemp, 2);
-            msg += "C) — возможное подвисание 1-Wire";
-            logger.log(msg);
-        }
-    } else {
-        if (sd.staleLogged) {
-            String msg = "SIGNAL: ";
-            msg += SLOT_NAMES[index];
-            msg += ": подвисание завершилось (";
-            msg += String((now - sd.staleStartMs) / 1000);
-            msg += "с без изменений), новое значение ";
-            msg += String(rawTemp, 2);
-            msg += "C";
-            logger.log(msg);
-            sd.staleLogged = false;
-        }
-        sd.lastRawTemp = rawTemp;
-        sd.lastRawChangeMs = now;
-    }
-
     return candidate;
 }
 
@@ -103,6 +65,12 @@ void SensorManager::begin() {
 
 void SensorManager::update() {
     if (!sensorsInitialized) return;
+
+    // Обнаруживаем просрочку даже при приостановке обычного опроса.
+    const uint32_t checkAt = millis();
+    for (auto& sd : sensorData) {
+        if (sd.isConnected && !dsFresh(checkAt, sd.lastValidRead)) sd.loseReading();
+    }
 
     // === Этап 6: ожидание завершения асинхронного скана калибровки ===
     // Пока идёт конвертация скана (~800 мс), обычный опрос приостановлен:
@@ -155,22 +123,27 @@ void SensorManager::loadAddressesFromConfig() {
 }
 
 void SensorManager::updateSensorData() {
-    unsigned long now = millis();
     for (int i = 0; i < SENSOR_COUNT; i++) {
-        if (!sensorData[i].isCalibrated) continue;
-        float rawTemp = sensors.getTempC(sensorData[i].address);
-        if (rawTemp != DEVICE_DISCONNECTED_C && rawTemp > -127.0f) {
-            sensorData[i].isConnected = true;
-            sensorData[i].lastValidRead = now;
-            // === Этап 1: медиана-3 + stale-детектор ===
-            // Итоговое значение — медиана окна из 3 последних замеров, а не
-            // сырой отсчёт: одиночный выброс исчезает целиком. Скользящее
-            // среднее и гейт правдоподобия убраны в Сессии 41 (см. шапку
-            // SensorManager.h). Итог пишется внутри applySignalGuards.
-            applySignalGuards(i, rawTemp, now);
+        auto& sd = sensorData[i];
+        if (!sd.isCalibrated) continue;
+        const float raw = sensors.getTempC(sd.address);
+        const uint32_t now = millis();
+        // Запоздалый результат не должен скрывать пропущенный интервал.
+        if (sd.received && !dsFresh(now, sd.lastValidRead)) sd.loseReading();
+        if (!dsFresh(now, lastConversionStart)) {
+            sd.loseReading();
+            continue;
+        }
+        if (raw != DEVICE_DISCONNECTED_C && raw >= -55.0f && raw <= 125.0f) {
+            sd.isConnected = true;
+            sd.received = true;
+            sd.lastValidRead = now;
+            applySignalGuards(i, raw);
+            // Считаем только новые чтения. Повторный вывод снимка сюда не попадает.
+            if (sd.recovering && ++sd.goodReads >= DS_RECOVERY_READS) sd.recovering = false;
         } else {
-            sensorData[i].isConnected = false;
-            if (now - sensorData[i].lastValidRead > 5000) {
+            sd.loseReading();
+            if (uint32_t(now - sd.lastValidRead) > 5000) {
                 // Этап 1: сбрасываем фильтр (медиану), чтобы после
                 // переподключения он не показывал старые температуры.
                 sensorData[i].resetFilter();
@@ -360,7 +333,24 @@ bool SensorManager::isConnected(SensorIndex index) { return (index < SENSOR_COUN
 
 // === Этап 1: счётчики качества сигнала для /api/status ===
 unsigned long SensorManager::getRejectedTotal(SensorIndex index) { return (index < SENSOR_COUNT) ? sensorData[index].rejectedTotal : 0; }
-unsigned long SensorManager::getStaleEpisodes(SensorIndex index) { return (index < SENSOR_COUNT) ? sensorData[index].staleEpisodes : 0; }
+bool SensorManager::isReady(SensorIndex index) const {
+    if (index >= SENSOR_COUNT) return false;
+    const auto& sd = sensorData[index];
+    return sd.isCalibrated && sd.isConnected && !sd.recovering && sd.received
+        && dsFresh(millis(), sd.lastValidRead);
+}
+
+void SensorManager::copyReading(SensorIndex index, ::SensorData::TempSensor& dest) const {
+    const auto& sd = sensorData[index];
+    dest.value = sd.filteredTemperature;
+    dest.readAt = sd.lastValidRead;
+    dest.received = sd.received;
+    dest.confirmed = !sd.recovering;
+    dest.consecutive = sd.recovering ? sd.goodReads : 0;
+    dest.status = !sd.isCalibrated ? SensorStatus::NOT_FOUND :
+        (sd.isConnected ? SensorStatus::OK : SensorStatus::OFF);
+}
+
 float SensorManager::getTSA() { return getTemperature(SENSOR_TSA); }
 float SensorManager::getAQUA() { return getTemperature(SENSOR_AQUA); }
 float SensorManager::getTSAR() { return getTemperature(SENSOR_TSAR); }

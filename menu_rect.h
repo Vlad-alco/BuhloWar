@@ -173,8 +173,13 @@ public:
       }
     } 
     else if (rectState == RECT_WATER_TEST) {
-        if (selectedItem == 0) processEngine.handleCommand(UiCommand::DIALOG_YES);
-        else processEngine.handleCommand(UiCommand::DIALOG_NO);
+        // При отмене запуска показываем имена датчиков до возврата в меню.
+        const auto result = processEngine.handleCommand(selectedItem == 0 ? UiCommand::DIALOG_YES : UiCommand::DIALOG_NO);
+        if (result == EngineResponse::ERROR_INVALID_STATE) {
+            rectState = RECT_SENSOR_ERROR;
+            display();
+            return;
+        }
         const SystemStatus& st = processEngine.getStatus();
         if (st.stageName == "RAZGON") rectState = RECT_PROCESS_SCREEN; else rectState = RECT_MAIN_MENU;
         display();

@@ -79,6 +79,8 @@ void tick(int ms) {
         clockms += 10;
         engine.update();
         sensors.update();
+        // В прошивке эта операция выполняется сетевой задачей.
+        engine.flushSensorEvent();
     }
 }
 
@@ -127,6 +129,8 @@ static void timerProbe(const string& scenario) {
         const auto start = engine.stageStartTime;
         if (scenario == "alarm") {
             sample(start, 70);
+            // Здесь моделируем новое измерение перегрева, а не ответ возрастом 70 с.
+            data.tsa.readAt = millis();
             data.tsa.value = 95;
             engine.update();
             assert(engine.alarmTSA_Active);
@@ -629,6 +633,141 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if (test == "waterPair" || test == "waterReady" || test == "waterMixer" || test == "waterSecond") {
+        cfg.mixerEnabled = true;
+        const auto start = rect ? Cmd::START_RECT : Cmd::START_DIST;
+        assert(cmd(start) == EngineResponse::SHOW_WATER_TEST);
+        engine.update();
+        assert(!powered() && outputs.isWaterValveOpen());
+        if (test != "waterMixer") {
+            temp[2] = temp[3] = -127;
+            tick(2000);
+            assert(!data.isTankValid() && !data.isTsarValid());
+            if (test != "waterPair") {
+                temp[2] = temp[3] = 23;
+                tick(test == "waterReady" ? 6000 : 4000);
+            }
+        }
+        const auto result = cmd(Cmd::DIALOG_YES);
+        engine.update();
+        if (test == "waterReady" || test == "waterMixer") {
+            assert(result == EngineResponse::SHOW_PROCESS_SCREEN && engine.currentStage == Stage::RAZGON);
+            assert(outputs.isMixerCycling() == !rect && outputs.isHeaterOn());
+        } else {
+            assert(result == EngineResponse::ERROR_INVALID_STATE && !engine.processRunning);
+            assert(state.sensorErrorMsg.find("TANK") != string::npos);
+            assert(state.sensorErrorMsg.find("TSAR") != string::npos);
+            assert(!outputs.isWaterValveOpen() && !powered() && !outputs.isMixerCycling());
+        }
+        out << 1;
+        return 0;
+    }
+    if (test == "sensorQueue") {
+        // Имитируем занятую SD. СТОП должен отработать до чтения очереди.
+        assert(cmd(Cmd::START_DIST) == EngineResponse::SHOW_WATER_TEST);
+        engine.update();
+        logger.messages.clear();
+        for (unsigned i=0; i<engine.SENSOR_EVENTS+1; ++i) engine.postSensorEvent("probe-event");
+        assert(logger.count("probe-event") == 0 && engine.missedEvents.load() == 1);
+        cmd(Cmd::STOP_PROCESS);
+        assert(!powered() && outputs.isWaterValveOpen() && engine.currentStage == Stage::FINISHING_WORK);
+        for (unsigned i=0; i<engine.SENSOR_EVENTS+2; ++i) engine.flushSensorEvent();
+        assert(logger.count("probe-event") == engine.SENSOR_EVENTS && logger.count("пропущено") == 1);
+        out << 1;
+        return 0;
+    }
+    if (test == "repeatLoss") {
+        logger.messages.clear();
+        for (int i = 1; i <= 2; ++i) {
+            temp[1] = -127;
+            tick(2000);
+            assert(!data.isAquaValid() && data.isTankValid());
+            temp[1] = 28;
+            tick(4000);
+            assert(!data.isAquaValid());
+            tick(2000);
+            assert(data.isAquaValid());
+            assert(logger.count("AQUA") == 2*i);
+            assert(logger.count("длительность мс=6000") == i);
+        }
+        out << 1;
+        return 0;
+    }
+    if (test == "age" || test == "lateRead" || test == "sameValue" || test == "waterLoss"
+            || test == "recoverySeries" || test == "firstHot" || test == "filterBoundary") {
+        const auto start = rect ? Cmd::START_RECT : Cmd::START_DIST;
+        if (test == "age") {
+            assert(dsFresh(2998u, UINT32_MAX-1000u));
+            assert(!dsFresh(2999u, UINT32_MAX-1000u));
+            clockms = data.tank.readAt + 3999;
+            assert(data.isTankValid() && sm->isReady(SENSOR_TANK));
+            ++clockms;
+            assert(!data.isTankValid() && !sm->isReady(SENSOR_TANK));
+            assert(cmd(start) == EngineResponse::ERROR_INVALID_STATE);
+            ++clockms;
+            assert(!data.isTankValid() && !powered());
+        } else if (test == "lateRead") {
+            const auto prior = data.tank.readAt;
+            if (!sm->conversionInProgress) tick(1000);
+            assert(sm->conversionInProgress);
+            clockms += 5000;
+            sensors.update();
+            assert(!data.isTankValid() && data.tank.readAt == prior);
+        } else if (test == "sameValue") {
+            const auto prior = data.tank.readAt;
+            tick(126000);
+            assert(data.isTankValid() && data.tank.readAt != prior);
+            temp[3] = 26;
+            tick(4000);
+            assert(!logger.count("подвисание") && !logger.count("SIGNAL:"));
+        } else if (test == "waterLoss") {
+            cfg.mixerEnabled = true;
+            const auto writes = pinWrites.at(MIXER_PIN);
+            assert(cmd(start) == EngineResponse::SHOW_WATER_TEST);
+            engine.update();
+            assert(!outputs.isMixerCycling() && pinWrites.at(MIXER_PIN) == writes);
+            clockms = data.tank.readAt + 4000;
+            assert(cmd(Cmd::DIALOG_YES) == EngineResponse::ERROR_INVALID_STATE);
+            assert(!engine.processRunning && !powered() && !outputs.isWaterValveOpen());
+            tick(10000);
+            assert(!engine.processRunning && !powered());
+            assert(cmd(start) == EngineResponse::SHOW_WATER_TEST);
+        } else if (test == "recoverySeries") {
+            temp[3] = temp[2] = -127;
+            tick(2000);
+            temp[3] = temp[2] = 23;
+            tick(4000);
+            assert(!data.isTsarValid() && !data.isTankValid());
+            temp[3] = -127;
+            tick(2000);
+            assert(data.isTsarValid() && !data.isTankValid());
+            temp[3] = 23;
+            tick(4000);
+            assert(!data.isTankValid());
+            tick(2000);
+            assert(data.isTankValid() && data.isTsarValid());
+            assert(logger.count("TANK") == 3 && logger.count("TSAR") == 2);
+        } else if (test == "filterBoundary") {
+            auto& tank = sm->sensorData[SENSOR_TANK];
+            const auto last = tank.lastValidRead;
+            temp[3] = -127;
+            clockms = last + 5000;
+            sm->lastConversionStart = clockms - 900;
+            sm->updateSensorData();
+            assert(tank.filteredTemperature != -127);
+            ++clockms;
+            sm->updateSensorData();
+            assert(tank.filteredTemperature == -127);
+        } else {
+            temp[0] = -127;
+            tick(8000);
+            temp[0] = 95;
+            tick(2000);
+            assert(!data.isTsaValid() && data.tsa.fresh() && engine.alarmTSA_Active);
+        }
+        out << 1;
+        return 0;
+    }
     if (test.rfind("range.", 0) == 0) {
         rangeProbe(test.substr(6), argv[2]);
         return 0;
@@ -786,7 +925,7 @@ int main(int argc, char** argv) {
         engine.update();
         cmd(Cmd::STOP_PROCESS);
         engine.update();
-        clockms += cfg.coolingDurationSec * 1000UL + 1;
+        tick(cfg.coolingDurationSec * 1000UL); // охлаждение с обычным опросом
         engine.update();
         assert(!engine.processRunning && !pins.at(VALVE_BODY_PIN) && outputs.isBodyValveOpen());
         assert(cmd(Cmd::START_RECT) == EngineResponse::SHOW_WATER_TEST);
@@ -815,7 +954,7 @@ int main(int argc, char** argv) {
         }
         engine.bodyVolDone = state.bodyVolDone = rect ? 225 : 0;
         engine.headsVolDone = state.headsVolDone = rect ? 10 : 0;
-        clockms += 14000;
+        tick(14000); // во время ожидания датчики продолжают измерять
         engine.update();
         assert(cmd(first) == EngineResponse::ERROR_BUSY && id == engine.runId);
         cmd(Cmd::STOP_PROCESS);
@@ -921,6 +1060,40 @@ int main(int argc, char** argv) {
     engine.update();
     assert(engine.currentStage == Stage::RAZGON && outputs.isHeaterOn() && powered());
 
+    if (test == "alarmDeadline" || test == "staleHeat" || test == "staleTank") {
+        if (test == "alarmDeadline") {
+            data.tsa.value = 95;
+            engine.update();
+            assert(engine.alarmTSA_Active);
+            const auto deadline = engine.alarmStartTime + cfg.emergencyTime*60000UL;
+            // После обрыва третье нормальное чтение попало точно на границу.
+            data.tsa.status = SensorStatus::OFF;
+            clockms = deadline - 1;
+            engine.update();
+            assert(engine.currentStage == Stage::RAZGON);
+            clockms = deadline;
+            data.tsa.status = SensorStatus::OK;
+            data.tsa.readAt = millis();
+            data.tsa.value = 24;
+            engine.update();
+            assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+        } else if (test == "staleTank") {
+            data.tank.value = 99;
+            clockms = data.tank.readAt + 4000;
+            engine.update();
+            assert(engine.currentStage == Stage::RAZGON && !state.strengthBakValid);
+            cmd(Cmd::STOP_PROCESS);
+            assert(!powered() && engine.currentStage == Stage::FINISHING_WORK);
+        } else {
+            // Позднее редактирование старого кадра без нового чтения не создаёт тревогу.
+            data.tsa.value = 95;
+            clockms = data.tsa.readAt + 4000;
+            engine.update();
+            assert(!engine.alarmTSA_Active && !data.isTsaValid());
+        }
+        out << 1;
+        return 0;
+    }
     if (test == "fallbackStop") {
         engine.emergencyStop();
         auto start = engine.stageStartTime;
@@ -1028,8 +1201,11 @@ int main(int argc, char** argv) {
         assert(!data.isTsaValid() && data.tsa.value == -127);
         const bool kept = engine.alarmTSA_Active && state.alarmTimerSec > 0;
         temp[0] = 20;
-        tick(5000);
+        tick(4990);
+        assert(!data.isTsaValid() && engine.alarmTSA_Active); // только два ответа
+        tick(10);
         assert(data.isTsaValid());
+        engine.update(); // после третьего чтения решение принимает следующий проход loop
         out << kept << "/" << engine.alarmTSA_Active << "/"
             << logger.count("TSA LIMIT") << "/" << logger.count("TSA Normal");
     } else if (test == "recover") {
@@ -1113,6 +1289,8 @@ int main(int argc, char** argv) {
         engine.update();
         assert(engine.alarmTSA_Active && state.alarmTimerSec == 180);
         clockms += 50000;
+        // В exit/next температура всё ещё превышена, а не просрочена.
+        if (test == "exit" || test == "next") data.tsa.readAt = millis();
         if (test == "lostExit" || test == "lossTimer") {
             data.tsa.status = SensorStatus::OFF;
             data.tsa.value = -127;

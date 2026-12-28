@@ -73,9 +73,77 @@ static SensorIndex sensorNameToIndex(const String& name) {
 
 // ==================== ОСНОВНОЙ ЦИКЛ ====================
 
+// Публикуем готовую строку только после заполнения. Не блокируем СТОП мьютексом SD.
+void ProcessEngine::postSensorEvent(const String& line) {
+    const unsigned pos = eventWrite.load();
+    if (pos - eventRead.load() >= SENSOR_EVENTS) {
+        ++missedEvents;
+        return;
+    }
+    sensorEvents[pos % SENSOR_EVENTS] = line;
+    eventWrite.store(pos + 1);
+}
+
+void ProcessEngine::flushSensorEvent() {
+    const unsigned pos = eventRead.load();
+    if (pos == eventWrite.load()) {
+        const unsigned missed = missedEvents.exchange(0);
+        if (missed) logger.log(String("DS18B20: пропущено событий: ") + String(missed));
+        return;
+    }
+    const String line = sensorEvents[pos % SENSOR_EVENTS];
+    eventRead.store(pos + 1);
+    logger.log(line);
+}
+
+// Не считаем кадры измерениями. У каждой потери своё начало, включая совместные ошибки.
+void ProcessEngine::monitorTemperatures() {
+    const auto& d = sensorAdapter->getData();
+    const SensorData::TempSensor* channels[] = {&d.tsa, &d.aqua, &d.tsar, &d.tank};
+    const uint32_t now = millis();
+    String missing;
+    for (int i = 0; i < SENSOR_COUNT; ++i) {
+        const auto& reading = *channels[i];
+        auto& episode = episodes[i];
+        if (!reading.received) continue; // отсутствие до первого замера проверяется на СТАРТ
+        const bool ready = reading.ready();
+        if (!ready && processRunning) {
+            if (missing.length()) missing += " ";
+            missing += reading.name;
+        }
+        // Возврат после паузы опроса может быть замечен сразу на первом новом чтении.
+        const uint8_t count = reading.fresh() ? reading.consecutive : 0;
+        if (ready && !episode.lost) continue;
+        if (!ready && episode.lost && count >= episode.consecutive) {
+            episode.consecutive = count;
+            continue;
+        }
+        String info = String("DS18B20 ") + reading.name + " " +
+            (processRunning ? getProcessName() : String("IDLE")) + "/" +
+            getStageName(currentStage) + " ms=" + String(now);
+        if (ready) {
+            postSensorEvent(info + " восстановлен 3/3, C=" + String(reading.value, 2)
+                + ", длительность мс=" + String(uint32_t(now - episode.since)));
+            episode = SensorEpisode{};
+        } else if (!episode.lost) {
+            episode.lost = true;
+            episode.since = now;
+            episode.consecutive = count;
+            const char* cause = reading.status == SensorStatus::OK ? "просрочка" : "ошибка чтения";
+            postSensorEvent(info + " потеря: " + cause + ", данные недостоверны");
+        } else {
+            postSensorEvent(info + " сброс серии " + String(episode.consecutive) + "/3");
+            episode.consecutive = count;
+        }
+    }
+    if (processRunning && currentStatus.sensorErrorMsg != missing)
+        currentStatus.sensorErrorMsg = missing;
+}
+
 void ProcessEngine::update() {
     outputManager->update();
     checkSafety();
+    monitorTemperatures();
         // === ПРОВЕРКА СТАТУСА WEB КАЛИБРОВКИ ===
     if (currentStatus.webCalibStatus == 1) { // Если в режиме поиска
         SensorIndex idx = sensorNameToIndex(currentStatus.webCalibSensorName);
@@ -211,7 +279,6 @@ void ProcessEngine::publishStatus() {
     for (int i = 0; i < SENSOR_COUNT; ++i) {
         const SensorIndex index = SensorIndex(i);
         back.rejected[i] = manager->getRejectedTotal(index);
-        back.stale[i] = manager->getStaleEpisodes(index);
         back.measuredMs[i] = manager->lastReadingMs(index);
     }
     back.atMs = millis();
@@ -246,7 +313,8 @@ void ProcessEngine::checkSafety() {
     SystemConfig& cfg = configManager->getConfig();
     
     // --- 1. Проверка TSA (Приоритет выше) ---
-    if (data.isTsaValid() && data.tsa.value > cfg.tsaLimit) {  // если датчик не валиден — тревога не срабатывает
+    // Превышение после обрыва учитываем сразу. Для снятия тревоги нужны три ответа.
+    if (data.tsa.fresh() && data.tsa.value > cfg.tsaLimit) {  // если датчик не валиден — тревога не срабатывает
         if (!alarmTSA_Active) {
             alarmTSA_Active = true; 
             alarmStartTime = millis();  // Этап 2.1: аварийный таймер в сим-времени (полный разгон)
@@ -282,7 +350,10 @@ void ProcessEngine::checkSafety() {
 
             logger.log("[Safety] VREAC time elapsed! -> FINISHING WORK");
         }
-    } else if (alarmTSA_Active && !data.isTsaValid()) {
+    } else if (alarmTSA_Active && (!data.isTsaValid() ||
+            (processRunning && currentStage != Stage::FINISHING_WORK &&
+             uint32_t(millis() - alarmStartTime) >= uint32_t(cfg.emergencyTime) * 60000UL))) {
+        // При совпадении срока с подтверждением нормализации не продлеваем отсчёт.
         // === Этап 6: УДЕРЖАНИЕ ТРЕВОГИ при пропаже датчика TSA ===
         // Как было: если во время аварии датчик кратковременно пропадал
         // (isTsaValid() == false), ветка «температура в норме» мгновенно
@@ -300,9 +371,9 @@ void ProcessEngine::checkSafety() {
         if (currentStatus.alarmTimerSec == 0 && currentStage != Stage::FINISHING_WORK && processRunning) {
             currentStatus.safety = SafetyState::EMERGENCY;
             changeStage(Stage::FINISHING_WORK);
-            Serial.println("[Safety] VREAC time elapsed (TSA sensor lost)! -> FINISHING WORK");
+            Serial.println("[Safety] VREAC time elapsed before confirmed recovery! -> FINISHING WORK");
 
-            logger.log("[Safety] VREAC time elapsed (TSA sensor lost)! -> FINISHING WORK");
+            logger.log("[Safety] VREAC time elapsed before confirmed recovery! -> FINISHING WORK");
         }
     } else {
         // Температура в норме
@@ -382,18 +453,18 @@ bool ProcessEngine::checkSensorsReady(String& errorMsg) {
 
     for (int i = 0; i < 4; i++) {
         bool calibrated = sm->isCalibrated(checks[i].index);
-        bool connected  = sm->isConnected(checks[i].index);
+        bool connected  = sm->isReady(checks[i].index);
 
         if (!calibrated || !connected) {
             // Добавляем имя датчика в строку ошибки (с разделителем-пробелом)
             if (errorMsg.length() > 0) errorMsg += " ";
             errorMsg += checks[i].name;
 
-            // Детальный лог: указываем точную причину для каждого датчика
+            // Не задерживаем отказ старта при занятой карте.
             if (!calibrated) {
-                logger.log("START BLOCKED: " + String(checks[i].name) + " not calibrated");
+                postSensorEvent("START BLOCKED: " + String(checks[i].name) + " not calibrated");
             } else {
-                logger.log("START BLOCKED: " + String(checks[i].name) + " offline (no response)");
+                postSensorEvent(String(currentStage == Stage::WATER_TEST ? "WATER_TEST CANCELLED: " : "START BLOCKED: ") + checks[i].name + " unavailable or recovering");
             }
             allReady = false;
         }
@@ -451,14 +522,7 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
     if (command == UiCommand::FINISH_CALIBRATION) {
         Serial.println("[WebCmd] Finish Calibration -> SET PW & AS");
         logger.log("[WebCmd] Finish Calibration -> SET PW & AS");
-        // === СБРОС АВАРИИ ПРИ ЗАВЕРШЕНИИ КАЛИБРОВКИ ===
-        alarmTSA_Active = false;
-        alarmBOX_Active = false;
-        currentStatus.alarm = AlarmType::NONE;
-        currentStatus.safety = SafetyState::NORMAL;
-        outputManager->stopAlarm();
-        outputManager->resetEmergency();
-        // ===============================================
+        // А09. Выход из мастера не снимает причины тревоги и не перезапускает VREAC.
         changeStage(Stage::SET_PW_AS);
         if (setPwAsMenu) setPwAsMenu->display();
         return EngineResponse::SHOW_PROCESS_SCREEN;
@@ -672,6 +736,14 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
             outputManager->closeWaterValve();
             outputManager->stopMixer();
             dialogPending = false;
+            // После диалога старый ответ о готовности уже может оказаться неверным.
+            // Отменяем только попытку старта до разгона, без автоматического повтора.
+            String missing;
+            if (!checkSensorsReady(missing)) {
+                currentStatus.sensorErrorMsg = missing;
+                stopCurrentProcess();
+                return EngineResponse::ERROR_INVALID_STATE;
+            }
             logger.log("WATER TEST: confirmed by operator");
             changeStage(Stage::RAZGON);
             currentStatus.stageName = "RAZGON"; 
@@ -939,7 +1011,7 @@ void ProcessEngine::handleWaterTest() {
     currentStatus.stageName = "WATER_TEST"; 
     if (!dialogPending) {
         outputManager->openWaterValve(); 
-        if (activeProcess == PROCESS_DIST && configManager->getConfig().mixerEnabled) outputManager->startMixer();
+        // А06. Мешалку DIST запускает только разгон после подтверждения воды.
         dialogPending = true;
         
     }
@@ -963,6 +1035,8 @@ void ProcessEngine::handleRazgon() {
 
     // === Сессия 20: || skipStageRequested — ручной переход «ДАЛЕЕ» (кнопка в веб).
     // Переход выполняется этим же кодом: нагрев на поддержание, вода, инициализация клапанов ===
+    // Не откладывать «Далее» до случайного восстановления измерения.
+    if (!data.isTankValid()) { skipStageRequested = false; return; }
     if (data.tank.value >= cfg.razgonTemp || skipStageRequested) {
         if (skipStageRequested && data.tank.value < cfg.razgonTemp) {
             logger.log("RAZGON: skipped by operator (TANK " + String(data.tank.value, 1) + "C < set " + String(cfg.razgonTemp) + "C)");
@@ -1113,10 +1187,12 @@ void ProcessEngine::handleDistOtbor() {
         float midtermSet = cfg.midterm * 0.1f;
 
         // Приведённая к 760 мм рт.ст. температура куба (живое/последнее известное давление)
-        float tankCorrected = data.tank.value + (760.0 - distMidtermPressureMmHg) * 0.037;
+        // Недостоверное значение не используем в температурной поправке.
+        const bool tankReady = data.isTankValid();
+        float tankCorrected = tankReady ? data.tank.value + (760.0 - distMidtermPressureMmHg) * 0.037 : 0;
 
         // === Сессия 20: || skipStageRequested — ручной переход «ДАЛЕЕ»: форс смены тары ===
-        if (tankCorrected >= midtermSet || skipStageRequested) {
+        if ((tankReady && tankCorrected >= midtermSet) || skipStageRequested) {
             if (skipStageRequested && tankCorrected < midtermSet) {
                 logger.log("OTBOR: midterm skipped by operator (T760 " + String(tankCorrected, 1) + "C < set " + String(midtermSet, 1) + "C)");
             }
@@ -1132,7 +1208,7 @@ void ProcessEngine::handleDistOtbor() {
     // === Сессия 20: (skipStageRequested && midtermHandled) — после смены тары «ДАЛЕЕ»
     // ведёт в БАКСТОП (форс bakStop). До смены тары «ДАЛЕЕ» перехватывается блоком
     // midterm выше (там стоит return), сюда флаг не доходит ===
-    if (data.tank.value >= cfg.bakStopTemp || (skipStageRequested && midtermHandled)) {
+    if ((data.isTankValid() && data.tank.value >= cfg.bakStopTemp) || (skipStageRequested && midtermHandled)) {
         if (skipStageRequested && data.tank.value < cfg.bakStopTemp) {
             logger.log("OTBOR: bakStop skipped by operator (TANK " + String(data.tank.value, 1) + "C < set " + String(cfg.bakStopTemp) + "C)");
         }
@@ -1694,7 +1770,7 @@ void ProcessEngine::handleTelo() {
     // не превратится в огромный unsigned-интервал (захват бы никогда не случился).
     int refDelayMin = cfg.teloRefDelayMin;
     if (refDelayMin < 0) refDelayMin = 0;
-    if (!teloRefCaptured && millis() - teloRefTimerStart >= (unsigned long)refDelayMin * 60000UL) {
+    if (!teloRefCaptured && data.isTsarValid() && millis() - teloRefTimerStart >= (unsigned long)refDelayMin * 60000UL) {
         teloRefCaptured = true;
         rtsarM = data.tsar.value;
 
@@ -1765,7 +1841,7 @@ void ProcessEngine::handleTelo() {
         // Сессия 16: до захвата опорной температуры (первые teloRefDelayMin мин)
         // порог не имеет смысла — не от чего считать отклонение. Пока
         // teloRefCaptured == false, скорость остаётся начальной.
-        if (teloRefCaptured && data.tsar.value >= (rtsarM + cfg.delta + pressureCorrection)) {
+        if (teloRefCaptured && data.isTsarValid() && data.tsar.value >= (rtsarM + cfg.delta + pressureCorrection)) {
             
             // ПРОВЕРКА ТАЙМЕРА: Прошло ли достаточно времени с прошлого снижения?
             if (millis() - lastShporaAdjustTime >= cfg.shporaStabMs) {
@@ -1815,7 +1891,7 @@ void ProcessEngine::handleTelo() {
         // Реакция на Залёт
         // Сессия 16: гвард teloRefCaptured — см. комментарий выше (референс ещё
         // не зафиксирован — Залёт определить невозможно, ложных срабатываний нет).
-        if (teloRefCaptured && data.tsar.value >= (rtsarM + cfg.histeresis + pressureCorrection)) {
+        if (teloRefCaptured && data.isTsarValid() && data.tsar.value >= (rtsarM + cfg.histeresis + pressureCorrection)) {
             // Вариант А: Закрываем всё при Залёте
             finishTelo(cfg);
             // === ЛОГИРОВАНИЕ ЗАЛЁТА ===
@@ -1875,7 +1951,7 @@ void ProcessEngine::handleTelo() {
         // Реакция на Залёт
         // Сессия 16: гвард teloRefCaptured — референс ещё не зафиксирован,
         // ложных срабатываний в первые teloRefDelayMin минут нет.
-        if (teloRefCaptured && data.tsar.value >= (rtsarM + cfg.histeresis + pressureCorrection)) {
+        if (teloRefCaptured && data.isTsarValid() && data.tsar.value >= (rtsarM + cfg.histeresis + pressureCorrection)) {
             ++counter;
             if (counter >= cfg.cycleLim) {
                 finishTelo(cfg);
@@ -2184,15 +2260,15 @@ void ProcessEngine::updateDisplayData() {
     float pressure = data.getPressureMmHg();
     
     // Расчет крепости (getABV возвращает -1 если температура ниже 78.5°C)
-    float abvBak = configManager->getABV(data.tank.value, pressure, false);
+    float abvBak = data.isTankValid() ? configManager->getABV(data.tank.value, pressure, false) : -1;
     currentStatus.currentStrengthBak = (abvBak >= 0) ? abvBak : 0;
     currentStatus.strengthBakValid = (abvBak >= 0);
     
     float abvOut = 0;
     if (activeProcess == PROCESS_DIST) {
-        abvOut = configManager->getABV(data.tank.value, pressure, true);
+        abvOut = data.isTankValid() ? configManager->getABV(data.tank.value, pressure, true) : -1;
     } else {
-        abvOut = configManager->getABV(data.tsar.value, pressure, true);
+        abvOut = data.isTsarValid() ? configManager->getABV(data.tsar.value, pressure, true) : -1;
     }
     currentStatus.currentStrength = (abvOut >= 0) ? abvOut : 0;
     currentStatus.strengthOutValid = (abvOut >= 0);

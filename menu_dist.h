@@ -214,8 +214,13 @@ public:
       }
     } 
     else if (distState == DIST_WATER_TEST) {
-        if (selectedItem == 0) processEngine.handleCommand(UiCommand::DIALOG_YES);
-        else processEngine.handleCommand(UiCommand::DIALOG_NO);
+        // При отмене запуска показываем имена датчиков до возврата в меню.
+        const auto result = processEngine.handleCommand(selectedItem == 0 ? UiCommand::DIALOG_YES : UiCommand::DIALOG_NO);
+        if (result == EngineResponse::ERROR_INVALID_STATE) {
+            distState = DIST_SENSOR_ERROR;
+            display();
+            return;
+        }
         const SystemStatus& status = processEngine.getStatus();
         if (status.stageName == "RAZGON") distState = DIST_PROCESS_SCREEN;
         else distState = DIST_MAIN_MENU; 
