@@ -95,41 +95,6 @@ if (!SensorManager::getInstance()->isCalibrating(idx) && currentStatus.webCalibS
              logger.log("[WebCalib] Not Found / Timeout");
         }
     }
-        // === ПРОВЕРКА ТАЙМЕРОВ ТЕСТОВ (РАЗДЕЛЬНАЯ) ===
-    if (headTestStatus.active) {
-        unsigned long elapsed = (millis() - headTestStatus.startTime) / 1000;
-        if (elapsed >= headTestStatus.durationSec) {
-    outputManager->stopHeadValveTest();
-    headTestStatus.active = false;
-    headTestStatus.awaitingInput = true;
-    headTestStatus.startTime = millis(); // переиспользуем для таймаута ожидания
-    Serial.println("[Process] Head Test Finished - Awaiting ml input");
-    logger.log("[Process] Head Test Finished - Awaiting ml input");
-}
-    }
-    if (headTestStatus.awaitingInput && millis() - headTestStatus.startTime > 300000) {
-        headTestStatus.awaitingInput = false;
-        Serial.println("[Process] Head Test input timeout (5 min) - auto cleared");
-        logger.log("[Process] Head Test input timeout - auto cleared");
-    }
-    
-    if (bodyTestStatus.active) {
-        unsigned long elapsed = (millis() - bodyTestStatus.startTime) / 1000;
-        if (elapsed >= bodyTestStatus.durationSec) {
-    outputManager->stopBodyValveTest();
-    bodyTestStatus.active = false;
-    bodyTestStatus.awaitingInput = true;
-    bodyTestStatus.startTime = millis(); // переиспользуем для таймаута ожидания
-    Serial.println("[Process] Body Test Finished - Awaiting ml input");
-    logger.log("[Process] Body Test Finished - Awaiting ml input");
-}
-    }
-    if (bodyTestStatus.awaitingInput && millis() - bodyTestStatus.startTime > 300000) {
-        bodyTestStatus.awaitingInput = false;
-        Serial.println("[Process] Body Test input timeout (5 min) - auto cleared");
-        logger.log("[Process] Body Test input timeout - auto cleared");
-    }
-    
     // === СИНХРОНИЗАЦИЯ СОСТОЯНИЯ КАЛИБРОВКИ КЛАПАНОВ ===
     if (valveCalMenu) {
         // Обновляем состояние мастера (таймеры, переходы)
@@ -474,102 +439,32 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
     // Запоздалые ответы и тесты не должны снова открыть отбор во время охлаждения.
     if (currentStage == Stage::FINISHING_WORK && command != UiCommand::NEXT_STAGE)
         return EngineResponse::ERROR_BUSY;
-    // Вне мастера работающий процесс не отдаёт клапаны запоздалому тесту.
-    if (processRunning && currentStage != Stage::VALVE_CAL &&
-        command >= UiCommand::CALIB_START_DRY && command <= UiCommand::CALIB_CANCEL)
+    // Проверяем при исполнении, в том числе для команд, задержавшихся в очереди.
+    // Калибровка датчиков не входит в диапазон команд мастера клапанов.
+    const bool valveCommand = command == UiCommand::FINISH_CALIBRATION ||
+        (command >= UiCommand::CALIB_START_DRY && command <= UiCommand::CALIB_CANCEL);
+    if (valveCommand && (!processRunning || activeProcess != PROCESS_RECT ||
+                         currentStage != Stage::VALVE_CAL))
         return EngineResponse::ERROR_BUSY;
-    if (processRunning && (command == UiCommand::TEST_HEAD || command == UiCommand::TEST_BODY))
-        return EngineResponse::ERROR_BUSY;
 
-    
-
-        // === ОБРАБОТКА ЗАПУСКА ТЕСТОВ (РАЗДЕЛЬНО) ===
-    
-    // 1. Тест Голов
-    if (command == UiCommand::TEST_HEAD) {
-        SystemConfig& cfg = configManager->getConfig();
-        outputManager->setBodyValveType(cfg.bodyValveNC); // Синхронизация типа
-        
-        // Если тест уже шел - перезапускаем
-        outputManager->stopHeadValveTest(); 
-        headTestStatus.active = false;
-
-        // Запуск
-        headTestStatus.active = true;
-headTestStatus.startTime = millis();
-headTestStatus.durationSec = cfg.active_test;
-headTestStatus.openSec = cfg.headOpenSec;
-headTestStatus.closeSec = cfg.headCloseSec;
-headTestStatus.awaitingInput = false;
-outputManager->startHeadValveCycling(cfg.headOpenSec * 1000, cfg.headCloseSec * 1000);
-        Serial.println("[Process] HEAD Test Started");
-        // === ЛОГИРОВАНИЕ ===
-        logger.log("[Process] HEAD Test Started");
-        return EngineResponse::OK;
-    }
-    
-    // 2. Тест Тела
-    if (command == UiCommand::TEST_BODY) {
-        SystemConfig& cfg = configManager->getConfig();
-        outputManager->setBodyValveType(cfg.bodyValveNC);
-        
-        outputManager->stopBodyValveTest();
-        bodyTestStatus.active = false;
-
-        // Запуск
-        bodyTestStatus.active = true;
-bodyTestStatus.startTime = millis();
-bodyTestStatus.durationSec = cfg.active_test;
-bodyTestStatus.openSec = cfg.bodyOpenSec;
-bodyTestStatus.closeSec = cfg.bodyCloseSec;
-bodyTestStatus.awaitingInput = false;
-outputManager->startBodyValveCycling(cfg.bodyOpenSec * 1000, cfg.bodyCloseSec * 1000);
-        Serial.println("[Process] BODY Test Started");
-        // === ЛОГИРОВАНИЕ ===
-        logger.log("[Process] BODY Test Started");
-        return EngineResponse::OK;
-    }
-    
-    // 3. Остановка всех тестов
-    if (command == UiCommand::STOP_TEST) {
-        // Web просит остановить все активные тесты
-        if (headTestStatus.active) outputManager->stopHeadValveTest();
-        if (bodyTestStatus.active) outputManager->stopBodyValveTest();
-        
-        headTestStatus.active = false;
-        bodyTestStatus.active = false;
-        Serial.println("[Process] All Tests Stopped");
-        // === ЛОГИРОВАНИЕ ===
-        logger.log("[Process] All Tests Stopped");
-        return EngineResponse::OK;
-    }
-    if (command == UiCommand::CALC_VALVE) {
-    // Команда приходит с параметром ml из веба — см. AppNetwork.cpp
-    // ml передаётся через отдельный API endpoint /api/calcvalve
-    return EngineResponse::OK;
-}
-        // === КОМАНДА ЗАВЕРШИТЬ КАЛИБРОВКУ (ДО проверки VALVE_CAL) ===
+    // === КОМАНДА ЗАВЕРШИТЬ КАЛИБРОВКУ (ДО проверки VALVE_CAL) ===
     if (command == UiCommand::FINISH_CALIBRATION) {
-        if (currentStage == Stage::VALVE_CAL) {
-            Serial.println("[WebCmd] Finish Calibration -> SET PW & AS");
-            logger.log("[WebCmd] Finish Calibration -> SET PW & AS");
-            // === СБРОС АВАРИИ ПРИ ЗАВЕРШЕНИИ КАЛИБРОВКИ ===
-            alarmTSA_Active = false;
-            alarmBOX_Active = false;
-            currentStatus.alarm = AlarmType::NONE;
-            currentStatus.safety = SafetyState::NORMAL;
-            outputManager->stopAlarm();
-            outputManager->resetEmergency();
-            // ===============================================
-            changeStage(Stage::SET_PW_AS);
-            if (setPwAsMenu) setPwAsMenu->display(); 
-            return EngineResponse::SHOW_PROCESS_SCREEN;
-        }
-        // Если мы не в VALVE_CAL, просто игнорируем
-        return EngineResponse::OK;
+        Serial.println("[WebCmd] Finish Calibration -> SET PW & AS");
+        logger.log("[WebCmd] Finish Calibration -> SET PW & AS");
+        // === СБРОС АВАРИИ ПРИ ЗАВЕРШЕНИИ КАЛИБРОВКИ ===
+        alarmTSA_Active = false;
+        alarmBOX_Active = false;
+        currentStatus.alarm = AlarmType::NONE;
+        currentStatus.safety = SafetyState::NORMAL;
+        outputManager->stopAlarm();
+        outputManager->resetEmergency();
+        // ===============================================
+        changeStage(Stage::SET_PW_AS);
+        if (setPwAsMenu) setPwAsMenu->display();
+        return EngineResponse::SHOW_PROCESS_SCREEN;
     }
 
-    // === КОМАНДЫ КАЛИБРОВКИ ИЗ WEB (работают в любой момент, ДО проверки VALVE_CAL) ===
+    // Команды веб-мастера разрешены только на этапе калибровки RECT.
     if (command == UiCommand::CALIB_START_DRY) {
         if (valveCalMenu) {
             valveCalMenu->startDryRunFromWeb(param);
@@ -1001,17 +896,13 @@ void ProcessEngine::printStartupInfo() {
     Serial.print(F("  Reklap Time(m) : ")); Serial.println(cfg.reklapTime);
     
     // --- БЛОК 4: КЛАПАНА (VALVES) ---
-    Serial.println(F("\n--- VALVE TIMINGS & CAPACITY ---"));
+    Serial.println(F("\n--- VALVE CAPACITY ---"));
     // Головы
     Serial.print(F("  Use Head Valve : ")); Serial.println(cfg.useHeadValve ? "YES" : "NO");
     Serial.print(F("  Heads Type KSS : ")); Serial.println(cfg.headsTypeKSS ? "YES" : "NO");
-    Serial.print(F("  Head Open (s)  : ")); Serial.println(cfg.headOpenSec);
-    Serial.print(F("  Head Close (s) : ")); Serial.println(cfg.headCloseSec);
     Serial.print(F("  Head Cap (ml/m): ")); Serial.println(cfg.valve_head_capacity);
     // Тело
     Serial.print(F("  Body Valve NC  : ")); Serial.println(cfg.bodyValveNC ? "NC" : "NO");
-    Serial.print(F("  Body Open (s)  : ")); Serial.println(cfg.bodyOpenSec);
-    Serial.print(F("  Body Close (s) : ")); Serial.println(cfg.bodyCloseSec);
     Serial.print(F("  Body Cap (ml/m): ")); Serial.println(cfg.valve_body_capacity);
     Serial.print(F("  Body Cap0(NO)  : ")); Serial.println(cfg.valve0_body_capacity);
     
@@ -1027,7 +918,6 @@ void ProcessEngine::printStartupInfo() {
     Serial.print(F("  Box Max Temp(C): ")); Serial.println(cfg.boxMaxTemp);
     Serial.print(F("  Emergency (min): ")); Serial.println(cfg.emergencyTime);
     Serial.print(F("  WiFi Check(m)  : ")); Serial.println(cfg.chekwifi);     // ИСПРАВЛЕНО
-    Serial.print(F("  Active Test(s) : ")); Serial.println(cfg.active_test);  // ИСПРАВЛЕНО
 
     // --- БЛОК 6: ДАТЧИКИ ---
     Serial.println(F("\n--- SENSORS (CURRENT) ---"));
@@ -2208,15 +2098,8 @@ void ProcessEngine::changeStage(Stage newStage) {
         if (!processRunning || currentStage == Stage::FINISHING_WORK) return;
         outputManager->switchToCooling();
         dialogPending = false;
-        headTestStatus = TestStatus{};
-        bodyTestStatus = TestStatus{};
         if (valveCalMenu) valveCalMenu->abortForStop();
         currentStatus.calibWizard = {};
-        currentStatus.headTestActive = currentStatus.bodyTestActive = false;
-        currentStatus.headTestRemainingSec = currentStatus.bodyTestRemainingSec = 0;
-        currentStatus.headTestTotalSec = currentStatus.bodyTestTotalSec = 0;
-        currentStatus.testAwaitingInput = false;
-        currentStatus.testAwaitingType = "";
     }
     previousStage = currentStage;
     currentStage = newStage;
@@ -2441,40 +2324,6 @@ void ProcessEngine::updateDisplayData() {
         currentStatus.line3 = "";
     }
 
-         // === ОБНОВЛЕНИЕ СТАТУСА ТЕСТОВ ДЛЯ WEB ===
-    // Head Test
-    currentStatus.headTestActive = headTestStatus.active;
-    if (headTestStatus.active) {
-        unsigned long elapsed = (millis() - headTestStatus.startTime) / 1000;
-        currentStatus.headTestRemainingSec = (elapsed < headTestStatus.durationSec) ? (headTestStatus.durationSec - elapsed) : 0;
-        currentStatus.headTestTotalSec = headTestStatus.durationSec;
-    } else {
-        currentStatus.headTestRemainingSec = 0;
-        currentStatus.headTestTotalSec = 0;
-    }
-
-    // Body Test
-    currentStatus.bodyTestActive = bodyTestStatus.active;
-    if (bodyTestStatus.active) {
-        unsigned long elapsed = (millis() - bodyTestStatus.startTime) / 1000;
-        currentStatus.bodyTestRemainingSec = (elapsed < bodyTestStatus.durationSec) ? (bodyTestStatus.durationSec - elapsed) : 0;
-        currentStatus.bodyTestTotalSec = bodyTestStatus.durationSec;
-    } else {
-        currentStatus.bodyTestRemainingSec = 0;
-        currentStatus.bodyTestTotalSec = 0;
-    }
-    // Флаг ожидания ввода мл
-if (headTestStatus.awaitingInput) {
-    currentStatus.testAwaitingInput = true;
-    currentStatus.testAwaitingType = "head";
-} else if (bodyTestStatus.awaitingInput) {
-    currentStatus.testAwaitingInput = true;
-    SystemConfig& cfg = configManager->getConfig();
-    currentStatus.testAwaitingType = cfg.bodyValveNC ? "body_nc" : "body_no";
-} else {
-    currentStatus.testAwaitingInput = false;
-    currentStatus.testAwaitingType = "";
-}
 }
 
 String ProcessEngine::formatTimeMMSS(unsigned long seconds) const {

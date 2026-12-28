@@ -98,17 +98,6 @@ struct SystemStatus {
         // === Статус калибровки датчиков (для Web) ===
     int webCalibStatus = 0;      // 0=IDLE, 1=ПОИСК, 2=НАЙДЕН, 3=ОШИБКА
     String webCalibSensorName = ""; // Имя датчика
-    bool headTestActive = false;
-int headTestRemainingSec = 0;
-int headTestTotalSec = 0;
-
-bool bodyTestActive = false;
-int bodyTestRemainingSec = 0;
-int bodyTestTotalSec = 0;
-
-// Ожидание ввода мл после теста
-bool testAwaitingInput = false;   // true = тест завершён, ждём ввода мл от оператора
-String testAwaitingType = "";     // "head", "body_nc", "body_no"
 
     // === НОВЫЕ ПОЛЯ ДЛЯ ИНФОРМАЦИИ О ПРОЦЕССЕ (WEB) ===
     String rectMethodName = "";      // "KSS" или "STANDARD"
@@ -142,14 +131,6 @@ String testAwaitingType = "";     // "head", "body_nc", "body_no"
     bool strengthOutValid = false;    // Крепость в струе определена (температура >= 78.5°C)
     bool strengthBakValid = false;    // Крепость в баке определена (температура >= 78.5°C)
 
-    // Статус теста клапанов (для Web)
-    struct {
-        bool active = false;
-        int type = 0;  // 0=none, 1=head, 2=body
-        int remainingSec = 0;
-        int totalSec = 0;
-    } valveTest;
-    
     // === СОСТОЯНИЕ МАСТЕРА КАЛИБРОВКИ КЛАПАНОВ ===
     struct CalibWizard {
         int valve = 0;           // 0=none, 1=heads, 2=body_nc, 3=body_no
@@ -183,10 +164,6 @@ enum class UiCommand {
     DIALOG_YES,         // Общий ответ "ДА"
     DIALOG_NO,          // Общий ответ "НЕТ"
     NEXT_STAGE,
-    TEST_HEAD,   // <--- Добавить
-    TEST_BODY,
-    STOP_TEST,
-    CALC_VALVE, 
     // Специальные меню (RECT)
     ENTER_VALVE_CAL,
     ENTER_SET_PW_AS,

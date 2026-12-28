@@ -32,8 +32,9 @@ private:
     bool isFloat;  // Флаг: это float
   };
   
-  // Массив из 18 пунктов
-  SettingsItem settingsItems[18] = {
+  // Три ручные производительности идут сразу после переключателя калибровки.
+  static constexpr int itemCount = 13;
+  SettingsItem settingsItems[itemCount] = {
     {"TSALIMIT", 40, 55, 1, "C", false, false},    // 0
     {"RAZGON", 30, 80, 1, "C", false, false},      // 1
     {"CYCLE", 1, 3, 1, "", false, false},          // 2
@@ -44,14 +45,9 @@ private:
     {"VALVEBODY", 0, 1, 1, "", true, false},       // 7 (Bool: NC/NO) - ИСПРАВЛЕНО
     {"HEADTYPE", 0, 1, 1, "", true, false},        // 8 (Bool: KSS/ST) - ИСПРАВЛЕНО
     {"CALIBRATE", 0, 1, 1, "", true, false},       // 9 (Bool)
-    {"HEAD OPN", 1, 60, 1, "s", false, false},     // 10
-    {"HEAD CLS", 1, 60, 1, "s", false, false},     // 11
-    {"BODY OPN", 1, 60, 1, "s", false, false},     // 12
-    {"BODY CLS", 1, 60, 1, "s", false, false},     // 13
-    {"TESTTIME", 30, 300, 5, "s", false, false},   // 14
-    {"HCAP", 0, 500, 5, "m", false, false},        // 15
-    {"BCAP", 0, 500, 5, "m", false, false},        // 16
-    {"B0CAP", 0, 500, 5, "m", false, false}        // 17
+    {"HCAP", 0, 500, 5, "m", false, false},        // 10
+    {"BCAP", 0, 500, 5, "m", false, false},        // 11
+    {"B0CAP", 0, 500, 5, "m", false, false}        // 12
   };
 
   int getCurrentValueInt(int itemIndex) {
@@ -65,14 +61,9 @@ private:
       case 7: return cfg.bodyValveNC ? 1 : 0; // 1=NC, 0=NO
       case 8: return cfg.headsTypeKSS ? 1 : 0; // 1=KSS, 0=ST
       case 9: return cfg.calibration ? 1 : 0;
-      case 10: return cfg.headOpenSec;
-      case 11: return cfg.headCloseSec;
-      case 12: return cfg.bodyOpenSec;
-      case 13: return cfg.bodyCloseSec;
-      case 14: return cfg.active_test;
-      case 15: return cfg.valve_head_capacity;
-      case 16: return cfg.valve_body_capacity;
-      case 17: return cfg.valve0_body_capacity;
+      case 10: return cfg.valve_head_capacity;
+      case 11: return cfg.valve_body_capacity;
+      case 12: return cfg.valve0_body_capacity;
       default: return 0;
     }
   }
@@ -97,14 +88,9 @@ private:
       case 7: cfg.bodyValveNC = (value == 1); break; // Сохраняем NC/NO
       case 8: cfg.headsTypeKSS = (value == 1); break;
       case 9: cfg.calibration = (value == 1); break;
-      case 10: cfg.headOpenSec = value; break;
-      case 11: cfg.headCloseSec = value; break;
-      case 12: cfg.bodyOpenSec = value; break;
-      case 13: cfg.bodyCloseSec = value; break;
-      case 14: cfg.active_test = value; break;
-      case 15: cfg.valve_head_capacity = value; break;
-      case 16: cfg.valve_body_capacity = value; break;
-      case 17: cfg.valve0_body_capacity = value; break;
+      case 10: cfg.valve_head_capacity = value; break;
+      case 11: cfg.valve_body_capacity = value; break;
+      case 12: cfg.valve0_body_capacity = value; break;
     }
   }
 
@@ -128,7 +114,7 @@ public:
     for (int i = 0; i < 4; i++) {
       int itemIndex = scrollOffset + i;
       
-      if (itemIndex < 18) {
+      if (itemIndex < itemCount) {
         lcd->setCursor(0, i);
         
         if (itemIndex == selectedItem) {
@@ -195,7 +181,7 @@ public:
       display();
     } else {
       selectedItem--;
-      if (selectedItem < 0) selectedItem = 17;
+      if (selectedItem < 0) selectedItem = itemCount - 1;
       updateScroll();
       display();
     }
@@ -216,7 +202,7 @@ public:
       display();
     } else {
       selectedItem++;
-      if (selectedItem > 17) selectedItem = 0;
+      if (selectedItem >= itemCount) selectedItem = 0;
       updateScroll();
       display();
     }
@@ -259,7 +245,7 @@ private:
     if (selectedItem < scrollOffset) scrollOffset = selectedItem;
     else if (selectedItem >= scrollOffset + 4) scrollOffset = selectedItem - 3;
     
-    if (scrollOffset > 14) scrollOffset = 14;
+    if (scrollOffset > itemCount - 4) scrollOffset = itemCount - 4;
     if (scrollOffset < 0) scrollOffset = 0;
   }
 };

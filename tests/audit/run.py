@@ -128,6 +128,8 @@ old_threshold = "1/3/2/4/920/430|1/3/2/4/92/43"
 CASES = [
     *[("A04", t, ONCE, "1", None) for t in ("reserve", "receipt", "order")],
     *[("A28", t, BOTH, "1", None) for t in ("restart", "repeat", "cancelTwice")],
+    ("A28", "legacyValve", ONCE, "1", None),
+    ("A28", "wizardGuard", BOTH, "1", None),
     ("A28", "outletCycle", BOTH, "1", None),
     ("A32", "frame", ONCE, "1", None),
     ("A32", "bodyTypeLow", BOTH, "1", None),
@@ -211,8 +213,8 @@ CASES = [
     ("A14", "mig.repeat", ONCE, "1", None),
     ("A14", "mig.threshold1", ("DIST",), "0", None),
     ("A14", "mig.threshold2", ("DIST",), "0", "1"),
-    ("A14", "mig.head1", ONCE, "1000/3000/0", None),
-    ("A14", "mig.head2", ONCE, "1000/3000/0", "1200000/3000000/0"),
+    ("A14", "mig.head1", ONCE, "1/3", None),
+    ("A14", "mig.head2", ONCE, "1/3", "1200/3000"),
 ]
 
 
@@ -264,8 +266,7 @@ MENUS = {
           ("histeresis", 1, 0.30), ("delta", 1, 0.12), ("heaterType", 1, 1),
           ("useHeadValve", 1, False), ("bodyValveNC", 1, False),
           ("headsTypeKSS", 1, True), ("calibration", 1, False),
-          ("headOpenMs", 1, 2), ("headCloseMs", 1, 11), ("bodyOpenMs", 1, 3),
-          ("bodyCloseMs", 1, 11), ("active_test", 1, 65), ("valve_head_capacity", 1, 105),
+          ("valve_head_capacity", 1, 105),
           ("valve_body_capacity", 1, 105), ("valve0_body_capacity", 1, 105)],
     "S": [("emergencyTime", 1, 4), ("nasebTime", 1, 11), ("reklapTime", 1, 11),
           ("boxMaxTemp", 1, 61), ("power", 1, 1100), ("asVolume", 1, 5100),
@@ -382,12 +383,17 @@ def range_checks(tmp, exe):
 
     # Ориентиры для сравнения по №14. Спорные границы уточняются в А17.
     for mode in ("settings", "profile"):
+        # Вместо границ удалённых полей проверяем, что их игнорируют в старых данных.
+        for value in (0, 1, 60, 61):
+            old = dict.fromkeys(("headOpenMs", "headCloseMs", "bodyOpenMs", "bodyCloseMs", "active_test"), value)
+            old["valve_head_capacity"] = 145
+            yield "A17", f"{mode}.legacy.{value}", read(mode, old, "valve_head_capacity"), [145, 145], None
         for key, lo, hi, protected in [
             ("power", 100, 7000, False), ("asVolume", 1000, 10000, False),
             ("cycleLim", 1, 5, False), ("razgonTemp", 40, 99, False),
             ("minOpenTime", 50, 2000, False), ("speedHeadCorr", 10, 200, False),
             ("speedBodyCorr", 10, 200, False), ("headsManualMl", 0, 3000, True),
-            ("headOpenMs", 1, 60, True), ("midterm", 0, 98, True),
+            ("midterm", 0, 98, True),
         ]:
             step = 0.1 if key == "midterm" else 1
             for v in (lo - step, lo, hi, hi + step):

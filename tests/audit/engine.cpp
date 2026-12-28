@@ -313,13 +313,9 @@ static void migrationProbe(const string& scenario) {
         assert(engine.currentStage == Stage::OTBOR || engine.currentStage == Stage::REPLACEMENT);
         out << (engine.currentStage == Stage::REPLACEMENT);
     } else if (scenario == "head1" || scenario == "head2") {
-        if (scenario == "head1") cfg = first;
-        engine.handleCommand(Cmd::TEST_HEAD, 0);
-        assert(engine.headTestStatus.active && outputs.headValveCycling);
-        out << outputs.headValveOpenMs << "/" << outputs.headValveCloseMs;
-        clockms += 1000UL * cfg.active_test;
-        engine.update();
-        out << "/" << outputs.headValveCycling;
+        // Проверяем реальные значения EEPROM после каждого чтения без запуска клапанов.
+        const auto& readback = scenario == "head1" ? first : cfg;
+        out << readback.headOpenSec << "/" << readback.headCloseSec;
     } else if (scenario == "repeat") {
         out << (saved == EEPROM.bytes);
     } else {
@@ -537,6 +533,7 @@ static void rangeProbe(const string& mode, const char* payload) {
     cfg.midterm_abv = 560;
     EEPROM.write(ADDR_CONFIG_VERSION, 2);
     configManager.saveConfig();
+    configManager.writeInt(ADDR_ACTIVE_TEST, 123);
     if (mode == "settings") {
         http.body = payload;
         settingsRequest(&http, [](){});
@@ -560,7 +557,17 @@ static void rangeProbe(const string& mode, const char* payload) {
         if (mode == "general") editItem(general, 4, steps, false);
         else editItem(*engine.setPwAsMenu, 0, steps, false);
     } else throw std::invalid_argument(mode);
+    // Старые профили загружаются без изменения интервалов и зарезервированной ячейки.
+    const bool legacy = string(payload).find("active_test") != string::npos;
     auto report = [&]() {
+        if (legacy) {
+            assert(cfg.headOpenSec == 1 && cfg.headCloseSec == 10);
+            assert(cfg.bodyOpenSec == 2 && cfg.bodyCloseSec == 10);
+            assert(configManager.readInt(ADDR_ACTIVE_TEST, -1) == 123);
+            const string json = menuJson();
+            for (auto key : {"headOpenMs","headCloseMs","bodyOpenMs","bodyCloseMs","active_test"})
+                assert(json.find(key) == string::npos);
+        }
         std::cout << "[" << http.code << "," << menuJson() << "," << cfg.shporaCorr << "]\n";
     };
     report();
@@ -717,6 +724,43 @@ int main(int argc, char** argv) {
         }
         out << ok;
         return 0;
+    }
+    if (test == "legacyValve") {
+        for (auto name : {"TEST_HEAD", "TEST_BODY", "STOP_TEST", "CALC_VALVE"}) {
+            http.body = String("{\"cmd\":\"") + name + "\"}";
+            http.code = 0;
+            CommandEndpoint{}.handleApiCommand();
+            assert(http.code == 400 && attempts == 0 && queue.empty());
+        }
+        out << 1; return 0;
+    }
+    if (test == "wizardGuard") {
+        // Ни одного действия вне активной RECT на этапе мастера.
+        const auto saved = EEPROM.bytes;
+        const auto writes = pinWrites;
+        auto rejected = [&]() {
+            for (Cmd c : {Cmd::CALIB_START_DRY, Cmd::CALIB_START_FLUSH, Cmd::CALIB_START_CAPACITY,
+                          Cmd::CALIB_SET_VOLUME, Cmd::CALIB_SAVE_ANYWAY, Cmd::CALIB_REDOMEASURE,
+                          Cmd::CALIB_CANCEL, Cmd::FINISH_CALIBRATION}) {
+                assert(engine.handleCommand(c, 1) == EngineResponse::ERROR_BUSY);
+                assert(!engine.valveCalMenu->getWizardState().isTestRunning);
+                assert(!outputs.headValveCycling && !outputs.bodyValveCycling);
+                assert(saved == EEPROM.bytes && writes == pinWrites);
+            }
+        };
+        rejected();
+        engine.activeProcess = rect ? PROCESS_RECT : PROCESS_DIST;
+        engine.processRunning = true;
+        for (Stage stage : {Stage::WATER_TEST, Stage::RAZGON, Stage::NASEBYA, Stage::GOLOVY,
+                            Stage::TELO, Stage::FINISHING_WORK}) {
+            engine.currentStage = stage;
+            rejected();
+        }
+        engine.currentStage = Stage::VALVE_CAL;
+        if (!rect) rejected();
+        engine.processRunning = false;
+        rejected();
+        out << 1; return 0;
     }
     if (test == "outletCycle") {
         // Пауза между импульсами не завершает отбор.

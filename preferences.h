@@ -51,7 +51,7 @@ enum EEPROMAddress {
   ADDR_VALVE_USE = 180,      // Использование клапана при DIST (bool)
   ADDR_MIDTERM = 184,        // Температура смены посуды (DIST)
   ADDR_CALIBRATION = 188,    // Флаг калибровки клапанов (bool)
-  ADDR_ACTIVE_TEST = 192,    // Время теста клапана (сек)
+  ADDR_ACTIVE_TEST = 192,    // Резерв прежней длительности теста. Не использовать повторно.
   
   // Пропускные способности клапанов
   ADDR_VALVE_HEAD_CAP = 196,    // HCAP (мл/мин)
@@ -121,10 +121,7 @@ struct SystemConfig {
   int mixerOffTime = 300;
   bool mixerEnabled = true;
   
-  // --- Калибровка клапанов (единицы измерения: СЕКУНДЫ) ---
-  // Этап 3 (план A): переименованы *Ms → *Sec — значения всегда были в секундах
-  // (меню, TEST_HEAD, Web передают секунды; основной процесс умножает на 1000).
-  // Старые имена обманывали: «миллисекунды» при значениях 1/10/2/10 сек.
+  // Интервалы прежней EEPROM (А14). bodyOpenSec также используется в диагностике RECT.
   int headOpenSec = 1;          // Время открытия клапана голов (сек), по ТЗ: 1
   int headCloseSec = 10;        // Время закрытия клапана голов (сек), по ТЗ: 10
   int bodyOpenSec = 2;          // Время открытия клапана тела (сек), по ТЗ: 2
@@ -152,7 +149,6 @@ struct SystemConfig {
   int midterm = 920;            // Температура смены посуды, °C x10 (92.0°C)
   int midterm_abv = 0;          // Крепость смены тары, % x10 (0 = не задана)
   bool calibration = true;      // Калибровка клапанов (флаг запуска этапа)
-  int active_test = 60;         // Время теста клапана (сек)
   int timezoneOffset = 3;
   
   // Пропускные способности
@@ -160,7 +156,6 @@ struct SystemConfig {
   int valve_body_capacity = 100; // BCAP — capacity для скорости тела
   int valve0_body_capacity = 100; // B0CAP
   int valve_body_capacity_heads = 0; // BCH — capacity BODY NC на скорости голов (0 = не калибровано)
-  // Внутри struct SystemConfig, после int active_test = 60;
   bool fullPwr = true; // Использовать полную мощность при разгоне (DIST)
   
   // === НОВЫЕ ПАРАМЕТРЫ КАЛИБРОВКИ КЛАПАНОВ ===

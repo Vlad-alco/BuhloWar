@@ -253,7 +253,6 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   currentConfig.midterm = readInt(ADDR_MIDTERM, 35);
   currentConfig.midterm_abv = readInt(ADDR_MIDTERM_ABV, 0);
   currentConfig.calibration = readBool(ADDR_CALIBRATION, true);
-  currentConfig.active_test = readInt(ADDR_ACTIVE_TEST, 60);
   // Сессия 14: явный объём голов (мл). Адрес новый — на старой/чистой EEPROM
   // readInt вернёт дефолт 0 (защита от 0xFF уже внутри readInt). Миграция версии
   // конфига не нужна: поле добавляется, существующие данные не переинтерпретируются.
@@ -352,7 +351,7 @@ void ConfigManager::saveConfig() {
   writeInt(ADDR_MIXER_OFF_TIME, currentConfig.mixerOffTime);
   writeBool(ADDR_MIXER_ENABLED, currentConfig.mixerEnabled);
   
-  // Настройки клапанов
+  // Сохраняем совместимость старых настроек при полной записи (А14).
   writeInt(ADDR_HEAD_OPEN_SEC, currentConfig.headOpenSec);
   writeInt(ADDR_HEAD_CLOSE_SEC, currentConfig.headCloseSec);
   writeInt(ADDR_BODY_OPEN_SEC, currentConfig.bodyOpenSec);
@@ -375,7 +374,6 @@ void ConfigManager::saveConfig() {
   writeInt(ADDR_MIDTERM, currentConfig.midterm);          // x10 (Сессия 10)
   writeInt(ADDR_MIDTERM_ABV, currentConfig.midterm_abv);  // x10 (Сессия 10)
   writeBool(ADDR_CALIBRATION, currentConfig.calibration);
-  writeInt(ADDR_ACTIVE_TEST, currentConfig.active_test);
   
   writeInt(ADDR_VALVE_HEAD_CAP, currentConfig.valve_head_capacity);
   writeInt(ADDR_VALVE_BODY_CAP, currentConfig.valve_body_capacity);
@@ -460,12 +458,11 @@ void ConfigManager::saveRectConfig() {
   
   // Сохраняем новые настройки RECT
   writeBool(ADDR_CALIBRATION, currentConfig.calibration);
-  writeInt(ADDR_ACTIVE_TEST, currentConfig.active_test);
   writeInt(ADDR_VALVE_HEAD_CAP, currentConfig.valve_head_capacity);
   writeInt(ADDR_VALVE_BODY_CAP, currentConfig.valve_body_capacity);
   writeInt(ADDR_VALVE0_BODY_CAP, currentConfig.valve0_body_capacity);
   writeInt(ADDR_VALVE_BODY_CAP_HEADS, currentConfig.valve_body_capacity_heads);
-  // Сохраняем тайминги клапанов
+  // Сохраняем интервалы старой EEPROM в секундах для повторного чтения (А14).
   writeInt(ADDR_HEAD_OPEN_SEC, currentConfig.headOpenSec);
   writeInt(ADDR_HEAD_CLOSE_SEC, currentConfig.headCloseSec);
   writeInt(ADDR_BODY_OPEN_SEC, currentConfig.bodyOpenSec);

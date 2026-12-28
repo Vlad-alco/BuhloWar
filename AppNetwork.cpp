@@ -89,7 +89,6 @@ void AppNetwork::startWebServerEarly() {
     server->on("/api/status", [this]() { handleApiStatus(); });
     server->on("/api/command", HTTP_POST, [this]() { handleApiCommand(); });
     server->on("/api/settings", HTTP_POST, [this]() { handleApiSettings(); });
-    server->on("/api/calcvalve", HTTP_POST, [this]() { handleCalcValve(); });
     server->on("/api/saveprofile", HTTP_POST, [this]() { handleSaveProfile(); });
     server->on("/api/listprofiles", HTTP_GET, [this]() { handleListProfiles(); });
     server->on("/api/loadprofile", HTTP_POST, [this]() { handleLoadProfile(); });
@@ -803,20 +802,6 @@ void AppNetwork::handleApiStatus() {
     json += "\"heater\":" + String(cfg.heaterType) + ",";
     json += "\"cfg\": " + buildCfgJson(cfg);
 
-    // --- Статус тестов клапанов ---
-    json += ",\"headTest\":{";
-    json += "\"active\":" + String(status.headTestActive ? "true" : "false") + ",";
-    json += "\"remainingSec\":" + String(status.headTestRemainingSec) + ",";
-    json += "\"totalSec\":" + String(status.headTestTotalSec);
-    json += "}";
-    json += ",\"bodyTest\":{";
-    json += "\"active\":" + String(status.bodyTestActive ? "true" : "false") + ",";
-    json += "\"remainingSec\":" + String(status.bodyTestRemainingSec) + ",";
-    json += "\"totalSec\":" + String(status.bodyTestTotalSec);
-    json += "}";
-    json += ",\"testAwaitingInput\":" + String(status.testAwaitingInput ? "true" : "false");
-    json += ",\"testAwaitingType\":\"" + status.testAwaitingType + "\"";
-
     // === СОСТОЯНИЕ МАСТЕРА КАЛИБРОВКИ ===
     json += ",\"calibWizard\":{";
     json += "\"valve\":" + String(status.calibWizard.valve) + ",";
@@ -923,10 +908,6 @@ String AppNetwork::buildTelemetryJson() {
     json += "\"heaterType\":" + String(cfg.heaterType) + ",";
     json += "\"power\":" + String(cfg.power) + ",";
     json += "\"asVolume\":" + String(cfg.asVolume) + ",";
-    json += "\"headOpenMs\":" + String(cfg.headOpenSec) + ",";
-    json += "\"headCloseMs\":" + String(cfg.headCloseSec) + ",";
-    json += "\"bodyOpenMs\":" + String(cfg.bodyOpenSec) + ",";
-    json += "\"bodyCloseMs\":" + String(cfg.bodyCloseSec) + ",";
     json += "\"valve_head_capacity\":" + String(cfg.valve_head_capacity) + ",";
     json += "\"valve_body_capacity\":" + String(cfg.valve_body_capacity) + ",";
     json += "\"minOpenTime\":" + String(cfg.minOpenTime) + ",";
@@ -990,7 +971,6 @@ void AppNetwork::handleApiCommand() {
     if      (body.indexOf("\"cmd\":\"START_DIST\"") > 0)        sendCmd(UiCommand::START_DIST);
     else if (body.indexOf("\"cmd\":\"START_RECT\"") > 0)        sendCmd(UiCommand::START_RECT);
     else if (body.indexOf("\"cmd\":\"STOP\"") > 0)              sendCmd(UiCommand::STOP_PROCESS);
-    else if (body.indexOf("\"cmd\":\"STOP_TEST\"") > 0)         sendCmd(UiCommand::STOP_TEST);
     // === Сессия 20: ручное управление клапаном воды из веб-мониторинга ===
     // Действует только когда процесс не запущен (гвард в ProcessEngine::handleCommand):
     // сценарий — после IND-финала закрыть воду, оставленную открытой ради безопасности
@@ -1000,8 +980,6 @@ void AppNetwork::handleApiCommand() {
     else if (body.indexOf("\"cmd\":\"DIALOG_YES\"") > 0)        sendCmd(UiCommand::DIALOG_YES);
     else if (body.indexOf("\"cmd\":\"DIALOG_NO\"") > 0)         sendCmd(UiCommand::DIALOG_NO);
     else if (body.indexOf("\"cmd\":\"NEXT_STAGE\"") > 0)        sendCmd(UiCommand::NEXT_STAGE);
-    else if (body.indexOf("\"cmd\":\"TEST_HEAD\"") > 0)         sendCmd(UiCommand::TEST_HEAD);
-    else if (body.indexOf("\"cmd\":\"TEST_BODY\"") > 0)         sendCmd(UiCommand::TEST_BODY);
     else if (body.indexOf("\"cmd\":\"CALIB_START_DRY\"") > 0)   sendCmd(UiCommand::CALIB_START_DRY, getValveParam());
     else if (body.indexOf("\"cmd\":\"CALIB_START_FLUSH\"") > 0) sendCmd(UiCommand::CALIB_START_FLUSH, getValveParam()); // Этап 2.2: слив линии
     else if (body.indexOf("\"cmd\":\"CALIB_START_CAP\"") > 0)   sendCmd(UiCommand::CALIB_START_CAPACITY, getValveParam());
@@ -1167,19 +1145,6 @@ void AppNetwork::handleApiSettings() {
     cfg.headsTypeKSS = getBool("headsTypeKSS", cfg.headsTypeKSS);
     cfg.calibration = getBool("calibration", cfg.calibration);
     
-    // Этап 3 (план A): поля renamed *Ms→*Sec; JSON-ключи НЕ менялись
-    // (совместимость с index.html и сохранёнными профилями).
-    cfg.headOpenSec = getInt("headOpenMs", cfg.headOpenSec);
-    cfg.headCloseSec = getInt("headCloseMs", cfg.headCloseSec);
-    cfg.bodyOpenSec = getInt("bodyOpenMs", cfg.bodyOpenSec);
-    cfg.bodyCloseSec = getInt("bodyCloseMs", cfg.bodyCloseSec);
-    // Клампы клапанных таймингов 1..60 сек (этап 3): отсекаем 0 и
-    // «миллисекундные» значения вроде 1200, пришедшие из старых профилей.
-    cfg.headOpenSec  = constrain(cfg.headOpenSec,  1, 60);
-    cfg.headCloseSec = constrain(cfg.headCloseSec, 1, 60);
-    cfg.bodyOpenSec  = constrain(cfg.bodyOpenSec,  1, 60);
-    cfg.bodyCloseSec = constrain(cfg.bodyCloseSec, 1, 60);
-    cfg.active_test = getInt("active_test", cfg.active_test);
     cfg.valve_head_capacity = getInt("valve_head_capacity", cfg.valve_head_capacity);
     cfg.valve_body_capacity = getInt("valve_body_capacity", cfg.valve_body_capacity);
     cfg.valve_body_capacity_heads = getInt("valve_body_capacity_heads", cfg.valve_body_capacity_heads);
@@ -1414,11 +1379,6 @@ String AppNetwork::buildCfgJson(const SystemConfig& cfg) {
     json += "\"bodyValveNC\":" + String(cfg.bodyValveNC ? "true" : "false") + ",";
     json += "\"headsTypeKSS\":" + String(cfg.headsTypeKSS ? "true" : "false") + ",";
     json += "\"calibration\":" + String(cfg.calibration ? "true" : "false") + ",";
-    json += "\"headOpenMs\":" + String(cfg.headOpenSec) + ",";
-    json += "\"headCloseMs\":" + String(cfg.headCloseSec) + ",";
-    json += "\"bodyOpenMs\":" + String(cfg.bodyOpenSec) + ",";
-    json += "\"bodyCloseMs\":" + String(cfg.bodyCloseSec) + ",";
-    json += "\"active_test\":" + String(cfg.active_test) + ",";
     json += "\"valve_head_capacity\":" + String(cfg.valve_head_capacity) + ",";
     json += "\"valve_body_capacity\":" + String(cfg.valve_body_capacity) + ",";
     json += "\"valve_body_capacity_heads\":" + String(cfg.valve_body_capacity_heads) + ",";
@@ -1585,11 +1545,6 @@ void AppNetwork::handleSaveProfile() {
     json += "\"bodyValveNC\":" + String(cfg.bodyValveNC ? "true" : "false") + ",";
     json += "\"headsTypeKSS\":" + String(cfg.headsTypeKSS ? "true" : "false") + ",";
     json += "\"calibration\":" + String(cfg.calibration ? "true" : "false") + ",";
-    json += "\"headOpenMs\":" + String(cfg.headOpenSec) + ",";
-    json += "\"headCloseMs\":" + String(cfg.headCloseSec) + ",";
-    json += "\"bodyOpenMs\":" + String(cfg.bodyOpenSec) + ",";
-    json += "\"bodyCloseMs\":" + String(cfg.bodyCloseSec) + ",";
-    json += "\"active_test\":" + String(cfg.active_test) + ",";
     json += "\"valve_head_capacity\":" + String(cfg.valve_head_capacity) + ",";
     json += "\"valve_body_capacity\":" + String(cfg.valve_body_capacity) + ",";
     json += "\"valve_body_capacity_heads\":" + String(cfg.valve_body_capacity_heads) + ",";
@@ -1954,17 +1909,6 @@ void AppNetwork::handleLoadProfile() {
     cfg.bodyValveNC = getBool("bodyValveNC", cfg.bodyValveNC);
     cfg.headsTypeKSS = getBool("headsTypeKSS", cfg.headsTypeKSS);
     cfg.calibration = getBool("calibration", cfg.calibration);
-    // Этап 3: переименование полей, JSON-ключи профиля сохранены (совместимость)
-    cfg.headOpenSec = getInt("headOpenMs", cfg.headOpenSec);
-    cfg.headCloseSec = getInt("headCloseMs", cfg.headCloseSec);
-    cfg.bodyOpenSec = getInt("bodyOpenMs", cfg.bodyOpenSec);
-    cfg.bodyCloseSec = getInt("bodyCloseMs", cfg.bodyCloseSec);
-    // Клампы 1..60 сек (этап 3): старые профили могли хранить «миллисекунды»
-    cfg.headOpenSec  = constrain(cfg.headOpenSec,  1, 60);
-    cfg.headCloseSec = constrain(cfg.headCloseSec, 1, 60);
-    cfg.bodyOpenSec  = constrain(cfg.bodyOpenSec,  1, 60);
-    cfg.bodyCloseSec = constrain(cfg.bodyCloseSec, 1, 60);
-    cfg.active_test = getInt("active_test", cfg.active_test);
     cfg.valve_head_capacity = getInt("valve_head_capacity", cfg.valve_head_capacity);
     cfg.valve_body_capacity = getInt("valve_body_capacity", cfg.valve_body_capacity);
     cfg.valve_body_capacity_heads = getInt("valve_body_capacity_heads", cfg.valve_body_capacity_heads);
@@ -1989,66 +1933,4 @@ void AppNetwork::handleLoadProfile() {
     logger.log("[Profile] Loaded: " + filename);
     
     server->send(200, "text/plain", "Profile loaded");
-}
-
-void AppNetwork::handleCalcValve() {
-    if (!server->hasArg("plain")) {
-        server->send(400, "text/plain", "Bad Request");
-        return;
-    }
-    
-    String body = server->arg("plain");
-    
-    // Парсим ml и type
-    int mlIdx = body.indexOf("\"ml\":");
-    int typeIdx = body.indexOf("\"type\":\"");
-    
-    if (mlIdx < 0 || typeIdx < 0) {
-        server->send(400, "text/plain", "Missing ml or type");
-        return;
-    }
-    
-    int mlStart = mlIdx + 5;
-    int mlEnd = body.indexOf(',', mlStart);
-    if (mlEnd < 0) mlEnd = body.indexOf('}', mlStart);
-    String mlStr = body.substring(mlStart, mlEnd);
-    mlStr.trim();
-    float ml = mlStr.toFloat();
-    
-    int typeStart = typeIdx + 8;
-    int typeEnd = body.indexOf("\"", typeStart);
-    String type = body.substring(typeStart, typeEnd);
-    
-    if (!configManager) {
-        server->send(500, "application/json", "{\"error\":\"Config not ready\"}");
-        return;
-    }
-
-    // Расчёт capacity
-    int testDuration = configManager->getConfig().active_test;
-    float capacity = ml / (testDuration / 60.0f);  // мл/мин
-    
-    // Сохраняем в конфиг
-    // Этап 4 (C2): правим локальную копию и целиком записываем под мьютексом
-    SystemConfig cfg;
-    if (!configManager->getConfigCopy(cfg)) {
-        server->send(503, "text/plain", "Config busy");
-        return;
-    }
-    if (type == "head") {
-        cfg.valve_head_capacity = (int)capacity;
-    } else {
-        cfg.valve_body_capacity = (int)capacity;
-    }
-    if (!configManager->setConfig(cfg)) {
-        server->send(503, "text/plain", "Config busy");
-        return;
-    }
-    configManager->saveRectConfig();
-    
-    Serial.printf("[CalcValve] type=%s, ml=%.1f, capacity=%.1f ml/min\n", type.c_str(), ml, capacity);
-    logger.log("[CalcValve] " + type + ": " + String(ml, 1) + "ml -> " + String(capacity, 1) + " ml/min");
-    
-    String json = "{\"capacity\":" + String(capacity, 1) + "}";
-    server->send(200, "application/json", json);
 }

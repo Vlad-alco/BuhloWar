@@ -612,7 +612,7 @@
                                      <span id="cfg-valve_head_capacity" class="text-white font-bold ml-1">--</span>
                                      <span class="text-gray-400 text-xs ml-1">мл/мин</span>
                                  </div>
-                                 <button onclick="startCalibration('heads')" class="btn-cyan-outline px-3 py-1 rounded text-xs font-bold">Калибровать</button>
+                                 <button disabled data-valve-wizard onclick="startCalibration('heads')" class="btn-cyan-outline px-3 py-1 rounded text-xs font-bold">Калибровать</button>
                              </div>
                          </div>
                          
@@ -628,7 +628,7 @@
                                      <span id="cfg-valve_body_capacity" class="text-white font-bold ml-1">--</span>
                                      <span class="text-gray-400 text-xs ml-1">мл/мин</span>
                                  </div>
-                                 <button onclick="startCalibration('body_nc')" class="btn-green-outline px-3 py-1 rounded text-xs font-bold">Калибровать</button>
+                                 <button disabled data-valve-wizard onclick="startCalibration('body_nc')" class="btn-green-outline px-3 py-1 rounded text-xs font-bold">Калибровать</button>
                              </div>
                          </div>
                          
@@ -644,7 +644,7 @@
                                      <span id="cfg-valve0_body_capacity" class="text-white font-bold ml-1">--</span>
                                      <span class="text-gray-400 text-xs ml-1">мл/мин</span>
                                  </div>
-                                 <button onclick="startCalibration('body_no')" class="btn-purple-outline px-3 py-1 rounded text-xs font-bold">Калибровать</button>
+                                 <button disabled data-valve-wizard onclick="startCalibration('body_no')" class="btn-purple-outline px-3 py-1 rounded text-xs font-bold">Калибровать</button>
                              </div>
                          </div>
                          
@@ -789,34 +789,6 @@
             <div id="profile-list" class="space-y-2 mb-4 max-h-60 overflow-y-auto"></div>
             <p id="profile-list-empty" class="text-gray-500 text-sm text-center mb-4 hidden">Профили не найдены</p>
             <button onclick="closeLoadProfilePanel()" class="w-full bg-gray-600 hover:bg-gray-700 text-white py-2 rounded-lg font-bold text-sm">ЗАКРЫТЬ</button>
-        </div>
-    </div>
-    
-    <!-- Calc Panel - расчёт клапана -->
-    <div id="calc-panel" class="dialog-panel">
-        <div class="dialog-backdrop" onclick="closeCalcPanel()"></div>
-        <div class="dialog-content">
-            <h3 class="text-xl font-bold text-white mb-1">РЕЗУЛЬТАТ ТЕСТА</h3>
-            <p id="calc-modal-subtitle" class="text-gray-400 text-xs mb-1"></p>
-            <p class="text-yellow-600 text-xs mb-4">⚠ Тайминги подбираются под скорость 50 головы и 500 тело мл/ч при 1 кВт.</p>
-            <div id="calc-input-block">
-                <p class="text-gray-300 text-sm mb-2">Сколько мл набралось?</p>
-                <input id="calc-ml-input" type="number" min="0.1" step="0.1" class="w-full bg-gray-700 text-white text-center text-lg rounded-lg p-2 mb-4 border border-gray-600" placeholder="мл" />
-                <button onclick="submitCalcValve()" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg font-bold text-sm">РАССЧИТАТЬ</button>
-            </div>
-            <div id="calc-result-block" class="hidden">
-                <div class="bg-gray-700 rounded-lg p-3 mb-3 text-sm">
-                    <p class="text-gray-400">Расход клапана:</p>
-                    <p class="text-white font-bold text-lg"><span id="calc-capacity">--</span> мл/мин</p>
-                    <p class="text-gray-400 mt-2">Скорость отбора:</p>
-                    <p class="text-white font-bold text-lg"><span id="calc-speed">--</span> мл/ч</p>
-                    <p class="text-gray-400 mt-1">Цель: <span id="calc-target">--</span> мл/ч</p>
-                    <p id="calc-verdict" class="font-bold mt-2"></p>
-                    <p class="text-gray-500 text-xs mt-2">Время открыт: <span id="calc-opened">--</span> сек из <span id="calc-total">--</span> сек</p>
-                </div>
-                <p class="text-green-400 text-xs mb-3">✓ Расход сохранён в настройки</p>
-                <button onclick="closeCalcPanel()" class="w-full bg-gray-600 hover:bg-gray-700 text-white py-2 rounded-lg font-bold text-sm">ЗАКРЫТЬ</button>
-            </div>
         </div>
     </div>
     
@@ -1263,11 +1235,7 @@
                     }
                 }
                 
-                currentData.headTest = newData.headTest;
-                currentData.bodyTest = newData.bodyTest;
                 currentData.webCalibStatus = newData.webCalibStatus;
-                currentData.testAwaitingInput = newData.testAwaitingInput;
-                currentData.testAwaitingType = newData.testAwaitingType;
                 
                 // === Синхронизация мастера калибровки с ESP32 ===
                 if (newData.calibWizard) {
@@ -1434,7 +1402,6 @@
                 setS('tank', currentData.tank, currentData.tank && currentData.tank > -100);
             }
             checkModals();
-            updateTestUI();
             updateValveButtons();
             updateValveTypeLabel();
             updateValveCalibrationStatus();
@@ -1719,7 +1686,16 @@
             }
         }
 
+        // Разрешение берём из текущего состояния аппарата, а не из настроек страницы.
+        function valveWizardAllowed() {
+            return currentData.process == 2 && currentData.stage === 'VALVE_CAL';
+        }
+
         function updateValveButtons() {
+            for (const button of document.querySelectorAll('[data-valve-wizard]')) {
+                button.disabled = !valveWizardAllowed();
+                button.title = button.disabled ? 'Доступно на этапе калибровки ректификации' : '';
+            }
             const stage = currentData.stage || '';
             const isRectRunning = (currentData.process == 2);
             
@@ -1732,51 +1708,8 @@
                 }
             }
             
-            const stopBtn = document.getElementById('btn-stop-test');
-            const isAnyTest = (currentData.headTest && currentData.headTest.active) || (currentData.bodyTest && currentData.bodyTest.active);
-            
-            if (stopBtn) {
-                if (isAnyTest) {
-                    stopBtn.disabled = false; stopBtn.classList.remove('bg-gray-600', 'opacity-50', 'cursor-not-allowed'); stopBtn.classList.add('bg-red-600', 'hover:bg-red-700');
-                } else {
-                    stopBtn.disabled = true; stopBtn.classList.remove('bg-red-600', 'hover:bg-red-700'); stopBtn.classList.add('bg-gray-600', 'opacity-50', 'cursor-not-allowed');
-                }
-            }
         }
         
-        function updateTestUI() {
-            // Безопасное обновление UI тестов клапанов (элементы могут отсутствовать)
-            const headProg = document.getElementById('head-test-progress');
-            if (headProg) {
-                if (currentData.headTest && currentData.headTest.active) {
-                    headProg.classList.remove('hidden');
-                    const rem = currentData.headTest.remainingSec;
-                    const tot = currentData.headTest.totalSec;
-                    const timeEl = document.getElementById('head-test-time');
-                    const barEl = document.getElementById('head-test-bar');
-                    if (timeEl) timeEl.textContent = `${tot - rem} / ${tot} с`;
-                    if (barEl) barEl.style.width = ((tot - rem) / tot * 100) + '%';
-                } else { headProg.classList.add('hidden'); }
-            }
-            
-            const bodyProg = document.getElementById('body-test-progress');
-            if (bodyProg) {
-                if (currentData.bodyTest && currentData.bodyTest.active) {
-                    bodyProg.classList.remove('hidden');
-                    const rem = currentData.bodyTest.remainingSec;
-                    const tot = currentData.bodyTest.totalSec;
-                    const timeEl = document.getElementById('body-test-time');
-                    const barEl = document.getElementById('body-test-bar');
-                    if (timeEl) timeEl.textContent = `${tot - rem} / ${tot} с`;
-                    if (barEl) barEl.style.width = ((tot - rem) / tot * 100) + '%';
-                } else { bodyProg.classList.add('hidden'); }
-            }
-            
-            if (currentData.testAwaitingInput && document.getElementById('calc-panel').style.display !== 'flex') { 
-                showCalcPanel(currentData.testAwaitingType); 
-            }
-        }
-
         function updateDistPage() {
             document.getElementById('dist-tsa').textContent = currentData.tsa ? currentData.tsa.toFixed(2) : '--';
             document.getElementById('dist-tsar').textContent = currentData.tsar ? currentData.tsar.toFixed(2) : '--';
@@ -1870,11 +1803,6 @@
             setBool('btn-headsTypeKSS', cfg.headsTypeKSS, 'KSS', 'ST');
             setBool('btn-calibration', cfg.calibration, 'YES', 'NO');
             
-            setVal('cfg-headOpenMs', cfg.headOpenMs);
-            setVal('cfg-headCloseMs', cfg.headCloseMs);
-            setVal('cfg-bodyOpenMs', cfg.bodyOpenMs);
-            setVal('cfg-bodyCloseMs', cfg.bodyCloseMs);
-            setVal('cfg-active_test', cfg.active_test);
             setVal('cfg-valve_head_capacity', cfg.valve_head_capacity);
             setVal('cfg-valve_body_capacity', cfg.valve_body_capacity);
             setVal('cfg-valve0_body_capacity', cfg.valve0_body_capacity);
@@ -1891,12 +1819,6 @@
             if (cfg.speedHeadCorr !== headCorr) cfg.speedHeadCorr = headCorr;
             if (cfg.speedBodyCorr !== bodyCorr) cfg.speedBodyCorr = bodyCorr;
             
-            setVal('cfg-headOpenMs_val', cfg.headOpenMs);
-            setVal('cfg-headCloseMs_val', cfg.headCloseMs);
-            setVal('cfg-active_test_val', cfg.active_test);
-            setVal('cfg-active_test_val2', cfg.active_test);
-            setVal('cfg-bodyOpenMs_val', cfg.bodyOpenMs);
-            setVal('cfg-bodyCloseMs_val', cfg.bodyCloseMs);
             setVal('cfg-valve_head_capacity_val', cfg.valve_head_capacity);
             setVal('cfg-valve_body_capacity_val', cfg.valve_body_capacity);
             setVal('cfg-valve0_body_capacity_val', cfg.valve0_body_capacity);
@@ -2274,8 +2196,6 @@
         function confirmSensorCalib(save) { sendCommand(save ? 'DIALOG_YES' : 'DIALOG_NO'); closeDialogPanel(); }
         function cancelSensorCalib() { closeDialogPanel(); }
         function dismissCalibError() { sendCommand('DIALOG_NO'); closeDialogPanel(); }
-        function runValveTest(type) { sendCommand(type === 'head' ? 'TEST_HEAD' : 'TEST_BODY'); }
-        function stopValveTest() { sendCommand('STOP_TEST'); }
         function completeCalibration() { sendCommand('FINISH_CALIBRATION'); }
 
         function formatTime(s) {
@@ -2301,73 +2221,6 @@
             updateUI();
         }
         
-        let calcModalType = '';
-
-        function showCalcPanel(type) {
-            calcModalType = type;
-            const panel = document.getElementById('calc-panel');
-            const sub = document.getElementById('calc-modal-subtitle');
-            const inputBlock = document.getElementById('calc-input-block');
-            const resultBlock = document.getElementById('calc-result-block');
-
-            const labels = {
-                'head':    'Клапан ГОЛОВ',
-                'body_nc': 'Клапан ТЕЛА (НЗ)',
-                'body_no': 'Клапан ТЕЛА (НО)'
-            };
-            sub.textContent = labels[type] || type;
-
-            inputBlock.classList.remove('hidden');
-            resultBlock.classList.add('hidden');
-            document.getElementById('calc-ml-input').value = '';
-            panel.style.display = 'flex';
-        }
-
-        function closeCalcPanel() {
-            document.getElementById('calc-panel').style.display = 'none';
-        }
-
-        async function submitCalcValve() {
-            const ml = parseFloat(document.getElementById('calc-ml-input').value);
-            if (!ml || ml <= 0) { alert('Введите количество мл'); return; }
-
-            try {
-                const resp = await fetch('/api/calcvalve', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ type: calcModalType, ml: ml })
-                });
-                const data = await resp.json();
-
-                const target = calcModalType === 'head' ? 50 : 500;
-                const speed = data.speed;
-                const diff = ((speed - target) / target) * 100;
-
-                document.getElementById('calc-capacity').textContent = data.capacity.toFixed(1);
-                document.getElementById('calc-speed').textContent    = speed.toFixed(1);
-                document.getElementById('calc-target').textContent   = target;
-                document.getElementById('calc-opened').textContent   = data.openedSec;
-                document.getElementById('calc-total').textContent    = currentData.cfg ? currentData.cfg.active_test : '--';
-
-                const verdict = document.getElementById('calc-verdict');
-                if (Math.abs(diff) <= 1) {
-                    verdict.textContent = '✓ Попадание в норму (±1%)';
-                    verdict.className = 'font-bold mt-2 text-green-400';
-                } else if (speed < target) {
-                    verdict.textContent = '↑ Мало — увеличьте ОТКРЫТ или уменьшите ЗАКРЫТ (' + diff.toFixed(1) + '%)';
-                    verdict.className = 'font-bold mt-2 text-orange-400';
-                } else {
-                    verdict.textContent = '↓ Много — уменьшите ОТКРЫТ или увеличьте ЗАКРЫТ (+' + diff.toFixed(1) + '%)';
-                    verdict.className = 'font-bold mt-2 text-orange-400';
-                }
-
-                document.getElementById('calc-input-block').classList.add('hidden');
-                document.getElementById('calc-result-block').classList.remove('hidden');
-
-                syncData();
-            } catch(e) { alert('Ошибка расчёта: ' + e); }
-        }
-
         function showSaveProfilePanel() {
             document.getElementById('profile-name-input').value = '';
             document.getElementById('save-profile-panel').style.display = 'flex';
@@ -2486,6 +2339,7 @@
         
         
         function _calibSend(cmd, extra) {
+            if (!valveWizardAllowed()) return;
             return fetch('/api/command', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({cmd, valve: _getValveNum()}, extra||{})) });
         }
         
@@ -2504,6 +2358,7 @@
         }
         
         function startCalibration(valve) {
+            if (!valveWizardAllowed()) return;
             calibWizard.valve = valve;
             calibWizard.step = 1;
             calibWizard.volume = 0;
@@ -2597,6 +2452,14 @@
         
         // === СИНХРОНИЗАЦИЯ МАСТЕРА КАЛИБРОВКИ С ESP32 ===
         function updateCalibWizardUI() {
+            // Закрываем устаревшее окно без отправки команды в следующий этап.
+            if (!valveWizardAllowed()) {
+                const dialog = document.getElementById('calib-wizard-panel');
+                if (dialog) dialog.style.display = 'none';
+                calibWizard.step = 0;
+                calibWizard._lastInputStep = 0;
+                return;
+            }
             const panel = document.getElementById('calib-wizard-panel');
             if (!panel) return;
             if (calibWizard.step > 0 && (!currentData.calibWizard || currentData.calibWizard.step === 0)) {

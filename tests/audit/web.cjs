@@ -47,7 +47,7 @@ async function probe(file, landscape) {
         getCloudCommandUrl: () => 'send/', Date: {now: () => now}, AbortController,
         crypto: require('node:crypto').webcrypto, document: {querySelectorAll:()=>[],getElementById: id => nodes[id]}, console: {log: noop, error: noop},
         setTimeout: noop, clearTimeout: noop, updateLogConsole: noop, trackEvents: noop,
-        checkModals: noop, updateTestUI: noop, updateValveButtons: noop,
+        checkModals: noop, updateValveButtons: noop,
         updateValveTypeLabel: noop, updateValveCalibrationStatus: noop,
         triggerAlarm: () => { ++calls; }, rendered: () => { ++renders; },
         fetch: async (url, opts = {}) => {
@@ -78,6 +78,27 @@ async function probe(file, landscape) {
     }
 
     if (process.argv[2] === 'stage2') {
+        // Исполняем функции обеих страниц, включая защиту от устаревшего окна.
+        assert.doesNotMatch(html, /TEST_HEAD|TEST_BODY|STOP_TEST|calcvalve|testAwaitingInput/);
+        assert.equal((html.match(/<button disabled data-valve-wizard/g)||[]).length,3);
+        const buttons = [{},{},{}], panel = {style:{}};
+        let sent = 0;
+        const wizardCtx = vm.createContext({
+            currentData:{}, calibWizard:{step:0}, _getValveNum:()=>1,
+            document:{querySelectorAll:()=>buttons,getElementById:id=>id==='calib-wizard-panel'?panel:null},
+            fetch:()=>{sent++;}
+        });
+        for (const fn of ['valveWizardAllowed','updateValveButtons','_calibSend'])
+            vm.runInContext(source(html,fn),wizardCtx);
+        for (const [process,stage,allowed] of [[0,'IDLE',false],[1,'VALVE_CAL',false],
+            [2,'NASEBYA',false],[2,'VALVE_CAL',true],[2,'FINISHING',false]]) {
+            wizardCtx.currentData = {process,stage};
+            wizardCtx.updateValveButtons();
+            assert.ok(buttons.every(b=>b.disabled===!allowed));
+            const before = sent;
+            await wizardCtx._calibSend('CALIB_START_DRY');
+            assert.equal(sent-before,Number(allowed));
+        }
         if (landscape) {
             for (const id of ['headBranch','headSymbol','headMark','headDrops','headLabel',
                               'valveBody','valveMark','bodyDrops','bodyLabel']) {

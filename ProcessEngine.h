@@ -9,18 +9,6 @@
 #include "SetPwAsMenu.h"
 #include "TelemetryLogger.h"   // Этап 6 (С44): CSV-телеметрия для отчёта о перегонке
 #include "ReportGenerator.h"   // Этап 6 (С44-2): генератор HTML-отчёта из CSV
-enum class TestType { NONE, HEAD, BODY };
-
-struct TestStatus {
-    bool active = false;
-    TestType type = TestType::NONE;
-    unsigned long startTime = 0;
-    int durationSec = 0;
-    // Снимок параметров на момент старта теста (для расчёта после завершения)
-    int openSec = 0;    // headOpenSec или bodyOpenSec (секунды)
-    int closeSec = 0;   // headCloseSec или bodyCloseSec (секунды)
-    bool awaitingInput = false;  // тест завершён, ждём мл от оператора
-};
 // Копия одного такта. В JSON передаются только публичные параметры конфигурации.
 struct ProcessFrame {
     SystemStatus status;
@@ -60,33 +48,6 @@ public:
     ProcessType getActiveProcessType() const;
     String getProcessName() const;
     String getStageName() const;
-    // Методы для получения статуса теста
-        // === НОВЫЕ МЕТОДЫ ДЛЯ РАЗДЕЛЬНЫХ ТЕСТОВ ===
-    bool isHeadTestActive() const { return headTestStatus.active; }
-    int getHeadTestRemaining() const { 
-        if (!headTestStatus.active) return 0;
-        unsigned long elapsed = (millis() - headTestStatus.startTime) / 1000;
-        return (elapsed < headTestStatus.durationSec) ? (headTestStatus.durationSec - elapsed) : 0;
-    }
-    int getHeadTestTotal() const { return headTestStatus.durationSec; }
-
-    bool isBodyTestActive() const { return bodyTestStatus.active; }
-    int getBodyTestRemaining() const { 
-        if (!bodyTestStatus.active) return 0;
-        unsigned long elapsed = (millis() - bodyTestStatus.startTime) / 1000;
-        return (elapsed < bodyTestStatus.durationSec) ? (bodyTestStatus.durationSec - elapsed) : 0;
-    }
-    int getBodyTestTotal() const { return bodyTestStatus.durationSec; }
-    // Геттеры снимка параметров теста
-int getHeadTestOpenSec()    const { return headTestStatus.openSec; }
-int getHeadTestCloseSec()   const { return headTestStatus.closeSec; }
-int getHeadTestDuration()   const { return headTestStatus.durationSec; }
-int getBodyTestOpenSec()    const { return bodyTestStatus.openSec; }
-int getBodyTestCloseSec()   const { return bodyTestStatus.closeSec; }
-int getBodyTestDuration()   const { return bodyTestStatus.durationSec; }
-
-void clearHeadTestAwait()   { headTestStatus.awaitingInput = false; }
-void clearBodyTestAwait()   { bodyTestStatus.awaitingInput = false; }
     // Публичные методы для кнопок (для menu_rect.h)
     void handleUiUp();
     void handleUiDown();
@@ -107,8 +68,6 @@ private:
     ConfigManager* configManager;
     ValveCalMenu* valveCalMenu;
     SetPwAsMenu* setPwAsMenu;
-    TestStatus headTestStatus;
-    TestStatus bodyTestStatus;
     DistConfig distConfig;  // ПРИМЕЧАНИЕ (аудит): не используется — кандидат на удаление (отдельное согласование)
     
     SystemStatus currentStatus;
