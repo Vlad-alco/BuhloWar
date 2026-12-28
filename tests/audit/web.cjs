@@ -139,6 +139,18 @@ async function probe(file, landscape) {
                 assert.equal((await read(remote, 0, 80, 25, 0, cooling)).split('/')[1], '04:00');
             }
         }
+        // После охлаждения ESP32 сохраняет 299 секунд этапа до нового запуска.
+        for (const remote of [false, true]) {
+            const last = {stage:'FINISHING', stageTimeSec:299, finishingRemainSec:1};
+            const ended = {stage:'ENDED', process:0, stageTimeSec:299, finishingRemainSec:0, time:901};
+            assert.equal((await read(remote, 0, 80, 25, 0, last)).split('/')[1], '00:01');
+            await read(remote, 0, 80, 25, 0, ended);
+            if (!landscape) assert.equal(nodes['mon-counter'].textContent, '00:00');
+            else assert.match(nodes['tl-cells'].innerHTML, /ЗАВЕРШЕНО/);
+            assert.equal(ctx.currentData.time, 901);
+            assert.equal((await read(remote, 2, 92, 25, 130, ended)).split('/')[1], '02:10');
+            assert.equal((await read(remote, 0, 80, 25, 0, {stage:'RAZGON',stageTimeSec:3})).split('/')[1], '00:03');
+        }
         const messages = {textContent:''};
         ctx.document.querySelectorAll = selector => selector === '.command-notice' ? [messages] : [];
         const base = {bootId:'bootA',runId:'bootA-1',snapshot:1,head:0,volumesValid:true,

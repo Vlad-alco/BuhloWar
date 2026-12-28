@@ -1454,6 +1454,9 @@
                 const targetSec = (currentData.cfg.nasebTime || 10) * 60;
                 counterVal = targetSec - (currentData.stageTimeSec || 0);
                 if (counterVal < 0) counterVal = 0;
+            } else if (stage === 'ENDED') {
+                // Завершили отсчёт. Прошедшее время последнего этапа остаётся в данных.
+                counterVal = 0;
             } else if (stage === 'FINISHING' || stage === 'FINISHING_WORK') {
                 counterVal = currentData.finishingRemainSec || 0;
             }
