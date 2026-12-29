@@ -639,13 +639,15 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
-    if (test.rfind("after.", 0) == 0) {
+    const bool restabilize = test.rfind("restab.", 0) == 0;
+    if (restabilize || test.rfind("after.", 0) == 0) {
         // Входим в ТЕЛО через штатное подтверждение и сохраняем исходную пару опор.
         const string mode = test.substr(test.find_last_of('.') + 1);
         const bool shpora = test.find(".shpora.") != string::npos;
         cfg.bodyValveNC = test.find(".no.") == string::npos;
         cfg.cycleLim = shpora ? 1 : 3;
-        cfg.teloRefDelayMin = 0;
+        cfg.teloRefDelayMin = restabilize && mode == "delay" ? 5 : 0;
+        if (restabilize) cfg.reklapTime = 1;
         cfg.speedBodyCorr = 100;
         cfg.valve_body_capacity = 290;
         cfg.headsManualMl = 100;
@@ -668,6 +670,7 @@ int main(int argc, char** argv) {
         cmd(Cmd::NEXT_STAGE);
         cmd(Cmd::DIALOG_YES);
         engine.update();
+        if (cfg.teloRefDelayMin) tick(300010);
         assert(engine.currentStage == Stage::TELO && engine.teloRefCaptured && engine.teloBmeReferenceCaptured);
         const float ref = engine.rtsarM, pressure = engine.adPressM;
         const auto& loss = state.sensorLoss;
@@ -682,6 +685,122 @@ int main(int argc, char** argv) {
         // К моменту восстановления минимальный интервал между снижениями истёк.
         tick(60000);
         assert(taking() && !engine.shporaReductionCount);
+        if (restabilize) {
+            // В повторную стабилизацию входит сам движок по превышению HISTER.
+            const auto originalTimer = engine.teloRefTimerStart;
+            data.tsar.value = ref + 1;
+            engine.update();
+            assert(engine.currentStage == Stage::NASEBYA && engine.counter == 1);
+            const float volume = engine.bodyVolDone;
+            const auto start = engine.stageStartTime;
+            auto closed = [&]() {
+                assert(!taking() && !outputs.isHeadValveCycling() && !outputs.isHeadValveOpen());
+                assert(engine.bodyVolDone == volume && volume > 0);
+            };
+            temp[2] = -127;
+            tick(3000);
+            const int id = loss.questionId;
+            assert(id && loss.active == SensorLossState::TSAR && outputs.isWaterValveOpen());
+            closed();
+            unchanged();
+            if (mode == "stop" || mode == "finish" || mode == "alarm") {
+                if (mode == "stop") cmd(Cmd::STOP_PROCESS);
+                else if (mode == "finish") engine.handleCommand(Cmd::SENSOR_FINISH, id);
+                else {
+                    data.tsa.value = 95;
+                    engine.update();
+                    assert(engine.alarmTSA_Active);
+                    clockms = engine.alarmStartTime + cfg.emergencyTime * 60000UL;
+                    data.tsa.readAt = millis();
+                    engine.update();
+                }
+                assert(engine.currentStage == Stage::FINISHING_WORK && !powered() && !loss.pending);
+                closed();
+                assert(!logger.count("Resuming TELO"));
+                out << 1;
+                return 0;
+            }
+            if (mode != "wait")
+                assert(engine.handleCommand(Cmd::SENSOR_CONTINUE, id) == EngineResponse::OK);
+            if (mode == "skip")
+                assert(cmd(Cmd::NEXT_STAGE) == EngineResponse::ERROR_INVALID_STATE);
+            const bool early = mode == "early" || mode == "skip" || mode == "force";
+            if (!early) {
+                tick(60000);
+                assert(engine.currentStage == Stage::NASEBYA && !engine.skipStageRequested);
+                assert(logger.count("blocked: TSAR") == 1 && !logger.count("Resuming TELO"));
+                closed();
+                unchanged();
+            }
+            // Ни старое число, ни первые два ответа не дают разрешения на отбор.
+            if (mode == "pressure") pressurePa += 200;
+            temp[2] = ref + ((mode == "high" || mode == "force") ? 1.f : .125f);
+            tick(4000);
+            assert(!data.isTsarValid() && engine.currentStage == Stage::NASEBYA);
+            closed();
+            // Останавливаемся на первом проходе движка после третьего замера.
+            for (int n = 0; n < 250 && !data.isTsarValid(); ++n) tick(10);
+            tick(10);
+            assert(data.isTsarValid() && logger.count("восстановлен 3/3") == 1);
+            assert(logger.count("потеря:") == 1 && logger.count("длительность мс=") == 1);
+            if (early) {
+                assert(engine.currentStage == Stage::NASEBYA && !engine.skipStageRequested);
+                closed();
+                if (mode == "force") {
+                    cmd(Cmd::NEXT_STAGE);
+                    engine.update();
+                    assert(engine.currentStage == Stage::TELO && logger.count("forced by operator") == 1);
+                    assert(!logger.count("TSAR normalized"));
+                    out << 1;
+                    return 0;
+                }
+                tick(60000 - (millis() - start) - 10);
+                assert(engine.currentStage == Stage::NASEBYA);
+                closed();
+                tick(20);
+            }
+            if (mode == "high") {
+                assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+                assert(logger.count("TSAR still high after stabilization") == 1);
+                closed();
+            } else {
+                assert(engine.currentStage == Stage::TELO && millis() == engine.stageStartTime);
+                assert(engine.bodyVolDone == volume);
+                tick(10);
+                assert(engine.currentStage == Stage::TELO && taking() && engine.counter == 1);
+                assert(engine.bodyVolDone >= volume && engine.bodyVolDone - volume < .003f);
+                assert(logger.count("TSAR normalized") == 1);
+                if (mode == "wait") assert(loss.questionId == id && !loss.active);
+            }
+            if (mode == "threshold") {
+                // Выше исходного HISTER, но ниже порога, сдвинутого новой опорой.
+                temp[2] = ref + .3125f;
+                tick(5000);
+                out << (engine.currentStage == Stage::NASEBYA && engine.counter == 2);
+                return 0;
+            }
+            if (mode == "twice") {
+                temp[2] = ref + 1;
+                tick(5000);
+                assert(engine.currentStage == Stage::NASEBYA && engine.counter == 2);
+                const float secondVolume = engine.bodyVolDone;
+                temp[2] = ref - .125f;
+                tick(50000);
+                assert(engine.bodyVolDone == secondVolume && !taking());
+                for (int n = 0; n < 1100 && engine.currentStage == Stage::NASEBYA; ++n) tick(10);
+                assert(engine.currentStage == Stage::TELO && engine.bodyVolDone == secondVolume);
+                tick(10);
+                assert(taking());
+            }
+            if (mode == "twice" || mode == "zero" || mode == "delay" || mode == "pressure") {
+                if (mode == "pressure") assert(data.pressure > pressure + 1);
+                // А26: исходная опора должна оставаться готовой без нового отсчёта.
+                out << (engine.teloRefCaptured && engine.teloBmeReferenceCaptured &&
+                        engine.rtsarM == ref && engine.adPressM == pressure &&
+                        engine.teloRefTimerStart == originalTimer && logger.count("TELO: Reference captured") == 1);
+            } else out << 1;
+            return 0;
+        }
         const float before = engine.bodyVolDone;
         if (mode == "stale") {
             data.tsar.value = ref + 1;

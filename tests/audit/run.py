@@ -153,6 +153,11 @@ CASES = [
     ("A04", "full", ONCE, "0/4xx-5xx", None),
     ("A05", "two", ONCE, "2", None),
     ("A05", "hold", ONCE, "1", None),
+    *[("A06", f"restab.{valve}.{mode}", RECT, "1", None)
+      for valve in ("nc", "no")
+      for mode in ("early", "skip", "force", "wait", "high", "finish", "stop", "alarm")],
+    *[("A26", f"restab.{valve}.{mode}", RECT, "1", "0")
+      for valve in ("nc", "no") for mode in ("zero", "delay", "pressure", "threshold", "twice")],
     *[("A06", f"after.{valve}.{mode}", RECT, "1", None)
       for valve in ("nc", "no", "shpora")
       for mode in ("repeat", "wait", "pair", "stale", "delta", "high", "stop", "finish", "next", "alarm")],
