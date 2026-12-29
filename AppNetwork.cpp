@@ -652,7 +652,16 @@ void AppNetwork::update() {
 
 // Идентификаторы не зависят от календарных часов. Показания и команды
 // выводам относятся к одному проходу. Возраст датчика считаем от последнего чтения.
+// Одна и та же информация в локальном ответе и облачной телеметрии.
+static void appendSensorLoss(String& json, const SensorLossState& loss) {
+    if (!loss.pending || !loss.questionId) return;
+    json += "\"sensorLoss\":{\"id\":" + String(loss.questionId)
+          + ",\"pending\":" + String(int(loss.pending))
+          + ",\"active\":" + String(int(loss.active)) + "},";
+}
+
 static void appendFrameInfo(String& json, const ProcessFrame& f) {
+    appendSensorLoss(json, f.status.sensorLoss);
     const uint32_t age = uint32_t(millis() - f.atMs);
     // В сообщении только имена из фиксированного списка датчиков, без пользовательского ввода.
     if (f.status.sensorErrorMsg.length())
@@ -976,6 +985,18 @@ void AppNetwork::handleApiCommand() {
     if      (body.indexOf("\"cmd\":\"START_DIST\"") > 0)        sendCmd(UiCommand::START_DIST);
     else if (body.indexOf("\"cmd\":\"START_RECT\"") > 0)        sendCmd(UiCommand::START_RECT);
     else if (body.indexOf("\"cmd\":\"STOP\"") > 0)              sendCmd(UiCommand::STOP_PROCESS);
+    else if (body.indexOf("\"cmd\":\"SENSOR_") > 0) {
+        const int from = body.indexOf("\"cmd\":\"") + 7;
+        const int end = body.indexOf('"', from);
+        UiCommand action;
+        int question = 0;
+        if (!processEngine || end <= from ||
+            !processEngine->decodeSensorAnswer(body.substring(from, end), action, question)) {
+            server->send(409, "text/plain", "Sensor question changed");
+            return;
+        }
+        sendCmd(action, question);
+    }
     // === Сессия 20: ручное управление клапаном воды из веб-мониторинга ===
     // Действует только когда процесс не запущен (гвард в ProcessEngine::handleCommand):
     // сценарий — после IND-финала закрыть воду, оставленную открытой ради безопасности

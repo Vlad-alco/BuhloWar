@@ -22,7 +22,7 @@ async function probe(file, landscape) {
     const html = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
     // Синтаксис проверяем для целых встроенных скриптов, затем исполняем выбранные функции.
     for (const script of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)) new vm.Script(script[1]);
-    const functions = ['acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'checkSafetyAlarm', 'formatTime'];
+    const functions = ['sensorPanel','acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'checkSafetyAlarm', 'formatTime'];
     if (landscape) functions.push('rectOutlets','drawRectOutlets');
     const monitor = source(html, landscape ? 'updateMonitoringHUD' : 'updateMonitoringPage');
     const controls = landscape
@@ -75,6 +75,56 @@ async function probe(file, landscape) {
         const tag = nodes['mon-sys-status'];
         const label = landscape ? tag.firstChild.nodeValue : tag.textContent;
         return [label, nodes['mon-counter'].textContent, calls].join('/');
+    }
+
+    if (process.argv[2] === 'sensor') {
+        const panel = {open:false, showModal(){this.open=true;}, close(){this.open=false;}};
+        nodes['loss-panel'] = panel;
+        for (const id of ['alarm','heading','missing','back','aqua','bme','continue','finish','stop','note']) {
+            assert.ok(html.includes('id="loss-' + id + '"'));
+            nodes['loss-' + id] = {focus:noop};
+        }
+        assert.match(html, /id="loss-stop"[^>]*sendCommand\('STOP'\)/);
+        let expire;
+        ctx.setTimeout = (fn,ms) => { if(ms === 8000) expire = fn; };
+        let seq = 0;
+        for (const remote of [false,true]) {
+            const base = {bootId:'bootA',runId:'bootA-1',running:true};
+            const ask = (id,active) => read(remote,2,96,25,130,{...base,snapshot:++seq,sensorLoss:{id,active,pending:31}});
+            await ask(5,31);
+            assert.ok(panel.open && !nodes['loss-bme'].hidden && !nodes['loss-aqua'].hidden);
+            assert.match(nodes['loss-alarm'].textContent,/TSA.*02:10/);
+            assert.equal(nodes['loss-missing'].textContent,'Нет показаний: TSA, AQUA, TSAR, TANK, BME280');
+            const old = nodes['loss-continue'].onclick;
+            await ask(5,0);
+            assert.ok(panel.open && nodes['loss-bme'].hidden && nodes['loss-aqua'].hidden);
+            assert.match(nodes['loss-back'].textContent,/TSAR/);
+            await nodes['loss-continue'].onclick();
+            assert.equal(decodeURIComponent(posts.at(-1)), 'SENSOR_CONTINUE:bootA:5');
+            assert.ok(panel.open);
+            await ask(6,1);
+            const count = posts.length;
+            old();
+            expire();
+            nodes['loss-finish'].onclick();
+            assert.equal(posts.length,count);
+            assert.ok(nodes['loss-finish'].disabled && !nodes['loss-stop'].disabled);
+            await ask(6,1);
+            await nodes['loss-finish'].onclick();
+            assert.equal(decodeURIComponent(posts.at(-1)), 'SENSOR_FINISH:bootA:6');
+            await ctx.sendCommand('STOP');
+            assert.equal(posts.at(-1),'STOP');
+            const savedFetch = ctx.fetch;
+            ctx.fetch = async (url, opts = {}) => opts.method === 'POST'
+                ? {ok:false, status:remote ? 401 : 409} : savedFetch(url,opts);
+            await nodes['loss-continue'].onclick();
+            assert.ok(panel.open);
+            assert.match(nodes['loss-note'].textContent,remote ? /отказал в доступе/ : /Вопрос изменился/);
+            ctx.fetch = savedFetch;
+            await read(remote,0,25,25,0,{...base,snapshot:++seq});
+            assert.ok(!panel.open);
+        }
+        return 'ok';
     }
 
     if (process.argv[2] === 'stage2') {

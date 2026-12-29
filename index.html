@@ -229,8 +229,43 @@
         /* Заголовки в glass-card — крупнее */
         .glass-card h3 { font-size: 12px !important; }
     </style>
+    <style>
+        #loss-panel { margin:auto; padding:1rem; width:min(94vw,30rem); max-height:94dvh; overflow:auto;
+            box-sizing:border-box; color:#f1f5f9; background:#111c2b; border:1px solid #df9e40;
+            border-radius:14px; font:16px/1.35 system-ui,sans-serif; text-align:left; }
+        #loss-panel::backdrop { background:rgba(3,8,17,.78); }
+        #loss-panel h2 { font-size:1.2rem; margin:0 0 .55rem; font-weight:700; }
+        #loss-panel p { margin:.45rem 0; }
+        #loss-panel [hidden] { display:none; }
+        #loss-alarm { background:#991b1b; color:white; padding:.45rem; margin-bottom:.6rem; font-weight:bold; }
+        #loss-missing, #loss-note { color:#ffcc82; }
+        #loss-back { color:#8be3cb; }
+        #loss-panel .loss-actions { display:flex; gap:.38rem; flex-wrap:wrap; position:sticky; bottom:0;
+            background:#111c2b; padding-top:.6rem; }
+        #loss-panel button { flex:1; min-height:44px; border:1px solid #64748b; padding:.35rem .45rem;
+            color:white; background:#244565; font:bold 14px system-ui,sans-serif; border-radius:8px; }
+        #loss-panel #loss-stop { background:#b91c1c; border-color:#f87171; }
+        #loss-panel button:disabled { opacity:.55; }
+        @media(max-height:420px) { #loss-panel { padding:.6rem; font-size:14px; } #loss-panel p {margin:.2rem 0;} }
+    </style>
 </head>
 <body class="min-h-screen bg-gray-900 text-gray-200">
+    <!-- А06. Вопрос принадлежит движку. Закрываем его только по следующему снимку. -->
+    <dialog id="loss-panel" aria-labelledby="loss-heading" oncancel="event.preventDefault()">
+        <div id="loss-alarm" role="alert" hidden></div>
+        <h2 id="loss-heading">Потеря показаний</h2>
+        <p id="loss-missing"></p>
+        <p id="loss-back"></p>
+        <p id="loss-bme">Нет контроля температуры корпуса и свежего измерения давления.</p>
+        <p id="loss-aqua">Наличие охлаждения по AQUA не подтверждено.</p>
+        <p>Ожидание ответа не ставит процесс на паузу. «Продолжить» сохраняет текущий этап.</p>
+        <div id="loss-note" role="status"></div>
+        <div class="loss-actions">
+            <button type="button" id="loss-continue">Продолжить</button>
+            <button type="button" id="loss-finish">Завершить</button>
+            <button type="button" id="loss-stop" onclick="sendCommand('STOP')">СТОП</button>
+        </div>
+    </dialog>
     <div id="app" class="min-h-screen p-2 sm:p-4 flex flex-col">
         <div class="max-w-3xl mx-auto flex-1 flex flex-col">
             
@@ -1168,6 +1203,7 @@
                     syncInProgress = false;
                     return;
                 }
+                sensorPanel(newData);
                 if (newData.process || newData.running) currentData.startPending = false;
                 currentData.tsa = newData.tsa;
                 currentData.tsar = newData.tsar;
@@ -1981,6 +2017,69 @@
         function closeAlertPanel() { document.getElementById('alert-panel').style.display = 'none'; }
 
         // Один снимок на обновление. Смена этапа внутри прогона не сбрасывает итог.
+        // А06. Действия привязаны к включению ESP32 и вопросу, а не к номеру кадра.
+        function sensorPanel(data) {
+            const el = id => document.getElementById('loss-' + id);
+            const panel = el('panel');
+            if (!panel) return;
+            const loss = data.sensorLoss;
+            if (!loss || !data.running || !loss.pending || !loss.id) {
+                clearTimeout(panel.expiry);
+                if (panel.open) panel.close();
+                panel.key = '';
+                return;
+            }
+            const key = data.bootId + ':' + loss.id;
+            const names = ['TSA','AQUA','TSAR','TANK','BME280'];
+            const list = mask => names.filter((name,i) => mask & (1 << i)).join(', ');
+            const missing = list(loss.pending & loss.active);
+            const back = list(loss.pending & ~loss.active);
+            el('missing').textContent = missing ? 'Нет показаний: ' + missing : 'Показания восстановлены. Нужен ответ.';
+            el('back').textContent = back ? 'Восстановлены: ' + back : '';
+            el('bme').hidden = !(loss.active & 16);
+            el('aqua').hidden = !(loss.active & 2);
+            // В облаке используется номер SafetyState, на локальной странице — safety_code.
+            const alarm = data.safety_code ?? [0,2,1,3][data.safety] ?? 0;
+            el('alarm').hidden = !alarm;
+            el('alarm').textContent = alarm === 2 ? 'Авария TSA · ' + formatTime(data.alarmTimerSec || 0)
+                : alarm === 1 ? 'Перегрев корпуса' : alarm ? 'Авария' : '';
+            const yes = el('continue'), end = el('finish');
+            if (panel.key !== key) {
+                panel.key = key;
+                el('note').textContent = '';
+                // Новый вопрос не наследует фокус кнопки с предыдущего экрана.
+                if (panel.open) panel.close();
+                panel.showModal();
+                el('heading').tabIndex = -1;
+                el('heading').focus();
+            }
+            if (panel.stale) el('note').textContent = '';
+            // Сервер может принять команду, но не доставить её. Не закрываем вопрос по HTTP.
+            if (panel.waitKey === key && Date.now() - panel.waitSince >= 8000) {
+                panel.waitKey = '';
+                el('note').textContent = 'Ответ не подтверждён. Проверьте состояние аппарата.';
+            }
+            panel.stale = false;
+            yes.disabled = end.disabled = false;
+            clearTimeout(panel.expiry);
+            // При потере обновлений не выдаём старые показания за текущие. СТОП остаётся доступен.
+            panel.expiry = setTimeout(() => {
+                if (!panel.open || panel.key !== key) return;
+                panel.stale = true;
+                yes.disabled = end.disabled = true;
+                el('note').textContent = 'Нет свежих данных. Ответ не подтверждён.';
+            }, 8000);
+            const answer = action => {
+                if (!panel.open || panel.stale || panel.key !== key) return;
+                panel.waitKey = key;
+                panel.waitSince = Date.now();
+                el('note').textContent = 'Ожидаем подтверждения от аппарата…';
+                return sendCommand('SENSOR_' + action + ':' + key);
+            };
+            yes.onclick = () => answer('CONTINUE');
+            end.onclick = () => answer('FINISH');
+        }
+
         function acceptFrame(data) {
             if (!data || data.snapshotStale || data.available === false) return false;
             if (!data.bootId) return !currentData.bootId;
@@ -2008,6 +2107,11 @@
 
         function commandNotice(text) {
             for (const el of document.querySelectorAll('.command-notice')) el.textContent = text;
+            const panel = document.getElementById('loss-panel');
+            if (panel?.open) {
+                panel.waitKey = '';
+                document.getElementById('loss-note').textContent = text;
+            }
         }
 
         // Ответ HTTP подтверждает очередь. Только результат движка подтверждает действие.
@@ -2031,11 +2135,13 @@
 
         async function sendCommand(cmd) {
             const now = Date.now();
-            if (cmd !== 'STOP' && now - lastCommandTime < 800) return;
+            const sensor = cmd.startsWith('SENSOR_');
+            if (cmd !== 'STOP' && !sensor && now - lastCommandTime < 800) return;
             lastCommandTime = now;
             const start = cmd === 'START_RECT' || cmd === 'START_DIST';
             const local = !(cloudMode && cloudApiUrl);
-            const label = cmd === 'STOP' ? 'СТОП' : start ? 'СТАРТ' : cmd;
+            const label = sensor ? (cmd.startsWith('SENSOR_FINISH:') ? 'Завершить' : 'Продолжить')
+                : cmd === 'STOP' ? 'СТОП' : start ? 'СТАРТ' : cmd;
             let id;
             if (start) {
                 currentData.startPending = true;
@@ -2064,7 +2170,10 @@
                         delete currentData.waitingCommands[id];
                     }
                     if (start) currentData.startPending = false;
-                    commandNotice(label + (response.status === 503 ? ' — очередь заполнена' : ' — отказ HTTP ' + response.status));
+                    if ((sensor || cmd === 'STOP') && (response.status === 401 || response.status === 403))
+                        commandNotice(label + ' — сервер отказал в доступе. Команда не принята.');
+                    else if (sensor && response.status === 409) commandNotice('Вопрос изменился. Проверьте список датчиков.');
+                    else commandNotice(label + (response.status === 503 ? ' — очередь заполнена' : ' — отказ HTTP ' + response.status));
                 }
             } catch (e) {
                 currentData.unknownId = id;

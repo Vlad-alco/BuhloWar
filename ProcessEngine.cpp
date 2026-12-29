@@ -1,5 +1,6 @@
 #include "ProcessEngine.h"
 #include <math.h>
+#include <limits.h>
 #include "SDLogger.h" 
 // === КОНСТАНТЫ ===
 const float MAX_CYCLE_TIME_MS = 10000.0f; // Максимальное время цикла (мс)
@@ -100,6 +101,8 @@ void ProcessEngine::flushSensorEvent() {
 void ProcessEngine::monitorTemperatures() {
     const auto& d = sensorAdapter->getData();
     const SensorData::TempSensor* channels[] = {&d.tsa, &d.aqua, &d.tsar, &d.tank};
+    // BME280 имеет собственный критерий доступности, без серии 3/3.
+    uint8_t unavailable = d.isBmeValid() ? 0 : SensorLossState::BME;
     const uint32_t now = millis();
     String missing;
     for (int i = 0; i < SENSOR_COUNT; ++i) {
@@ -108,6 +111,7 @@ void ProcessEngine::monitorTemperatures() {
         if (!reading.received) continue; // отсутствие до первого замера проверяется на СТАРТ
         const bool ready = reading.ready();
         if (!ready && processRunning) {
+            unavailable |= uint8_t(1u << i);
             if (missing.length()) missing += " ";
             missing += reading.name;
         }
@@ -136,8 +140,43 @@ void ProcessEngine::monitorTemperatures() {
             episode.consecutive = count;
         }
     }
+    // Учитываем только начало отказа. Возврат показаний не отвечает за оператора.
+    // Завершение не должно создавать новый вопрос во время охлаждения.
+    if (processRunning && currentStage != Stage::FINISHING_WORK) {
+        auto& loss = currentStatus.sensorLoss;
+        // Новый отказ меняет вопрос даже при повторной потере того же датчика.
+        // Восстановление состав вопроса не меняет.
+        const uint8_t added = unavailable & ~loss.active;
+        if (added) {
+            loss.pending |= added;
+            if (sensorQuestionSerial == INT_MAX) sensorQuestionSerial = 0;
+            loss.questionId = ++sensorQuestionSerial;
+        }
+        loss.active = unavailable;
+    }
     if (processRunning && currentStatus.sensorErrorMsg != missing)
         currentStatus.sensorErrorMsg = missing;
+}
+
+// Не останавливаем мастер или пролив. Скрываем только вывод на общий LCD.
+// После ответа восстанавливаем текущий шаг без сброса подтверждений.
+void ProcessEngine::coverSensorMenus(bool covered) {
+    if (valveCalMenu) {
+        valveCalMenu->lcdCovered = covered;
+        if (!covered && currentStage == Stage::VALVE_CAL) valveCalMenu->redraw();
+    }
+    if (setPwAsMenu) {
+        setPwAsMenu->lcdCovered = covered;
+        if (!covered && currentStage == Stage::SET_PW_AS) setPwAsMenu->redraw();
+    }
+}
+
+// BACK сохраняет возможность немедленно прервать проверку воды или пролив.
+// Не передаём его в диалог замены тары, где он мог бы сменить этап.
+void ProcessEngine::sensorScreenBack() {
+    if (currentStage == Stage::WATER_TEST ||
+        (currentStage == Stage::VALVE_CAL && valveCalMenu && valveCalMenu->isTestRunning()))
+        handleUiBack();
 }
 
 void ProcessEngine::update() {
@@ -296,6 +335,23 @@ bool ProcessEngine::getFrame(ProcessFrame& out) const {
     if (ready) out = *publishFront;
     xSemaphoreGive(statusMutex);
     return ready;
+}
+
+// Облако передаёт только строку команды. Сверяем её целиком с показанным
+// вопросом этого включения. При выполнении движок ещё раз проверит номер.
+bool ProcessEngine::decodeSensorAnswer(const String& text, UiCommand& action, int& question) const {
+    if (!statusMutex || !xSemaphoreTake(statusMutex, pdMS_TO_TICKS(10))) return false;
+    const auto& loss = publishFront->status.sensorLoss;
+    const int id = loss.pending ? loss.questionId : 0;
+    const String boot = publishFront->bootId;
+    xSemaphoreGive(statusMutex);
+    if (!id || !boot.length()) return false;
+    const String suffix = boot + ":" + String(id);
+    if (text == String("SENSOR_CONTINUE:") + suffix) action = UiCommand::SENSOR_CONTINUE;
+    else if (text == String("SENSOR_FINISH:") + suffix) action = UiCommand::SENSOR_FINISH;
+    else return false;
+    question = id;
+    return true;
 }
 
 bool ProcessEngine::getStatusCopy(SystemStatus& out) const {
@@ -483,12 +539,61 @@ void ProcessEngine::executeQueued(const CommandMessage& msg) {
     }
     const bool stop = msg.command == UiCommand::STOP_PROCESS;
     const bool cooling = stop && currentStage == Stage::FINISHING_WORK;
-    if (stop) stopReceipt = msg.receipt;
+    // Для принятого завершения подтверждаем переключение выходов до записи на SD.
+    // Для отклонённого ответа вызывающий получит обычный код ошибки.
+    const bool finishRequest = stop || msg.command == UiCommand::SENSOR_FINISH;
+    if (finishRequest) stopReceipt = msg.receipt;
     const EngineResponse result = handleCommand(msg.command, msg.param);
-    if (msg.receipt && (!stop || stopReceipt)) {
+    if (msg.receipt && (!finishRequest || stopReceipt)) {
         msg.receipt->result.store(cooling ? 100 : int(result));
     }
     stopReceipt = nullptr;
+}
+
+// А06. Обычные ДА/НЕТ и ДАЛЕЕ сюда не попадают. Проверяем вопрос в момент
+// исполнения, поскольку между показом и обработкой мог измениться список потерь.
+EngineResponse ProcessEngine::answerSensorLoss(UiCommand command, int questionId) {
+    auto& loss = currentStatus.sensorLoss;
+    const bool finish = command == UiCommand::SENSOR_FINISH;
+    const char* choice = finish ? "Завершить" : "Продолжить";
+    EngineResponse result = EngineResponse::OK;
+    if (!processRunning) result = EngineResponse::ERROR_NO_PROCESS;
+    else if (currentStage == Stage::FINISHING_WORK) result = EngineResponse::ERROR_BUSY;
+    else if (!loss.pending || !questionId || questionId != loss.questionId)
+        result = EngineResponse::ERROR_INVALID_STATE;
+
+    // Не приписываем старый ответ датчикам из нового вопроса.
+    if (result != EngineResponse::OK) {
+        postSensorEvent(String("A06 #") + String(questionId) + " " + choice +
+                        " отклонено, код=" + String(int(result)));
+        return result;
+    }
+
+    const uint8_t answered = loss.pending;
+    const auto stage = currentStage;
+    if (finish) {
+        // Тот же путь, что у СТОП: отмена отложенных стартов и штатное охлаждение.
+        invalidateQueuedStarts();
+        changeStage(Stage::FINISHING_WORK);
+        result = EngineResponse::SHOW_PROCESS_SCREEN;
+    } else {
+        // Подтверждаем только получение сообщения. Отказ, тревоги и этап сохраняются.
+        loss.pending = 0;
+        loss.questionId = 0;
+    }
+
+    // Пишем после переключения выходов. Фиксируем ответ и результат по каждому
+    // датчику, в том числе восстановившемуся до ответа.
+    const char* const names[] = {"TSA", "AQUA", "TSAR", "TANK", "BME280"};
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        if (!(answered & (1u << i))) continue;
+        const String info = String("A06 #") + String(questionId) + " " + names[i] +
+            " " + getProcessName() + "/" + getStageName(stage);
+        postSensorEvent(info + " выбор: " + choice);
+        postSensorEvent(info + (finish ? " результат: начато охлаждение" :
+                                         " результат: сообщение подтверждено, этап сохранён"));
+    }
+    return result;
 }
 
 EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
@@ -507,6 +612,9 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
         }
         return EngineResponse::SHOW_PROCESS_SCREEN;
     }
+    // Ответ о датчиках не передаём мастеру клапанов и штатным диалогам.
+    if (command == UiCommand::SENSOR_CONTINUE || command == UiCommand::SENSOR_FINISH)
+        return answerSensorLoss(command, param);
     // Запоздалые ответы и тесты не должны снова открыть отбор во время охлаждения.
     if (currentStage == Stage::FINISHING_WORK && command != UiCommand::NEXT_STAGE)
         return EngineResponse::ERROR_BUSY;
@@ -832,6 +940,11 @@ bool ProcessEngine::startProcess(ProcessType type) {
     currentStatus.rectSubStage = currentStatus.rectMethodName = currentStatus.bodyMethodName = "";
     processPaused = false;
     processRunning = true;
+    // Отсутствие BME280 до старта допустимо. Отмечаем его как исходное
+    // состояние, чтобы отличить последующую потерю от запуска без датчика.
+    currentStatus.sensorLoss = SensorLossState{};
+    if (!sensorAdapter->getData().isBmeValid())
+        currentStatus.sensorLoss.active = SensorLossState::BME;
     // А16: регистрация уже зафиксировала время до записи EEPROM.
     processStartTime = configManager->getConfig().processStartTime;
     counter = 0;
@@ -2177,6 +2290,9 @@ void ProcessEngine::changeStage(Stage newStage) {
         if (valveCalMenu) valveCalMenu->abortForStop();
         currentStatus.calibWizard = {};
     }
+    // СТОП, штатный финиш и отмена проверки воды закрывают вопрос этого запуска.
+    if (finishing || newStage == Stage::IDLE)
+        currentStatus.sensorLoss = SensorLossState{};
     previousStage = currentStage;
     currentStage = newStage;
     stageStartTime = millis();  // Этап 2.1: таймер этапа в сим-времени

@@ -26,8 +26,14 @@ public:
     config = cfg;
   }
 
-    void display() {
-    runConfirmed = false; // Сброс при любой отрисовке
+  bool lcdCovered = false;
+  void display() {
+    runConfirmed = false;
+    redraw();
+  }
+
+  void redraw() {
+    if (lcdCovered) return;
     lcd->clear();
     
     const char* title = "SET PW & AS";

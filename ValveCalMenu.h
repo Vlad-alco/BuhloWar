@@ -241,8 +241,14 @@ public:
   }
   // ========================
   
+  bool lcdCovered = false;
   void display() {
     exitConfirmed = false;
+    redraw();
+  }
+
+  void redraw() {
+    if (lcdCovered) return;
     // Этап 2.2: экран обновляется и ВО ВРЕМЯ теста — раньше здесь был early-return,
     // из-за которого после SET оставался текст «подставьте ёмкость», а update()
     // рисовал таймер поверх строки 3 (хвост старого текста не стирался).
@@ -632,6 +638,7 @@ public:
         }
         display();
       } else {
+        if (lcdCovered) return;  // Таймер работает, строка принадлежит вопросу А06.
         // Обновляем таймер на экране
         char buf[16];
         sprintf(buf, "%03d / %03d sec", (int)elapsed, wizard.testDurationSec);

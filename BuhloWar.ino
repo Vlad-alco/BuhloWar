@@ -14,6 +14,7 @@
 #include "menu_settings.h"
 #include "menu_sensors.h"
 #include "ProcessEngine.h"
+#include "SensorLossLcd.h"
 #include "OutputManager.h"
 #include "SDLogger.h"
 #include "CloudManager.h"
@@ -61,6 +62,7 @@ AppState currentState = STATE_MAIN_MENU;
 SensorManager* sensorManager = nullptr;
 SensorAdapter sensorAdapter;
 ProcessEngine processEngine;
+SensorLossLcd sensorLossLcd;
 OutputManager outputManager;
 AppNetwork appNetwork;
 CloudManager cloudManager;
@@ -270,8 +272,8 @@ void setup() {
       if (cloudUrl.length() > 0 && cloudKey.length() > 0) {
           cloudManager.begin(cloudUrl, cloudKey);
           cloudManager.onCommandReceived([](const String& command, const String& params) {
-              auto sendCmd = [&](UiCommand cmd) {
-                  CommandMessage msg = { cmd, 0 };
+              auto sendCmd = [&](UiCommand cmd, int param = 0) {
+                  CommandMessage msg = { cmd, param };
                   if (!enqueueCommand(msg)) {
                       Serial.printf("[CmdQueue] FULL! Dropped: %d\n", (int)cmd);
                   }
@@ -280,6 +282,12 @@ void setup() {
               if (command == "START_DIST") sendCmd(UiCommand::START_DIST);
               else if (command == "START_RECT") sendCmd(UiCommand::START_RECT);
               else if (command == "STOP") sendCmd(UiCommand::STOP_PROCESS);
+              else if (command.indexOf("SENSOR_") == 0) {
+                  UiCommand action;
+                  int question = 0;
+                  if (processEngine.decodeSensorAnswer(command, action, question))
+                      sendCmd(action, question);
+              }
               else if (command == "UP") sendCmd(UiCommand::UP);
               else if (command == "DOWN") sendCmd(UiCommand::DOWN);
               else if (command == "YES" || command == "DIALOG_YES") sendCmd(UiCommand::DIALOG_YES);
@@ -424,8 +432,8 @@ void loop() {
       if (cloudUrl.length() > 0 && cloudKey.length() > 0 && !cloudManager.isConfigured()) {
           cloudManager.begin(cloudUrl, cloudKey);
           cloudManager.onCommandReceived([](const String& command, const String& params) {
-              auto sendCmd = [&](UiCommand cmd) {
-                  CommandMessage msg = { cmd, 0 };
+              auto sendCmd = [&](UiCommand cmd, int param = 0) {
+                  CommandMessage msg = { cmd, param };
                   if (!enqueueCommand(msg)) {
                       Serial.printf("[CmdQueue] FULL! Dropped: %d\n", (int)cmd);
                   }
@@ -434,6 +442,12 @@ void loop() {
               if (command == "START_DIST") sendCmd(UiCommand::START_DIST);
               else if (command == "START_RECT") sendCmd(UiCommand::START_RECT);
               else if (command == "STOP") sendCmd(UiCommand::STOP_PROCESS);
+              else if (command.indexOf("SENSOR_") == 0) {
+                  UiCommand action;
+                  int question = 0;
+                  if (processEngine.decodeSensorAnswer(command, action, question))
+                      sendCmd(action, question);
+              }
               else if (command == "UP") sendCmd(UiCommand::UP);
               else if (command == "DOWN") sendCmd(UiCommand::DOWN);
               else if (command == "YES" || command == "DIALOG_YES") sendCmd(UiCommand::DIALOG_YES);
@@ -558,12 +572,15 @@ void loop() {
   
   trace.sensors = esp_timer_get_time();
   // 6. Кнопки
+  const bool sensorWasVisible = sensorLossLcd.visible();
   checkButtons();
   
     // 7. Обновление экрана по таймеру (500ms - баланс между отзывчивостью и нагрузкой)
   trace.buttons = esp_timer_get_time();
   static unsigned long lastUpdate = 0;
-  if (millis() - lastUpdate > 500) {
+  // После ответа сразу возвращаем актуальный экран. Мастер клапанов и меню
+  // мощности восстанавливаются отдельно и не должны затираться обычным меню.
+  if (!sensorLossLcd.visible() && (sensorWasVisible || millis() - lastUpdate > 500)) {
     lastUpdate = millis();
     
     // === ВАЖНО: Блокируем обновление RectMenu на этапе SET_PW_AS ===
@@ -572,7 +589,7 @@ void loop() {
     if (currentState == STATE_RECT_MENU && rectMenu) {
         const SystemStatus& status = processEngine.getStatus();
         // Проверяем оба варианта написания (на всякий случай)
-        if (status.stageName == "SET PW & AS" || status.stageName == "SET_PW_AS") {
+        if (status.stageName == "SET PW & AS" || status.stageName == "SET_PW_AS" || (sensorWasVisible && status.stageName == "VALVE_CAL")) {
             skipRectUpdate = true;
         }
     }
@@ -638,6 +655,8 @@ void checkButtons() {
       okLocked = false;
     }
   }
+  // Обрабатываем потерю раньше других диалогов, но не прерываем основной цикл.
+  if (sensorLossLcd.update(processEngine, lcd, currentTime)) return;
   if (currentTime - lastPress < DEBOUNCE_DELAY) return;
   
   if (digitalRead(BUTTON_UP_PIN) == LOW) { lastPress = currentTime; handleUpButton(); }

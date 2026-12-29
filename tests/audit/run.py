@@ -46,6 +46,7 @@ def build(tmp):
     ino = (ROOT / "BuhloWar.ino").read_text(encoding="utf-8")
     network = (ROOT / "AppNetwork.cpp").read_text(encoding="utf-8")
     buttons = extract(ino, r"^void checkButtons\(\)\s*\{.*?^\}")
+    buttons += "\n" + extract(network, r"^static void appendSensorLoss\(.*?^\}")
     endpoint = extract(network, r"^void AppNetwork::handleApiCommand\(\)\s*\{.*?^\}")
     endpoint = endpoint.replace("AppNetwork::handleApiCommand", "CommandEndpoint::handleApiCommand")
     local = extract(network, r'^ +int safetyCode = .*?^ +json \+= .*?\\"safety_code\\"[^\n]+')
@@ -152,6 +153,23 @@ CASES = [
     ("A04", "full", ONCE, "0/4xx-5xx", None),
     ("A05", "two", ONCE, "2", None),
     ("A05", "hold", ONCE, "1", None),
+    ("A06", "sensorLcd", BOTH, "1", None),
+    ("A06", "sensorKeys", BOTH, "1", None),
+    ("A06", "sensorScreenChange", BOTH, "1", None),
+    ("A06", "sensorScreenStop", BOTH, "1", None),
+    ("A06", "sensorWizard", RECT, "1", None),
+    ("A06", "sensorWeb", BOTH, "1", None),
+    ("A06", "sensorWebStop", BOTH, "1", None),
+    ("A06", "sensorBackWater", BOTH, "1", None),
+    ("A06", "answerWater", BOTH, "1", None),
+    ("A06", "answerPair", BOTH, "1", None),
+    ("A06", "answerAlarm", BOTH, "1", None),
+    ("A06", "answerFinish", BOTH, "1", None),
+    ("A06", "answerStop", BOTH, "1", None),
+    ("A06", "answerStage", BOTH, "1", None),
+    ("A06", "pendingLoss", BOTH, "1", None),
+    ("A06", "pendingBme", BOTH, "1", None),
+    ("A06", "pendingCancel", BOTH, "1", None),
     ("A06", "sensorQueue", ONCE, "1", None),
     ("A06", "alarmDeadline", BOTH, "1", None),
     ("A06", "staleHeat", BOTH, "1", None),
@@ -658,6 +676,11 @@ def main():
         checks = list(native_checks(Path(folder), groups, frames))
         if groups.intersection({"A34", "A35"}):
             checks.extend(diagnostics_checks(Path(folder), groups))
+        if "A06" in groups:
+            import json
+            pages = json.loads(execute(["node", str(HERE / "web.cjs"), "sensor"], ROOT))
+            for page in ("index.html", "index_landscape_knob.html"):
+                checks.append(("A06", page + ".sensor", pages[page], "ok", None))
         if "A28" in groups:
             import json
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "stage2"], ROOT))

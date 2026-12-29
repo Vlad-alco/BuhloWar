@@ -80,6 +80,14 @@ struct SensorData {
 };
 
 // ==================== СТАТУС СИСТЕМЫ ДЛЯ UI ====================
+// А06. Один бит на датчик. Порядок первых четырёх совпадает с monitorTemperatures.
+struct SensorLossState {
+    int questionId = 0;  // Ноль означает, что ответ сейчас не ожидается.
+    enum : uint8_t { TSA = 1, AQUA = 2, TSAR = 4, TANK = 8, BME = 16 };
+    uint8_t active = 0;   // Сейчас нет достоверных данных.
+    uint8_t pending = 0;  // Ещё нужен ответ оператора, даже если данные вернулись.
+};
+
 struct SystemStatus {
     // Текущий процесс
     ProcessType activeProcess = PROCESS_NONE;
@@ -110,6 +118,7 @@ struct SystemStatus {
     String networkSymbol = "X";        // 'W' = роутер, 'A' = AP, 'X' = офлайн
 
     // Блокировка запуска процесса (заполняется при отказе checkSensorsReady)
+    SensorLossState sensorLoss;
     String sensorErrorMsg = "";        // Список датчиков с проблемой, например "TSA TANK"
         // === Статус калибровки датчиков (для Web) ===
     int webCalibStatus = 0;      // 0=IDLE, 1=ПОИСК, 2=НАЙДЕН, 3=ОШИБКА
@@ -213,7 +222,10 @@ enum class UiCommand {
     CALIB_SAVE_ANYWAY,         // Этап 2.2: сохранить недостоверный замер по решению оператора
     CALIB_REDOMEASURE,         // Этап 2.2: повторить замер после sanity-предупреждения
     CALIB_SET_VOLUME,          // Ввести измеренный объём
-    CALIB_CANCEL               // Отмена калибровки
+    CALIB_CANCEL,              // Отмена калибровки
+    // А06. Передаём номер показанного вопроса в param. Другие диалоги не затрагиваем.
+    SENSOR_CONTINUE,
+    SENSOR_FINISH
 };
 
 // ==================== ОТВЕТЫ PROCESSENGINE ====================

@@ -40,8 +40,11 @@ bool ReportGenerator::generateFromCsv(const String&) {
 }
 
 bool held = false;
+int arrowPin = -1;
 int presses = 0;
-int digitalRead(int pin) { return held && pin == BUTTON_SET_PIN ? LOW : HIGH; }
+int digitalRead(int pin) { return (held && pin == BUTTON_SET_PIN) || pin == arrowPin ? LOW : HIGH; }
+#include "SensorLossLcd.h"
+SensorLossLcd sensorLossLcd;
 void handleUpButton() {}
 void handleDownButton() {}
 void handleBackButton() {}
@@ -66,6 +69,7 @@ int xQueueSend(QueueHandle_t, const CommandMessage* msg, int) {
 #include "CommandQueue.h"
 #include "LocalReceipts.h"
 struct CommandEndpoint {
+    ProcessEngine* processEngine = &::processEngine;
     FakeServer* server = &http;
     void handleApiCommand();
 };
@@ -673,6 +677,297 @@ int main(int argc, char** argv) {
         assert(!powered() && outputs.isWaterValveOpen() && engine.currentStage == Stage::FINISHING_WORK);
         for (unsigned i=0; i<engine.SENSOR_EVENTS+2; ++i) engine.flushSensorEvent();
         assert(logger.count("probe-event") == engine.SENSOR_EVENTS && logger.count("пропущено") == 1);
+        out << 1;
+        return 0;
+    }
+    if (test == "sensorWeb" || test == "sensorWebStop") {
+        const auto start = rect ? Cmd::START_RECT : Cmd::START_DIST;
+        cmd(start);
+        engine.update();
+        cmd(Cmd::DIALOG_YES);
+        data.tank.status = SensorStatus::OFF;
+        engine.update();
+        ProcessFrame frame;
+        assert(engine.getFrame(frame));
+        const auto loss = frame.status.sensorLoss;
+        assert(loss.pending == SensorLossState::TANK && loss.questionId > 0);
+        String json;
+        appendSensorLoss(json, loss);
+        assert(json == String("\"sensorLoss\":{\"id\":") + String(loss.questionId) + ",\"pending\":8,\"active\":8},");
+        const String suffix = frame.bootId + ":" + String(loss.questionId);
+        auto post = [&](String text) {
+            http.body = String("{\"cmd\":\"") + text + "\",\"requestId\":\"aa12\"}";
+            CommandEndpoint{}.handleApiCommand();
+            return http.code;
+        };
+        assert(post("SENSOR_CONTINUE:old:1") == 409);
+        assert(post(String("SENSOR_FINISH:") + suffix + "0") == 409 && queue.empty());
+        assert(post(String("SENSOR_CONTINUE:") + suffix) == 200 && queue.size() == 1);
+        auto msg = queue.back();
+        assert(msg.param == loss.questionId && msg.command == Cmd::SENSOR_CONTINUE);
+        UiCommand cloud;
+        int id = 0;
+        assert(engine.decodeSensorAnswer(String("SENSOR_FINISH:") + suffix, cloud, id));
+        assert(cloud == Cmd::SENSOR_FINISH && id == msg.param);
+        if (test == "sensorWebStop") {
+            engine.executeQueued(CommandMessage(cloud, id));
+            engine.executeQueued(msg);
+            assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+            assert(msg.receipt->result.load() == int(EngineResponse::ERROR_BUSY));
+        } else {
+            engine.executeQueued(msg);
+            assert(msg.receipt->result.load() == int(EngineResponse::OK));
+            engine.executeQueued(CommandMessage(cloud, id));
+            assert(engine.currentStage == Stage::RAZGON);
+        }
+        engine.update();
+        assert(engine.getFrame(frame) && !frame.status.sensorLoss.pending);
+        String after;
+        appendSensorLoss(after, frame.status.sensorLoss);
+        assert(!after.length() && post(String("SENSOR_FINISH:") + suffix) == 409);
+        out << 1;
+        return 0;
+    }
+    if (test == "sensorLcd" || test == "sensorKeys" || test == "sensorScreenStop" ||
+        test == "sensorScreenChange" || test == "sensorWizard" || test == "sensorBackWater") {
+        using Loss = SensorLossState;
+        const auto& loss = state.sensorLoss;
+        const auto start = rect ? Cmd::START_RECT : Cmd::START_DIST;
+        assert(cmd(start) == EngineResponse::SHOW_WATER_TEST);
+        engine.update();
+        auto release = [&]() {
+            held = false;
+            arrowPin = -1;
+            checkButtons();
+            clockms += DEBOUNCE_DELAY;
+            checkButtons();
+        };
+        if (test == "sensorLcd") {
+            char top[21], bottom[21], header[21];
+            SensorLossState sample;
+            sample.pending = 31;
+            sample.active = Loss::TSA | Loss::TANK | Loss::BME;
+            SensorLossLcd::sensorRows(sample, top, bottom);
+            assert(string(top) == "-TSA +TSAR -TANK" && string(bottom) == "+AQUA -BME280:BOX/P");
+            sample.pending = Loss::BME;
+            SensorLossLcd::sensorRows(sample, top, bottom);
+            assert(string(top) == "-BME280:BOX/P" && !bottom[0]);
+            state.safety = SafetyState::WARNING_TSA;
+            state.alarmTimerSec = 130;
+            SensorLossLcd::title(state, header);
+            assert(string(header) == "ALARM TSA 02:10");
+            state.safety = SafetyState::WARNING_BOX;
+            SensorLossLcd::title(state, header);
+            assert(string(header) == "ALARM BOX");
+        } else {
+            if (test == "sensorWizard") {
+                cmd(Cmd::DIALOG_YES);
+                engine.changeStage(Stage::VALVE_CAL);
+            }
+            data.tank.status = SensorStatus::OFF;
+            engine.update();
+            held = true;
+            checkButtons();
+            const int first = loss.questionId;
+            assert(first && sensorLossLcd.visible() && !presses);
+            clockms += DEBOUNCE_DELAY;
+            checkButtons();
+            assert(loss.pending && !presses);
+            release();
+            if (test == "sensorBackWater") {
+                arrowPin = BUTTON_BACK_PIN;
+                checkButtons();
+                assert(!engine.processRunning && !outputs.isWaterValveOpen() && !loss.pending);
+            } else if (test == "sensorScreenStop") {
+                arrowPin = BUTTON_DOWN_PIN;
+                checkButtons();
+                arrowPin = -1;
+                held = true;
+                checkButtons();
+                assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+            } else if (test == "sensorScreenChange") {
+                data.tsar.status = SensorStatus::OFF;
+                engine.update();
+                held = true;
+                checkButtons();
+                assert(first != loss.questionId && loss.pending == (Loss::TANK | Loss::TSAR));
+                cmd(Cmd::STOP_PROCESS);
+            } else {
+                if (test == "sensorWizard") {
+                    assert(engine.valveCalMenu->lcdCovered && engine.setPwAsMenu->lcdCovered);
+                    engine.handleCommand(Cmd::CALIB_START_DRY, 1);
+                    assert(engine.valveCalMenu->isTestRunning());
+                    arrowPin = BUTTON_BACK_PIN;
+                    checkButtons();
+                    assert(!engine.valveCalMenu->isTestRunning() && loss.pending);
+                    release();
+                }
+                arrowPin = BUTTON_DOWN_PIN;
+                checkButtons();
+                arrowPin = BUTTON_UP_PIN;
+                checkButtons();
+                assert(loss.pending);
+                arrowPin = -1;
+                held = true;
+                checkButtons();
+                assert(!loss.pending && loss.active == Loss::TANK);
+                assert(engine.currentStage == (test == "sensorWizard" ? Stage::VALVE_CAL : Stage::WATER_TEST));
+            }
+            checkButtons();
+            assert(!sensorLossLcd.visible() && !presses);
+            if (test == "sensorWizard")
+                assert(!engine.valveCalMenu->lcdCovered && !engine.setPwAsMenu->lcdCovered);
+            release();
+            assert(!presses);
+        }
+        out << 1;
+        return 0;
+    }
+    if (test == "answerWater" || test == "answerPair" || test == "answerAlarm" ||
+        test == "answerFinish" || test == "answerStop" || test == "answerStage") {
+        using Loss = SensorLossState;
+        using Reply = EngineResponse;
+        const auto& loss = state.sensorLoss;
+        auto answer = [&](Cmd action, int id) { return engine.handleCommand(action, id); };
+        assert(answer(Cmd::SENSOR_FINISH, 0) == Reply::ERROR_NO_PROCESS);
+        const auto start = rect ? Cmd::START_RECT : Cmd::START_DIST;
+        assert(cmd(start) == Reply::SHOW_WATER_TEST);
+        engine.update();
+        assert(answer(Cmd::SENSOR_CONTINUE, 0) == Reply::ERROR_INVALID_STATE);
+        if (test == "answerWater") {
+            temp[1] = -127;
+            tick(2000);
+            const int id = loss.questionId;
+            assert(id && answer(Cmd::SENSOR_CONTINUE, id) == Reply::OK);
+            assert(engine.currentStage == Stage::WATER_TEST && engine.dialogPending && !powered());
+            assert(!loss.pending && loss.active == Loss::AQUA);
+            cmd(Cmd::DIALOG_NO);
+            temp[1] = 23;
+            tick(6000);
+            assert(cmd(start) == Reply::SHOW_WATER_TEST);
+            temp[1] = -127;
+            tick(2000);
+            assert(loss.questionId && loss.questionId != id);
+            assert(answer(Cmd::SENSOR_FINISH, id) == Reply::ERROR_INVALID_STATE);
+            assert(engine.currentStage == Stage::WATER_TEST && loss.pending == Loss::AQUA);
+        } else {
+            assert(cmd(Cmd::DIALOG_YES) == Reply::SHOW_PROCESS_SCREEN);
+            engine.update();
+            if (test == "answerAlarm") {
+                data.tsa.value = 95;
+                engine.update();
+                assert(engine.alarmTSA_Active);
+                const auto since = engine.alarmStartTime;
+                data.tsa.status = SensorStatus::OFF;
+                engine.update();
+                assert(answer(Cmd::SENSOR_CONTINUE, loss.questionId) == Reply::OK);
+                assert(engine.alarmTSA_Active && engine.alarmStartTime == since);
+                clockms = since + cfg.emergencyTime * 60000UL;
+                engine.update();
+                assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+            } else {
+                temp[2] = -127;
+                tick(2000);
+                const int id = loss.questionId;
+                assert(id && loss.pending == Loss::TSAR);
+                if (test == "answerPair") {
+                    temp[3] = -127;
+                    tick(2000);
+                    const int next = loss.questionId;
+                    assert(next != id && next);
+                    assert(answer(Cmd::SENSOR_CONTINUE, id) == Reply::ERROR_INVALID_STATE);
+                    assert(loss.pending == (Loss::TANK | Loss::TSAR));
+                    temp[2] = 23;
+                    tick(6000);
+                    assert(loss.questionId == next && loss.active == Loss::TANK);
+                    logger.messages.clear();
+                    assert(answer(Cmd::SENSOR_CONTINUE, next) == Reply::OK);
+                    tick(2000);
+                    assert(!loss.pending && !loss.questionId && loss.active == Loss::TANK);
+                    assert(logger.count("выбор: Продолжить") == 2);
+                    assert(logger.count("результат: сообщение подтверждено") == 2);
+                    assert(answer(Cmd::SENSOR_FINISH, next) == Reply::ERROR_INVALID_STATE);
+                    temp[3] = 23;
+                    tick(6000);
+                    temp[3] = -127;
+                    tick(2000);
+                    assert(loss.questionId && loss.questionId != next && loss.pending == Loss::TANK);
+                } else if (test == "answerStage") {
+                    const auto target = rect ? Stage::GOLOVY_OK : Stage::REPLACEMENT;
+                    engine.changeStage(target);
+                    assert(answer(Cmd::SENSOR_CONTINUE, id) == Reply::OK);
+                    assert(engine.currentStage == target && loss.active == Loss::TSAR);
+                } else {
+                    CommandReceipt receipt;
+                    CommandMessage msg(Cmd::SENSOR_FINISH, id);
+                    msg.receipt = &receipt;
+                    if (test == "answerStop") {
+                        cmd(Cmd::STOP_PROCESS);
+                        engine.executeQueued(msg);
+                        assert(receipt.result.load() == int(Reply::ERROR_BUSY));
+                    } else {
+                        engine.executeQueued(msg);
+                        assert(receipt.result.load() == int(Reply::SHOW_PROCESS_SCREEN));
+                    }
+                    assert(!loss.pending && !loss.questionId && !powered());
+                    assert(engine.currentStage == Stage::FINISHING_WORK);
+                    const auto since = engine.stageStartTime;
+                    tick(100);
+                    assert(answer(Cmd::SENSOR_CONTINUE, id) == Reply::ERROR_BUSY);
+                    assert(engine.currentStage == Stage::FINISHING_WORK && engine.stageStartTime == since);
+                }
+            }
+        }
+        out << 1;
+        return 0;
+    }
+    if (test == "pendingLoss" || test == "pendingBme" || test == "pendingCancel") {
+        using Loss = SensorLossState;
+        const auto& loss = state.sensorLoss;
+        const auto start = rect ? Cmd::START_RECT : Cmd::START_DIST;
+        if (test == "pendingBme") data.bmeStatus = SensorStatus::NOT_FOUND;
+        assert(cmd(start) == EngineResponse::SHOW_WATER_TEST);
+        engine.update();
+        assert(!loss.pending);
+        if (test == "pendingCancel") {
+            temp[1] = -127;
+            tick(2000);
+            assert(loss.pending == Loss::AQUA);
+            cmd(Cmd::DIALOG_NO);
+            assert(!engine.processRunning && !loss.pending && !loss.active);
+        } else {
+            assert(cmd(Cmd::DIALOG_YES) == EngineResponse::SHOW_PROCESS_SCREEN);
+            if (test == "pendingBme") {
+                assert(loss.active == Loss::BME);
+                data.bmeStatus = SensorStatus::OK;
+                engine.update();
+                assert(!loss.active && !loss.pending);
+                data.bmeStatus = SensorStatus::NOT_FOUND;
+                engine.update();
+                assert(loss.pending == Loss::BME && loss.active == Loss::BME);
+                data.bmeStatus = SensorStatus::OK;
+                engine.update();
+                assert(!loss.active && loss.pending == Loss::BME);
+            } else {
+                temp[3] = -127;
+                tick(2000);
+                assert(loss.active == Loss::TANK && loss.pending == Loss::TANK);
+                temp[3] = 23;
+                tick(4000);
+                assert(loss.active == Loss::TANK);
+                tick(2000);
+                assert(!loss.active && !state.sensorErrorMsg.length() && loss.pending == Loss::TANK);
+                temp[3] = temp[2] = -127;
+                tick(2000);
+                assert(loss.active == (Loss::TANK | Loss::TSAR) && loss.pending == loss.active);
+                temp[3] = 23;
+                tick(6000);
+                assert(loss.active == Loss::TSAR && loss.pending == (Loss::TANK | Loss::TSAR));
+            }
+            assert(cmd(Cmd::STOP_PROCESS) == EngineResponse::SHOW_PROCESS_SCREEN);
+            tick(100);
+            assert(!loss.pending && !loss.active);
+        }
         out << 1;
         return 0;
     }

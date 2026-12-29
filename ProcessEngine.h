@@ -41,6 +41,7 @@ public:
     // (меню, loop) — там писатель и читатель в одной задаче.
     bool getStatusCopy(SystemStatus& out) const;
     bool getFrame(ProcessFrame& out) const;
+    bool decodeSensorAnswer(const String& text, UiCommand& action, int& question) const;
     const SensorData& getSensorData() { return sensorAdapter->getData(); } // Геттер датчиков
     bool startProcess(ProcessType type);
     bool stopCurrentProcess();
@@ -51,6 +52,8 @@ public:
     String getProcessName() const;
     String getStageName() const;
     // Публичные методы для кнопок (для menu_rect.h)
+    void coverSensorMenus(bool covered);
+    void sensorScreenBack();
     void handleUiUp();
     void handleUiDown();
     void handleUiSet();
@@ -74,6 +77,9 @@ private:
     
     SystemStatus currentStatus;
     void monitorTemperatures();
+    // Счётчик сохраняется между процессами, чтобы запоздалый ответ не попал в новый запуск.
+    int sensorQuestionSerial = 0;
+    EngineResponse answerSensorLoss(UiCommand command, int questionId);
     struct SensorEpisode {
         bool lost = false;
         uint8_t consecutive = 0;
