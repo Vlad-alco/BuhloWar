@@ -661,6 +661,7 @@ static void appendSensorLoss(String& json, const SensorLossState& loss) {
 }
 
 static void appendFrameInfo(String& json, const ProcessFrame& f) {
+    json += "\"sensorSearch\":" + String(f.status.sensorSearch ? "true" : "false") + ",";
     appendSensorLoss(json, f.status.sensorLoss);
     const uint32_t age = uint32_t(millis() - f.atMs);
     // В сообщении только имена из фиксированного списка датчиков, без пользовательского ввода.

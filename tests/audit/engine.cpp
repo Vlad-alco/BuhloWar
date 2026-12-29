@@ -15,6 +15,7 @@ bool needMainMenuRedraw = false;
 #include "menu_dist_setup.h"
 #include "menu_rect_setup.h"
 #include "menu_settings.h"
+#include "menu_sensors.h"
 SemaphoreHandle_t statusMutex = 1, configMutex = 1;
 QueueHandle_t commandQueue = 1;
 using Stage = ProcessEngine::Stage;
@@ -638,6 +639,118 @@ int main(int argc, char** argv) {
     auto cmd = [](Cmd c) { return engine.handleCommand(c, 0); };
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
+
+    if (test.rfind("identify.", 0) == 0) {
+        const string mode = test.substr(9);
+        const auto start = rect ? Cmd::START_RECT : Cmd::START_DIST;
+        using Reply = EngineResponse;
+        AppState screen = STATE_SENSORS_MENU;
+        SensorsMenu menu(&lcd, &configManager, &screen);
+        if (mode == "pending" || mode == "active" || mode == "timeout" ||
+            mode == "lcd" || mode == "abandoned" || mode == "lost" || mode == "found") {
+            const bool local = mode == "lcd" || mode == "abandoned";
+            if (local) menu.handleSetButton();
+            else assert(cmd(Cmd::IDENTIFY_TSA) == Reply::OK);
+            if (mode != "pending") tick(1500);
+            assert(sm->isCalibrating(SENSOR_TSA) && sm->searchFromWeb() != local);
+            assert(cmd(start) == Reply::ERROR_INVALID_STATE && !powered());
+            assert(!engine.startProcess(rect ? PROCESS_RECT : PROCESS_DIST));
+            assert(!cfg.processRunning && !engine.processRunning);
+            const auto since = sm->calibScanRequestTime;
+            assert(cmd(Cmd::IDENTIFY_TANK) == Reply::ERROR_BUSY);
+            assert(cmd(Cmd::IDENTIFY_TSA) == Reply::ERROR_BUSY);
+            if (!local) {
+                menu.handleDownButton();
+                menu.handleSetButton();
+                assert(state.webCalibSensorName == "TSA" && state.webCalibStatus == 1);
+            }
+            assert(sm->calibScanRequestTime == since && sm->isCalibrating(SENSOR_TSA));
+            assert(!sm->isCalibrating(SENSOR_TANK) && !sm->isCalibrating(SENSOR_AQUA));
+            if (mode == "timeout" || mode == "abandoned") {
+                // Не вызываем меню LCD, не посылаем команды браузера.
+                tick(32000);
+                assert(logger.count("search timeout") == 1);
+                if (!local) assert(state.webCalibStatus == 3);
+            } else if (mode == "found") {
+                temp[0] = 30;
+                tick(1500);
+                assert(state.webCalibStatus == 2 && logger.count("search found") == 1);
+                temp[0] = 20;
+            } else if (local) menu.handleBackButton();
+            else cmd(Cmd::DIALOG_NO);
+            assert(!sm->searchActive() && !sm->calibScanPending && !sm->calibCheckPending);
+            assert(cmd(start) == Reply::ERROR_INVALID_STATE && !powered());
+            if (mode == "lost") temp[3] = -127;
+            tick(8000);
+            if (mode == "lost") {
+                assert(cmd(start) == Reply::ERROR_INVALID_STATE && !powered());
+                temp[3] = 23;
+                tick(4000);
+                assert(cmd(start) == Reply::ERROR_INVALID_STATE);
+                tick(2100);
+            }
+            assert(logger.count("polling suspended") == 1 && logger.count("polling resumed") == 1);
+            assert(cmd(start) == Reply::SHOW_WATER_TEST);
+            engine.update(); // Показать диалог проверки воды до ответа.
+            assert(!state.webCalibStatus && !sm->searchActive());
+            assert(cmd(Cmd::DIALOG_YES) == Reply::SHOW_PROCESS_SCREEN);
+            engine.update();
+            assert(engine.currentStage == Stage::RAZGON && powered());
+        } else {
+            // Команда создана в ожидании, а исполняется уже после запуска.
+            CommandMessage delayed(Cmd::IDENTIFY_TANK, 0);
+            assert(cmd(start) == Reply::SHOW_WATER_TEST);
+            engine.update();
+            if (mode != "water") {
+                cmd(Cmd::DIALOG_YES);
+                engine.update();
+                if (mode == "cool" || mode == "ended") cmd(Cmd::STOP_PROCESS);
+                if (mode == "ended") {
+                    cmd(Cmd::NEXT_STAGE);
+                    engine.update();
+                    assert(!engine.processRunning && !powered());
+                    assert(cmd(Cmd::IDENTIFY_TSAR) == Reply::OK && sm->isCalibrating(SENSOR_TSAR));
+                    out << 1;
+                    return 0;
+                }
+                if (mode == "take") {
+                    cmd(Cmd::NEXT_STAGE);
+                    engine.update();
+                    cmd(Cmd::NEXT_STAGE);
+                    engine.update();
+                    if (rect) engine.changeStage(Stage::TELO);
+                    engine.update();
+                    assert(engine.currentStage == (rect ? Stage::TELO : Stage::OTBOR));
+                }
+            }
+            const auto stage = engine.currentStage;
+            const auto saved = EEPROM.bytes;
+            const auto before = millis();
+            engine.executeQueued(delayed);
+            for (auto action : {Cmd::IDENTIFY_TSA, Cmd::IDENTIFY_TANK, Cmd::IDENTIFY_TSAR, Cmd::IDENTIFY_AQUA})
+                assert(cmd(action) == Reply::ERROR_BUSY);
+            menu.display();
+            menu.handleSetButton();
+            sm->confirmCalibrationSave(SENSOR_TSA);
+            assert(!sm->searchActive() && !state.webCalibStatus && saved == EEPROM.bytes);
+            tick(10000);
+            for (auto channel : {SENSOR_TSA, SENSOR_AQUA, SENSOR_TSAR, SENSOR_TANK}) {
+                assert(sm->isReady(channel) && sm->lastReadingMs(channel) > before);
+            }
+            assert(!state.sensorLoss.active && engine.currentStage == stage);
+            assert(logger.count("search rejected, process active") == 6);
+            if (mode == "alarm") {
+                temp[0] = 95;
+                tick(6000);
+                assert(engine.alarmTSA_Active);
+                assert(cmd(Cmd::IDENTIFY_TSA) == Reply::ERROR_BUSY);
+            }
+            cmd(Cmd::STOP_PROCESS);
+            assert(!powered() && engine.currentStage == Stage::FINISHING_WORK);
+        }
+        out << 1;
+        return 0;
+    }
 
     if (test.rfind("dual.", 0) == 0) {
         // А06. Два независимых канала на общей линии. Часы и показания только стендовые.

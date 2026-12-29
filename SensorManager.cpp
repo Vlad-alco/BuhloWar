@@ -72,6 +72,12 @@ void SensorManager::update() {
         if (sd.isConnected && !dsFresh(checkAt, sd.lastValidRead)) sd.loseReading();
     }
 
+    // А07. Срок проверяет сам контроллер, даже если меню или браузер закрыты.
+    if (searchActive() && (configManager.isProcessRunning() ||
+        (!calibScanPending && checkAt - sensorData[calibScanTarget].calibrationStartTime >= CALIBRATION_TIMEOUT))) {
+        finishSearch(configManager.isProcessRunning() ? "process active" : "timeout");
+    }
+
     // === Этап 6: ожидание завершения асинхронного скана калибровки ===
     // Пока идёт конвертация скана (~800 мс), обычный опрос приостановлен:
     // его requestTemperatures() перезапустил бы нашу конвертацию.
@@ -95,7 +101,10 @@ void SensorManager::update() {
         lastConversionStart = currentTime;
         conversionInProgress = true;
     } else if (currentTime - lastConversionStart >= 800) { 
-        updateSensorData(); 
+        updateSensorData();
+        // Только новый обычный опрос снимает запрет. Готовность каждого
+        // канала (включая три замера после обрыва) проверяется отдельно.
+        awaitSensorPoll = false;
         conversionInProgress = false;
         lastUpdateTime = currentTime;
     }
@@ -152,13 +161,15 @@ void SensorManager::updateSensorData() {
     }
 }
 
-bool SensorManager::startCalibration(SensorIndex index) {
+// Оба интерфейса используют одну шину. Второй запрос не трогает первый.
+bool SensorManager::startCalibration(SensorIndex index, bool fromWeb) {
     if (index >= SENSOR_COUNT) return false;
-    
-    // 1. Сбрасываем состояние
-    sensorData[index].calibrationInProgress = false;
-    calibDeviceCount = 0;
-    
+    if (configManager.isProcessRunning() || searchActive()) {
+        logger.log(configManager.isProcessRunning() ? "LCD: search rejected, process active" :
+                                                      "LCD: search rejected, search active");
+        return false;
+    }
+
     // 2. Этап 6: скан шины теперь НЕ блокирует ядро 1 на ~750 мс.
     // Как было: setWaitForConversion(true) + requestTemperatures()
     // останавливали loop() на время конвертации всех датчиков. Теперь
@@ -166,7 +177,10 @@ bool SensorManager::startCalibration(SensorIndex index) {
     // через 800 мс (finishCalibScan). Счётчик устройств берём из
     // последнего сканирования адресов — он не требует конвертации.
     calibDeviceCount = sensors.getDeviceCount();
-    if (calibDeviceCount == 0) return false;
+    if (calibDeviceCount == 0) {
+        logger.log("DS18B20: search rejected, no devices");
+        return false;
+    }
     if (calibDeviceCount > MAX_CALIBRATION_DEVICES) calibDeviceCount = MAX_CALIBRATION_DEVICES;
 
     // Запускаем конвертацию асинхронно и выходим сразу
@@ -175,6 +189,12 @@ bool SensorManager::startCalibration(SensorIndex index) {
     calibScanRequestTime = millis();
     calibScanPending = true;
     calibScanTarget = index;
+    webSearch = fromWeb;
+    conversionInProgress = false; // Скан заменил обычную конвертацию.
+    awaitSensorPoll = true;
+    const char* names[] = {"TSA", "AQUA", "TSAR", "TANK"};
+    logger.log(String("DS18B20: search ") + names[index] +
+               (fromWeb ? " WEB" : " LCD") + ", polling suspended");
 
     Serial.println("[Calibration] Async bus scan started...");
     Serial.print("Calibration started for slot "); Serial.println(index);
@@ -203,13 +223,12 @@ void SensorManager::finishCalibScan() {
 
 // === НОВЫЙ МЕТОД: Проверка дельты для LCD (без диалогов) ===
 bool SensorManager::checkCalibrationDelta(SensorIndex index, DeviceAddress& foundAddr) {
-    if (index >= SENSOR_COUNT || !sensorData[index].calibrationInProgress) return false;
+    if (index >= SENSOR_COUNT || index != calibScanTarget || !sensorData[index].calibrationInProgress) return false;
 
-    // Таймаут
-    if (millis() - sensorData[index].calibrationStartTime > CALIBRATION_TIMEOUT) {
-        Serial.println("Calibration timeout");
-        sensorData[index].calibrationInProgress = false;
-        calibCheckPending = false;
+    // Не сохранять после истечения срока, в том числе между опросами шины.
+    if (configManager.isProcessRunning() ||
+        millis() - sensorData[index].calibrationStartTime >= CALIBRATION_TIMEOUT) {
+        finishSearch(configManager.isProcessRunning() ? "process active" : "timeout");
         return false;
     }
 
@@ -268,10 +287,12 @@ bool SensorManager::checkCalibrationDelta(SensorIndex index, DeviceAddress& foun
         // Сохраняем сразу в слот
         memcpy(sensorData[index].address, foundAddr, 8);
         sensorData[index].isCalibrated = true;
-        sensorData[index].calibrationInProgress = false;
-        
+        // Данные старого адреса не должны участвовать в фильтре нового.
+        sensorData[index].resetFilter();
+
         // И сохраняем в EEPROM
         saveAddressToConfig(index);
+        finishSearch("found");
         
         Serial.print("FOUND! Slot "); Serial.print(index); 
         Serial.print(" Delta: "); Serial.println(maxDelta);
@@ -287,26 +308,27 @@ bool SensorManager::checkCalibration(SensorIndex index, DeviceAddress& foundAddr
     return checkCalibrationDelta(index, foundAddr);
 }
 
+// Один выход из поиска на любой фазе. Обычный опрос начнёт новую конвертацию.
+void SensorManager::finishSearch(const char* reason) {
+    sensorData[calibScanTarget].calibrationInProgress = false;
+    calibScanPending = false;
+    calibCheckPending = false;
+    calibDeviceCount = 0;
+    webSearch = false;
+    logger.log(String("DS18B20: search ") + reason + ", polling resumed");
+}
+
 void SensorManager::cancelCalibration(SensorIndex index) {
-    if (index < SENSOR_COUNT) {
-        sensorData[index].calibrationInProgress = false;
-        // Этап 6: отменяем и незавершённый скан шины, если он был запущен
-        if (calibScanPending && index == calibScanTarget) {
-            calibScanPending = false;
-            calibCheckPending = false;
-        }
-        calibDeviceCount = 0;
-    }
+    if (isCalibrating(index)) finishSearch("cancelled");
 }
 
 void SensorManager::confirmCalibrationSave(SensorIndex index) {
-    // В новой логике сохранение происходит сразу в checkCalibrationDelta
-    // Оставим этот метод пустым или для совместимости вызовем saveAddressToConfig
-    saveAddressToConfig(index);
+    // Не давать позднему подтверждению вмешаться в другой поиск или процесс.
+    if (!searchActive() && !configManager.isProcessRunning()) saveAddressToConfig(index);
 }
 
 void SensorManager::saveAddressToConfig(SensorIndex index) {
-    if (index >= SENSOR_COUNT || !sensorData[index].isCalibrated) return;
+    if (index >= SENSOR_COUNT || configManager.isProcessRunning() || !sensorData[index].isCalibrated) return;
     
     SystemConfig& cfg = configManager.getConfig();
     uint8_t* targetAddr = nullptr;
@@ -334,7 +356,7 @@ bool SensorManager::isConnected(SensorIndex index) { return (index < SENSOR_COUN
 // === Этап 1: счётчики качества сигнала для /api/status ===
 unsigned long SensorManager::getRejectedTotal(SensorIndex index) { return (index < SENSOR_COUNT) ? sensorData[index].rejectedTotal : 0; }
 bool SensorManager::isReady(SensorIndex index) const {
-    if (index >= SENSOR_COUNT) return false;
+    if (index >= SENSOR_COUNT || awaitSensorPoll) return false;
     const auto& sd = sensorData[index];
     return sd.isCalibrated && sd.isConnected && !sd.recovering && sd.received
         && dsFresh(millis(), sd.lastValidRead);

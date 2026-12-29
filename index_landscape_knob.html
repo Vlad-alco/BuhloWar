@@ -1947,24 +1947,24 @@
             <div class="page-secondary" id="page-sensors">
                 <div class="page-inner">
                     <div class="page-title">Датчики</div>
-                    <p style="font-size:11px;color:#4a5568;margin-bottom:12px;">Нажмите датчик и нагрейте его на 5°C для автоопределения</p>
+                    <p id="sensor-search-note" style="font-size:11px;color:#4a5568;margin-bottom:12px;">Ожидание состояния контроллера…</p>
                     <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;">
-                        <button onclick="startSensorCalib('TSA')" class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;" onmouseover="this.style.borderColor='rgba(255,140,0,0.4)'" onmouseout="this.style.borderColor='rgba(0,240,255,0.12)'">
+                        <button disabled data-sensor-search onclick="startSensorCalib('TSA')" class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;" onmouseover="this.style.borderColor='rgba(255,140,0,0.4)'" onmouseout="this.style.borderColor='rgba(0,240,255,0.12)'">
                             <div style="font-weight:700;color:var(--neon-amber);font-size:13px;">TSA</div>
                             <div style="color:var(--neon-amber);font-size:16px;font-weight:700;margin:6px 0;" id="sensor-tsa-temp">--°C</div>
                             <div style="font-size:10px;color:#4a5568;" id="sensor-tsa-status">--</div>
                         </button>
-                        <button onclick="startSensorCalib('AQUA')" class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;" onmouseover="this.style.borderColor='rgba(0,240,255,0.4)'" onmouseout="this.style.borderColor='rgba(0,240,255,0.12)'">
+                        <button disabled data-sensor-search onclick="startSensorCalib('AQUA')" class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;" onmouseover="this.style.borderColor='rgba(0,240,255,0.4)'" onmouseout="this.style.borderColor='rgba(0,240,255,0.12)'">
                             <div style="font-weight:700;color:var(--neon-blue);font-size:13px;">AQUA</div>
                             <div style="color:var(--neon-blue);font-size:16px;font-weight:700;margin:6px 0;" id="sensor-aqua-temp">--°C</div>
                             <div style="font-size:10px;color:#4a5568;" id="sensor-aqua-status">--</div>
                         </button>
-                        <button onclick="startSensorCalib('TSAR')" class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;" onmouseover="this.style.borderColor='rgba(0,255,136,0.4)'" onmouseout="this.style.borderColor='rgba(0,240,255,0.12)'">
+                        <button disabled data-sensor-search onclick="startSensorCalib('TSAR')" class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;" onmouseover="this.style.borderColor='rgba(0,255,136,0.4)'" onmouseout="this.style.borderColor='rgba(0,240,255,0.12)'">
                             <div style="font-weight:700;color:var(--neon-green);font-size:13px;">TSAR</div>
                             <div style="color:var(--neon-green);font-size:16px;font-weight:700;margin:6px 0;" id="sensor-tsar-temp">--°C</div>
                             <div style="font-size:10px;color:#4a5568;" id="sensor-tsar-status">--</div>
                         </button>
-                        <button onclick="startSensorCalib('TANK')" class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;" onmouseover="this.style.borderColor='rgba(168,85,247,0.4)'" onmouseout="this.style.borderColor='rgba(0,240,255,0.12)'">
+                        <button disabled data-sensor-search onclick="startSensorCalib('TANK')" class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;" onmouseover="this.style.borderColor='rgba(168,85,247,0.4)'" onmouseout="this.style.borderColor='rgba(0,240,255,0.12)'">
                             <div style="font-weight:700;color:var(--neon-purple);font-size:13px;">TANK</div>
                             <div style="color:var(--neon-purple);font-size:16px;font-weight:700;margin:6px 0;" id="sensor-tank-temp">--°C</div>
                             <div style="font-size:10px;color:#4a5568;" id="sensor-tank-status">--</div>
@@ -2809,6 +2809,7 @@
                     return;
                 }
                 sensorPanel(newData);
+                updateSensorSearch(newData);
                 if (newData.process || newData.running) currentData.startPending = false;
                 currentData.outlets=rectOutlets(newData);
                 // Copy all data fields
@@ -3822,7 +3823,26 @@
                 .then(r=>r.text()).then(()=>{pendingCfg=null;showSaveToast();syncData();}).catch(()=>{});
         }
 
-        function startSensorCalib(s){sendCommand('IDENTIFY_'+s);}
+        // Разрешение даёт только принятый снимок контроллера. Температуры видны всегда.
+        function updateSensorSearch(data) {
+            const idle = data.running === false && data.process === 0 &&
+                (data.stage === 'IDLE' || data.stage === 'ENDED');
+            const busy = data.webCalibStatus === 1 || data.sensorSearch === true;
+            currentData.canIdentify = idle && !busy;
+            const allowed = currentData.canIdentify && !currentData.startPending;
+            for (const button of document.querySelectorAll('[data-sensor-search]')) {
+                button.disabled = !allowed;
+                button.style.cursor = allowed ? 'pointer' : 'default';
+            }
+            const note = document.getElementById('sensor-search-note');
+            if (note) note.textContent = busy ? 'Уже идёт поиск датчика.' :
+                allowed ? 'Для определения выберите датчик и нагрейте его более чем на 5 °C.' :
+                'Только просмотр. Поиск и переназначение доступны после завершения процесса.';
+        }
+        function startSensorCalib(sensor) {
+            if (!currentData.canIdentify || currentData.startPending || currentData.process) return;
+            return sendCommand('IDENTIFY_' + sensor);
+        }
 
         function formatTime(s){const h=Math.floor(s/3600);const m=Math.floor((s%3600)/60);const sec=s%60;return h>0?h.toString().padStart(2,'0')+':'+m.toString().padStart(2,'0')+':'+sec.toString().padStart(2,'0'):m.toString().padStart(2,'0')+':'+sec.toString().padStart(2,'0');}
 

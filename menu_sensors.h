@@ -90,18 +90,26 @@ public:
     
     SensorManager* sm = SensorManager::getInstance();
     
+    // Сами температуры остаются видимыми. Не запускаем поиск параллельно с процессом.
     // Запускаем калибровку для выбранного датчика
     calibItemIndex = selectedItem;
     if (sm->startCalibration((SensorIndex)calibItemIndex)) {
         isCalibrating = true;
         display(); // Сразу обновим экран, чтобы появилось "heat up"
+    } else {
+        calibItemIndex = -1;
+        lcd->setCursor(6, selectedItem);
+        if (config->isProcessRunning()) lcd->print("PROCESS ACTIVE");
+        else if (sm->searchActive()) lcd->print("SEARCH ACTIVE ");
+        else lcd->print("NO DEVICES    ");
     }
   }
   
   void handleBackButton() {
     if (isCalibrating) {
         // Отмена калибровки
-        SensorManager::getInstance()->cancelCalibration((SensorIndex)calibItemIndex);
+        auto* sm = SensorManager::getInstance();
+        if (!sm->searchFromWeb()) sm->cancelCalibration((SensorIndex)calibItemIndex);
         isCalibrating = false;
         calibItemIndex = -1;
         display();
@@ -124,6 +132,12 @@ public:
           SensorManager* sm = SensorManager::getInstance();
           DeviceAddress foundAddr;
           
+          if (sm->searchFromWeb() || config->isProcessRunning()) {
+              isCalibrating = false;
+              calibItemIndex = -1;
+              display();
+              return;
+          }
           if (sm->checkCalibrationDelta((SensorIndex)calibItemIndex, foundAddr)) {
               // НАЙДЕН! checkCalibrationDelta уже сохранил адрес
               isCalibrating = false;
@@ -136,9 +150,7 @@ public:
               // Показываем NOT FOUND на время (можно добавить состояние, но проще просто обновить экран)
               lcd->setCursor(8, selectedItem); // Позиция после имени
               lcd->print("NOT FND "); 
-              delay(1500); // Ждем полторы секунды
-              calibItemIndex = -1;
-              display();
+              calibItemIndex = -1; // Следующее обновление вернёт температуры без задержки loop.
           }
       } 
       else if (*appState == STATE_SENSORS_MENU) {

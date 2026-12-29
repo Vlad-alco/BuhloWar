@@ -703,24 +703,24 @@
                         <h2 class="text-xl font-bold">Датчики</h2>
                     </div>
                     <div class="bg-gray-800 rounded-lg p-4 border border-gray-700 text-sm text-gray-400">
-                        <p class="mb-4 text-xs">Нажмите датчик и нагрейте его на 5°C — система определит автоматически.</p>
+                        <p id="sensor-search-note" class="mb-4 text-xs">Ожидание состояния контроллера…</p>
                         <div class="grid grid-cols-2 gap-3">
-                            <button onclick="startSensorCalib('TSA')" class="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg text-center border border-gray-600">
+                            <button disabled data-sensor-search onclick="startSensorCalib('TSA')" class="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg text-center border border-gray-600">
                                 <div class="text-white font-bold">TSA</div>
                                 <div id="sensor-tsa-temp" class="text-cyan-400 text-xs mt-1">--°C</div>
                                 <div id="sensor-tsa-status" class="text-gray-500 text-xs">--</div>
                             </button>
-                            <button onclick="startSensorCalib('AQUA')" class="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg text-center border border-gray-600">
+                            <button disabled data-sensor-search onclick="startSensorCalib('AQUA')" class="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg text-center border border-gray-600">
                                 <div class="text-white font-bold">AQUA</div>
                                 <div id="sensor-aqua-temp" class="text-cyan-400 text-xs mt-1">--°C</div>
                                 <div id="sensor-aqua-status" class="text-gray-500 text-xs">--</div>
                             </button>
-                            <button onclick="startSensorCalib('TSAR')" class="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg text-center border border-gray-600">
+                            <button disabled data-sensor-search onclick="startSensorCalib('TSAR')" class="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg text-center border border-gray-600">
                                 <div class="text-white font-bold">TSAR</div>
                                 <div id="sensor-tsar-temp" class="text-cyan-400 text-xs mt-1">--°C</div>
                                 <div id="sensor-tsar-status" class="text-gray-500 text-xs">--</div>
                             </button>
-                            <button onclick="startSensorCalib('TANK')" class="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg text-center border border-gray-600">
+                            <button disabled data-sensor-search onclick="startSensorCalib('TANK')" class="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg text-center border border-gray-600">
                                 <div class="text-white font-bold">TANK</div>
                                 <div id="sensor-tank-temp" class="text-cyan-400 text-xs mt-1">--°C</div>
                                 <div id="sensor-tank-status" class="text-gray-500 text-xs">--</div>
@@ -1204,6 +1204,7 @@
                     return;
                 }
                 sensorPanel(newData);
+                updateSensorSearch(newData);
                 if (newData.process || newData.running) currentData.startPending = false;
                 currentData.tsa = newData.tsa;
                 currentData.tsar = newData.tsar;
@@ -2309,7 +2310,26 @@
               });
         }
 
-        function startSensorCalib(sensor) { sendCommand('IDENTIFY_' + sensor); }
+        // Разрешение даёт только принятый снимок контроллера. Температуры видны всегда.
+        function updateSensorSearch(data) {
+            const idle = data.running === false && data.process === 0 &&
+                (data.stage === 'IDLE' || data.stage === 'ENDED');
+            const busy = data.webCalibStatus === 1 || data.sensorSearch === true;
+            currentData.canIdentify = idle && !busy;
+            const allowed = currentData.canIdentify && !currentData.startPending;
+            for (const button of document.querySelectorAll('[data-sensor-search]')) {
+                button.disabled = !allowed;
+                button.style.cursor = allowed ? 'pointer' : 'default';
+            }
+            const note = document.getElementById('sensor-search-note');
+            if (note) note.textContent = busy ? 'Уже идёт поиск датчика.' :
+                allowed ? 'Для определения выберите датчик и нагрейте его более чем на 5 °C.' :
+                'Только просмотр. Поиск и переназначение доступны после завершения процесса.';
+        }
+        function startSensorCalib(sensor) {
+            if (!currentData.canIdentify || currentData.startPending || currentData.process) return;
+            return sendCommand('IDENTIFY_' + sensor);
+        }
         function confirmSensorCalib(save) { sendCommand(save ? 'DIALOG_YES' : 'DIALOG_NO'); closeDialogPanel(); }
         function cancelSensorCalib() { closeDialogPanel(); }
         function dismissCalibError() { sendCommand('DIALOG_NO'); closeDialogPanel(); }

@@ -121,6 +121,7 @@ struct SystemStatus {
     SensorLossState sensorLoss;
     String sensorErrorMsg = "";        // Список датчиков с проблемой, например "TSA TANK"
         // === Статус калибровки датчиков (для Web) ===
+    bool sensorSearch = false;   // Единый поиск с корпуса или веба
     int webCalibStatus = 0;      // 0=IDLE, 1=ПОИСК, 2=НАЙДЕН, 3=ОШИБКА
     String webCalibSensorName = ""; // Имя датчика
 

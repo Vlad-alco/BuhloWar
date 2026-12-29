@@ -22,7 +22,7 @@ async function probe(file, landscape) {
     const html = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
     // Синтаксис проверяем для целых встроенных скриптов, затем исполняем выбранные функции.
     for (const script of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)) new vm.Script(script[1]);
-    const functions = ['sensorPanel','acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'checkSafetyAlarm', 'formatTime'];
+    const functions = ['updateSensorSearch','startSensorCalib','sensorPanel','acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'checkSafetyAlarm', 'formatTime'];
     if (landscape) functions.push('rectOutlets','drawRectOutlets');
     const monitor = source(html, landscape ? 'updateMonitoringHUD' : 'updateMonitoringPage');
     const controls = landscape
@@ -75,6 +75,41 @@ async function probe(file, landscape) {
         const tag = nodes['mon-sys-status'];
         const label = landscape ? tag.firstChild.nodeValue : tag.textContent;
         return [label, nodes['mon-counter'].textContent, calls].join('/');
+    }
+
+    if (process.argv[2] === 'search') {
+        assert.equal((html.match(/<button disabled data-sensor-search/g)||[]).length, 4);
+        const buttons = Array.from({length:4}, () => ({style:{}}));
+        ctx.document.querySelectorAll = sel => sel === '[data-sensor-search]' ? buttons : [];
+        nodes['sensor-search-note'] = {};
+        const sent = [];
+        ctx.sendCommand = cmd => sent.push(cmd);
+        ctx.startSensorCalib('TSA');
+        for (const remote of [false, true]) {
+            for (const process of [1,2]) {
+                for (const stage of ['WATER_TEST','RAZGON','FINISHING_WORK']) {
+                    await read(remote,0,21,24,0,{process,stage,running:true});
+                    assert.ok(buttons.every(b => b.disabled));
+                    assert.match(nodes['sensor-search-note'].textContent,/Только просмотр/);
+                    ctx.startSensorCalib('TANK');
+                }
+            }
+        }
+        const idle = {process:0,stage:'IDLE',running:false};
+        await read(false,0,21,24,0,{...idle,sensorSearch:true});
+        assert.ok(buttons.every(b=>b.disabled));
+        ctx.startSensorCalib('AQUA');
+        assert.deepEqual(sent,[]);
+        for (const stage of ['IDLE','ENDED']) {
+            await read(false,0,21,24,0,{...idle,stage});
+            assert.ok(buttons.every(b=>!b.disabled));
+            ctx.startSensorCalib('TSAR');
+            ctx.currentData.startPending = true;
+            ctx.startSensorCalib('TSA');
+            ctx.currentData.startPending = false;
+        }
+        assert.deepEqual(sent,['IDENTIFY_TSAR','IDENTIFY_TSAR']);
+        return 'ok';
     }
 
     if (process.argv[2] === 'sensor') {

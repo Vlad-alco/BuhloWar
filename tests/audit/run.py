@@ -219,7 +219,10 @@ CASES = [
     ("A06", "loss", BOTH, "1", None),
     ("A06", "pair", BOTH, "1/1", None),
     ("A06", "recover", BOTH, "1/1", None),
-    ("A07", "scan", BOTH, "0", "1"),
+    *[("A07", "identify." + mode, BOTH, "1", None)
+      for mode in ("pending", "active", "timeout", "lcd", "abandoned", "lost", "found",
+                   "water", "heat", "take", "cool", "ended", "alarm")],
+    ("A07", "scan", BOTH, "0", None),
     ("A08", "noRise", ONCE, "0/9/9", None),
     ("A08", "badScan", ONCE, "0/9/9", "1/1/1"),
     ("A08", "webSave", ONCE, "1/9/9", "1/1/1"),
@@ -705,6 +708,11 @@ def main():
         checks = list(native_checks(Path(folder), groups, frames))
         if groups.intersection({"A34", "A35"}):
             checks.extend(diagnostics_checks(Path(folder), groups))
+        if "A07" in groups:
+            import json
+            pages = json.loads(execute(["node", str(HERE / "web.cjs"), "search"], ROOT))
+            for page in ("index.html", "index_landscape_knob.html"):
+                checks.append(("A07", page + ".search", pages[page], "ok", None))
         if "A06" in groups:
             import json
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "sensor"], ROOT))

@@ -110,6 +110,9 @@ private:
     unsigned long calibCheckRequestTime = 0;  // millis() запроса конвертации дельты
     // =====================================================================
     void finishCalibScan();
+    void finishSearch(const char* reason);
+    bool webSearch = false; // Владелец нужен, чтобы LCD не отменил чужой поиск.
+    bool awaitSensorPoll = false; // Не запускать процесс по данным до поиска.
     
     void updateSensorData();
     float applySignalGuards(int index, float rawTemp);
@@ -149,7 +152,10 @@ public:
     bool checkCalibrationDelta(SensorIndex index, DeviceAddress& foundAddr);
     // ===================
     
-    bool startCalibration(SensorIndex index);
+    bool startCalibration(SensorIndex index, bool fromWeb = false);
+    bool searchActive() const { return calibScanPending || sensorData[calibScanTarget].calibrationInProgress; }
+    bool waitingForPoll() const { return awaitSensorPoll; }
+    bool searchFromWeb() const { return searchActive() && webSearch; }
     bool checkCalibration(SensorIndex index, DeviceAddress& foundAddr); // Оставим для Web
     void cancelCalibration(SensorIndex index);
     void confirmCalibrationSave(SensorIndex index);
