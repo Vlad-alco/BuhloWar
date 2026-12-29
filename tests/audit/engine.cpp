@@ -639,6 +639,139 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if (test.rfind("after.", 0) == 0) {
+        // Входим в ТЕЛО через штатное подтверждение и сохраняем исходную пару опор.
+        const string mode = test.substr(test.find_last_of('.') + 1);
+        const bool shpora = test.find(".shpora.") != string::npos;
+        cfg.bodyValveNC = test.find(".no.") == string::npos;
+        cfg.cycleLim = shpora ? 1 : 3;
+        cfg.teloRefDelayMin = 0;
+        cfg.speedBodyCorr = 100;
+        cfg.valve_body_capacity = 290;
+        cfg.headsManualMl = 100;
+        cfg.speedGolovyBase = 50;
+        cfg.headsTypeKSS = false;
+        cfg.useHeadValve = true;
+        cfg.valve_head_capacity = 220;
+        cfg.delta = .06f;
+        cfg.histeresis = .24f;
+        cfg.shporaStabMs = 60000;
+        // 500 / 1,13 ниже 450. При залёте проверка минимума не должна скрыть причину.
+        if (mode == "minimum") cfg.minBodySpeed = 450;
+        outputs.begin(cfg.bodyValveNC);
+        cmd(Cmd::START_RECT);
+        engine.update();
+        cmd(Cmd::DIALOG_YES);
+        engine.update();
+        engine.changeStage(Stage::GOLOVY);
+        tick(1000);
+        cmd(Cmd::NEXT_STAGE);
+        cmd(Cmd::DIALOG_YES);
+        engine.update();
+        assert(engine.currentStage == Stage::TELO && engine.teloRefCaptured && engine.teloBmeReferenceCaptured);
+        const float ref = engine.rtsarM, pressure = engine.adPressM;
+        const auto& loss = state.sensorLoss;
+        auto taking = [&]() {
+            return cfg.bodyValveNC ? outputs.isBodyValveCycling() : outputs.isBodyValveOpen();
+        };
+        auto unchanged = [&]() {
+            assert(engine.rtsarM == ref && engine.adPressM == pressure);
+            assert(engine.teloRefCaptured && engine.teloBmeReferenceCaptured);
+            assert(logger.count("TELO: Reference captured") == 1);
+        };
+        // К моменту восстановления минимальный интервал между снижениями истёк.
+        tick(60000);
+        assert(taking() && !engine.shporaReductionCount);
+        const float before = engine.bodyVolDone;
+        if (mode == "stale") {
+            data.tsar.value = ref + 1;
+            data.tsar.readAt = millis() - 4001;
+            engine.update();
+            assert(loss.active & SensorLossState::TSAR);
+            assert(taking() && engine.currentStage == Stage::TELO && !engine.shporaReductionCount);
+            unchanged();
+            out << 1;
+            return 0;
+        }
+        temp[2] = -127;
+        if (mode == "pair") temp[3] = -127;
+        tick(3000);
+        const int id = loss.questionId;
+        assert(id && (loss.active & SensorLossState::TSAR));
+        assert(engine.currentStage == Stage::TELO && taking() && !state.isPaused);
+        assert(engine.bodyVolDone > before && !engine.counter && !engine.shporaReductionCount);
+        unchanged();
+        if (mode == "stop" || mode == "finish" || mode == "next" || mode == "alarm") {
+            if (mode == "stop") cmd(Cmd::STOP_PROCESS);
+            else if (mode == "finish") engine.handleCommand(Cmd::SENSOR_FINISH, id);
+            else if (mode == "next") cmd(Cmd::NEXT_STAGE);
+            else {
+                data.tsa.value = 95;
+                engine.update();
+                assert(engine.alarmTSA_Active);
+                clockms = engine.alarmStartTime + cfg.emergencyTime * 60000UL;
+                data.tsa.readAt = millis();
+                engine.update();
+            }
+            assert(engine.currentStage == Stage::FINISHING_WORK && !powered() && !taking());
+            assert(!outputs.isHeadValveCycling() && !loss.pending);
+            assert(!logger.count("HYSTERESIS BREACH") && !logger.count("Delta breach"));
+            out << 1;
+            return 0;
+        }
+        if (mode != "wait") {
+            assert(engine.handleCommand(Cmd::SENSOR_CONTINUE, id) == EngineResponse::OK);
+            assert(!loss.pending && (loss.active & SensorLossState::TSAR));
+        }
+        // Сильное превышение, только DELTA или возврат ниже обоих порогов.
+        const bool high = mode == "high" || mode == "priority" || mode == "minimum";
+        temp[2] = ref + (high ? 1.f : mode == "delta" || mode == "first" ? .125f : -.125f);
+        tick(4000);
+        assert(!data.isTsarValid() && taking() && engine.currentStage == Stage::TELO);
+        assert(!engine.shporaReductionCount && !engine.counter);
+        unchanged();
+        tick(2010);
+        assert(data.isTsarValid() && !(loss.active & SensorLossState::TSAR));
+        unchanged();
+        assert(logger.count("восстановлен 3/3") == 1 && logger.count("длительность мс=") == 1);
+        assert(logger.count("потеря:") == (mode == "pair" ? 2 : 1));
+        if (mode == "pair") assert(loss.active == SensorLossState::TANK);
+        if (mode == "wait") assert(loss.questionId == id && loss.pending == SensorLossState::TSAR);
+        if (mode == "minimum") {
+            assert(engine.currentStage == Stage::FINISHING_WORK && !powered() && !taking());
+            out << logger.count("HYSTERESIS BREACH") << "/" << logger.count("Next reduction would drop");
+            return 0;
+        }
+        if (high) {
+            assert(engine.currentStage == (shpora ? Stage::FINISHING_WORK : Stage::NASEBYA));
+            assert(!taking() && !outputs.isHeadValveCycling() && logger.count("HYSTERESIS BREACH") == 1);
+            if (shpora) assert(!powered());
+            else assert(engine.counter == 1);
+        } else {
+            assert(engine.currentStage == Stage::TELO && taking() && !engine.counter);
+            if (mode == "delta") {
+                tick(2000); // Второе свежее подтверждение после восстановления.
+                assert(engine.shporaReductionCount == (shpora ? 1 : 0));
+            } else if (mode != "first") assert(!engine.shporaReductionCount);
+        }
+        if (mode == "repeat") {
+            temp[2] = -127;
+            tick(3000);
+            assert(loss.questionId && loss.questionId != id && taking());
+            assert(engine.handleCommand(Cmd::SENSOR_FINISH, id) == EngineResponse::ERROR_INVALID_STATE);
+            temp[2] = ref;
+            tick(7000);
+            assert(data.isTsarValid() && engine.currentStage == Stage::TELO);
+            assert(logger.count("потеря:") == 2 && logger.count("восстановлен 3/3") == 2);
+            assert(logger.count("длительность мс=") == 2);
+            unchanged();
+        }
+        if (mode == "first" || mode == "priority") {
+            out << engine.shporaReductionCount << "/" << logger.count("Delta breach");
+        } else out << 1;
+        return 0;
+    }
+
     if (test.rfind("ref.", 0) == 0) {
         // Один и тот же отказ на трёх штатных конфигурациях отбора.
         const auto mode = test.substr(test.find_last_of('.') + 1);

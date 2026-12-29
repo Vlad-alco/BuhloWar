@@ -153,6 +153,13 @@ CASES = [
     ("A04", "full", ONCE, "0/4xx-5xx", None),
     ("A05", "two", ONCE, "2", None),
     ("A05", "hold", ONCE, "1", None),
+    *[("A06", f"after.{valve}.{mode}", RECT, "1", None)
+      for valve in ("nc", "no", "shpora")
+      for mode in ("repeat", "wait", "pair", "stale", "delta", "high", "stop", "finish", "next", "alarm")],
+    # Независимые критерии при выходе из отказа: HISTER раньше DELTA и два новых замера.
+    ("A17", "after.shpora.priority", RECT, "0/0", "1/1"),
+    ("A17", "after.shpora.minimum", RECT, "1/0", "0/1"),
+    ("A26", "after.shpora.first", RECT, "0/0", "1/1"),
     *[("A06", f"ref.{valve}.{mode}", RECT, "1", None)
       for valve in ("nc", "no", "shpora")
       for mode in ("brief", "deadline", "stale", "stopAt", "alarmAt", "wait", "continue", "repeat", "pair", "finish", "stop", "alarm")],
