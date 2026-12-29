@@ -51,7 +51,7 @@ void ProcessEngine::handleUiSet() {
     
     else if (currentStage == Stage::WATER_TEST) handleCommand(UiCommand::DIALOG_YES);
     else if (currentStage == Stage::REPLACEMENT) handleCommand(UiCommand::DIALOG_YES);
-    else if (currentStage == Stage::GOLOVY_OK) handleCommand(UiCommand::DIALOG_YES);
+    else if (currentStage == Stage::GOLOVY_OK) confirmHeads("SET");
     // =====================
 }
 void ProcessEngine::handleUiBack() {
@@ -734,6 +734,12 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
         else if (currentStage == Stage::RAZGON || currentStage == Stage::WAITING ||
                  currentStage == Stage::OTBOR  || currentStage == Stage::BAKSTOP  ||
                  currentStage == Stage::NASEBYA || currentStage == Stage::FINISHING_WORK) {
+            // При повторной стабилизации не оставляем команду до восстановления.
+            if (currentStage == Stage::NASEBYA && counter > 0 && !sensorAdapter->getData().isTsarValid()) {
+                skipStageRequested = false;
+                logger.log("NEXT_STAGE: NASEBYA -> TELO blocked: TSAR unavailable, stay NASEBYA");
+                return EngineResponse::ERROR_INVALID_STATE;
+            }
             skipStageRequested = true;
             logger.log(String("CMD: NEXT_STAGE (manual skip) at ") + getStageName(currentStage));
             return EngineResponse::SHOW_PROCESS_SCREEN;
@@ -754,7 +760,7 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
         }
         else if (currentStage == Stage::GOLOVY_OK) {
             // Эквивалент штатного подтверждения «ДА» в диалоге GOLOVY_OK
-            return handleCommand(UiCommand::DIALOG_YES);
+            return confirmHeads("NEXT_STAGE");
         }
     }
     // ================================================================
@@ -768,15 +774,7 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
 
     if (currentStage == Stage::GOLOVY_OK) {
         if (command == UiCommand::DIALOG_YES) {
-            Serial.println("[Process] GOLOVY OK -> TELO");
-            const SensorData& data = sensorAdapter->getData();
-            logger.log("CMD: GOLOVY OK -> TELO. TSAR: " + String(data.tsar.value, 1) + "C"
-                     + "  confirmed by operator");
-            outputManager->stopValveCycling(); 
-            outputManager->closeHeadValve();
-            outputManager->closeBodyValve();
-            changeStage(Stage::TELO);
-            return EngineResponse::SHOW_PROCESS_SCREEN;
+            return confirmHeads("DIALOG_YES");
         }
     }
 
@@ -1372,6 +1370,15 @@ void ProcessEngine::handleNasebya() {
     // === Сессия 20: || skipStageRequested — ручной переход «ДАЛЕЕ»: форс завершения стабилизации ===
     if (currentStatus.stageTimeSec >= targetSeconds || skipStageRequested) {
         const SensorData& data = sensorAdapter->getData();
+        // Повторяем проверку в момент исполнения, до сообщения об успехе.
+        if (counter > 0 && !data.isTsarValid()) {
+            if (!returnBlocked || skipStageRequested)
+                logger.log(String(skipStageRequested ? "NEXT_STAGE" : "AUTO") +
+                           ": NASEBYA -> TELO blocked: TSAR unavailable, stay NASEBYA");
+            skipStageRequested = false;
+            returnBlocked = true;
+            return;
+        }
         Serial.println("[Process] NASEBYA complete.");
         logger.log("[Process] NASEBYA complete. TSAR: " + String(data.tsar.value, 1) + "C");
 
@@ -1406,8 +1413,8 @@ void ProcessEngine::handleNasebya() {
                 if (skipStageRequested && data.tsar.value >= threshold) {
                     logger.log("NASEBYA: return to TELO forced by operator (TSAR " + String(data.tsar.value, 2) + "C still above threshold " + String(threshold, 2) + "C)");
                 }
-                Serial.println("[Process] TSAR normalized. Resuming TELO.");
-                logger.log("TSAR normalized. Resuming TELO.");
+                // Принудительный переход при высокой температуре не означает нормализацию.
+                if (data.tsar.value < threshold) logger.log("TSAR normalized. Resuming TELO.");
                 // Сброс таймера расчёта объёма: без этого первый dt_h
                 // после NASEBYA охватит всё время "на себя" (клапан был закрыт),
                 // и фантомный объём (скорость × время_NASEBYA) прибавится к bodyVolDone
@@ -1465,17 +1472,23 @@ void ProcessEngine::calcValveTiming(float targetSpeed, float capacity, int& open
     if (closeMs < 100) closeMs = 100;
 }
 
-void ProcessEngine::handleGolovy() {
-    currentStatus.stageName = "GOLOVY";
+void ProcessEngine::countHeads() {
     SystemConfig& cfg = configManager->getConfig();
-
     // === Расчет накопленного объема голов (Вариант A) ===
-    // Скорость рассчитывается по реальному расходу клапана с учётом duty cycle
+    // Расчётный объём по режиму отбора. Измерителя фактического потока нет.
     unsigned long now = millis();  // Этап 2.1: объёмы интегрируются в сим-времени
     float dt_h = (float)(now - lastVolCalcTime) / 3600000.0f;
     lastVolCalcTime = now;
 
-    // Расчёт реальной скорости отбора
+    // Закрытый промежуток импульсного цикла уже учтён в средней скорости.
+    // При полной остановке обоих каналов не начисляем объём и не копим время.
+    if (currentStage == Stage::GOLOVY_OK && (processPaused ||
+        (!outputManager->isHeadValveCycling() && !outputManager->isBodyValveCycling() &&
+         !outputManager->isHeadValveOpen() && !outputManager->isBodyValveOpen()))) {
+        currentStatus.headsSpeed = 0;
+        return;
+    }
+    // Расчёт скорости отбора
     float accumSpeed = 0.0f;
     float corrFactor = cfg.speedHeadCorr / 100.0f;  // Коррекция скорости голов (0-200%)
     
@@ -1513,6 +1526,13 @@ void ProcessEngine::handleGolovy() {
     currentStatus.headsVolDone = headsVolDone;
     currentStatus.headsVolSub = headsVolSub;  // Добавлено: объём для подэтапа
     currentStatus.headsSpeed = accumSpeed;        // Реальная скорость по capacity клапана
+}
+
+void ProcessEngine::handleGolovy() {
+    currentStatus.stageName = "GOLOVY";
+    SystemConfig& cfg = configManager->getConfig();
+
+    countHeads();
     currentStatus.headsSpeedCalc = speedGolovy;   // Расчётная скорость для времени этапа
     currentStatus.bodySpeed = 0.0f;
     // ==============================================
@@ -1566,7 +1586,27 @@ void ProcessEngine::handleGolovy() {
     }
 }
 
+EngineResponse ProcessEngine::confirmHeads(const char* source) {
+    // Старое число, ошибка чтения или незавершённая серия восстановления запрещают вход.
+    if (!sensorAdapter->getData().isTsarValid()) {
+        logger.log(String(source) + ": GOLOVY_OK -> TELO blocked: TSAR unavailable, stay GOLOVY_OK");
+        return EngineResponse::ERROR_INVALID_STATE;
+    }
+    countHeads(); // Последний интервал до команды не относится к объёму тела.
+    currentGolovyStage = GolovyStage::IDLE;
+    Serial.println("[Process] GOLOVY OK -> TELO");
+    const SensorData& data = sensorAdapter->getData();
+    logger.log(String(source) + ": GOLOVY OK -> TELO. TSAR: " + String(data.tsar.value, 1) + "C"
+             + "  confirmed by operator");
+    outputManager->stopValveCycling();
+    outputManager->closeHeadValve();
+    outputManager->closeBodyValve();
+    changeStage(Stage::TELO);
+    return EngineResponse::SHOW_PROCESS_SCREEN;
+}
+
 void ProcessEngine::handleGolovyOk() {
+    countHeads();
     currentStatus.stageName = "GOLOVY_OK";  // Исправлено: было "GOLOVY OK?" (с пробелом)
     outputManager->openWaterValve();
 }
@@ -1792,7 +1832,8 @@ void ProcessEngine::startKssAkaTelo(SystemConfig& cfg) {
 }
 
 void ProcessEngine::finishGolovyStage() {
-    currentGolovyStage = GolovyStage::IDLE; 
+    // Сохраняем подэтап для расчёта доотбора до фактической остановки клапана.
+    countHeads();
     Serial.println("[Process] -> GOLOVY OK?");
     
     // Клапан (голова или тело) ПРОДОЛЖАЕТ работать в том же режиме до подтверждения
@@ -2283,6 +2324,8 @@ void ProcessEngine::writeCsvRow() {
 void ProcessEngine::changeStage(Stage newStage) {
     const bool finishing = newStage == Stage::FINISHING_WORK;
     if (finishing) {
+        // Учесть последний интервал до закрытия клапанов при СТОП или защите.
+        if (currentStage == Stage::GOLOVY_OK && processRunning) countHeads();
         // Единый вход для ручного СТОП, тревоги и штатного окончания.
         if (!processRunning || currentStage == Stage::FINISHING_WORK) return;
         outputManager->switchToCooling();
@@ -2293,6 +2336,7 @@ void ProcessEngine::changeStage(Stage newStage) {
     // СТОП, штатный финиш и отмена проверки воды закрывают вопрос этого запуска.
     if (finishing || newStage == Stage::IDLE)
         currentStatus.sensorLoss = SensorLossState{};
+    returnBlocked = false;
     previousStage = currentStage;
     currentStage = newStage;
     stageStartTime = millis();  // Этап 2.1: таймер этапа в сим-времени
@@ -2437,8 +2481,8 @@ void ProcessEngine::updateDisplayData() {
     else if (activeProcess == PROCESS_RECT) {
         if (currentStage == Stage::GOLOVY_OK) {
             currentStatus.line0 = " GOLOVY OK?";
-            currentStatus.line1 = "> YES";
-            currentStatus.line2 = "";
+            currentStatus.line1 = data.isTsarValid() ? "> YES" : "TSAR: TELO BLOCKED";
+            currentStatus.line2 = String("HEADS ~") + String(headsVolDone, 1) + " ml";
             currentStatus.line3 = "";
         } else {
             const char* methodStr = "ST"; 

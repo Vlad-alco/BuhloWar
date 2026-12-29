@@ -153,6 +153,9 @@ CASES = [
     ("A04", "full", ONCE, "0/4xx-5xx", None),
     ("A05", "two", ONCE, "2", None),
     ("A05", "hold", ONCE, "1", None),
+    *[("A06", "entry." + mode, RECT, "1", None)
+      for mode in ("zero", "delay", "closed", "alarm", "spit", "kss", "aka", "shared", "yes", "set", "next", "one", "early", "stop", "pair", "auto", "force", "race")],
+    *[("A06", "entry." + mode, BOTH, "1", None) for mode in ("waiting", "manual", "valid")],
     ("A06", "sensorLcd", BOTH, "1", None),
     ("A06", "sensorKeys", BOTH, "1", None),
     ("A06", "sensorScreenChange", BOTH, "1", None),

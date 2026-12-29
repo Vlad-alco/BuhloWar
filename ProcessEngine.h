@@ -243,6 +243,9 @@ private:
     void handleNasebya();
     void handleRectProcess(); 
     void handleGolovyOk();
+    void countHeads(); // Только расчёт, без запуска следующего подэтапа.
+    EngineResponse confirmHeads(const char* source);
+    bool returnBlocked = false; // Одно сообщение за непрерывное ожидание TSAR.
     void handleFinishingWork();
     
     void updateDisplayData();

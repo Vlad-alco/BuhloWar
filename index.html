@@ -1926,8 +1926,13 @@
             } else if (stage === 'GOLOVY_OK') { 
                 dPanel.style.display = 'flex';
                 document.getElementById('dialog-title').textContent = 'ГОЛОВЫ';
-                document.getElementById('dialog-text').textContent = 'Головы отобраны. Перейти к телу?';
-                document.getElementById('dialog-buttons').innerHTML = '<button onclick="sendDialog(\'DIALOG_YES\')" class="bg-green-600 hover:bg-green-700 text-white px-8 py-3 rounded-lg font-bold">ДА</button>';
+                // Бит TSAR остаётся активным и после ответа «Продолжить».
+                const blocked = !!(currentData.sensorLoss && (currentData.sensorLoss.active & 4));
+                const volume = Math.round(currentData.headsVolDone || 0);
+                document.getElementById('dialog-text').textContent =
+                    'Доотбор голов продолжается. Расчётно ' + volume + ' мл. ' +
+                    (blocked ? 'Нет достоверного TSAR. Переход к телу заблокирован.' : 'Перейти к телу?');
+                document.getElementById('dialog-buttons').innerHTML = blocked ? '' : '<button onclick="sendDialog(\'DIALOG_YES\')" class="bg-green-600 hover:bg-green-700 text-white px-8 py-3 rounded-lg font-bold">ДА</button>';
             } 
              else if (stage === 'SET_PW_AS' && !userClosedSetPwAs) { 
                 dPanel.style.display = 'flex';

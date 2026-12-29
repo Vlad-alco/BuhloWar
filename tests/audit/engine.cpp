@@ -97,6 +97,8 @@ static void timerProbe(const string& scenario) {
         const auto instant = start + seconds * 1000UL;
         assert(instant >= clockms);
         clockms = instant;
+        // Штатный возврат при исправном датчике. Просрочка проверяется в entry.auto.
+        sensors.currentData.tsar.readAt = millis();
         for (int i = 0; i < 3; ++i) engine.update();
         SystemStatus frame;
         engine.getStatusCopy(frame);
@@ -636,6 +638,142 @@ int main(int argc, char** argv) {
     auto cmd = [](Cmd c) { return engine.handleCommand(c, 0); };
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
+
+    if (test.rfind("entry.", 0) == 0) {
+        const string mode = test.substr(6);
+        cfg.teloRefDelayMin = 0;
+        cfg.reklapTime = 3;
+        cfg.useHeadValve = true;
+        cfg.valve_head_capacity = 120;
+        cfg.headsManualMl = 1;
+        cfg.speedGolovyBase = 360;
+        cfg.speedHeadCorr = 100;
+        cfg.headsTypeKSS = false;
+        cmd(rect ? Cmd::START_RECT : Cmd::START_DIST);
+        engine.update();
+        cmd(Cmd::DIALOG_YES);
+        engine.update();
+        if (mode == "delay" || mode == "zero") {
+            cfg.teloRefDelayMin = mode == "delay" ? 1 : 0;
+            engine.changeStage(Stage::GOLOVY_OK);
+            cmd(Cmd::DIALOG_YES);
+            if (mode == "delay") { engine.update(); clockms += 60000; }
+            data.tsar.status = SensorStatus::OFF;
+            engine.update();
+            assert(!engine.teloRefCaptured && !engine.teloBmeReferenceCaptured);
+            assert(!logger.count("TELO: Reference captured"));
+        } else if (mode == "closed" || mode == "alarm") {
+            engine.changeStage(Stage::GOLOVY);
+            tick(11000);
+            assert(engine.currentStage == Stage::GOLOVY_OK);
+            if (mode == "closed") {
+                outputs.stopValveCycling();
+                outputs.closeHeadValve();
+                outputs.closeBodyValve();
+                const auto before = engine.headsVolDone;
+                tick(10000);
+                assert(engine.headsVolDone == before);
+                outputs.startHeadValveCycling(100, 1900);
+                tick(1000);
+                assert(fabs(engine.headsVolDone - before - .1) < .002);
+            } else {
+                data.tsar.status = SensorStatus::OFF;
+                data.tsa.value = 95;
+                engine.update();
+                assert(engine.alarmTSA_Active);
+                clockms = engine.alarmStartTime + cfg.emergencyTime * 60000UL;
+                data.tsa.readAt = millis();
+                engine.update();
+                assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+            }
+        } else if (mode == "spit" || mode == "kss" || mode == "aka" || mode == "shared") {
+            // Досрочный переход сохраняет режим последнего подэтапа и его поправку.
+            cfg.useHeadValve = mode != "shared";
+            cfg.headsTypeKSS = true;
+            cfg.speedHeadCorr = 80;
+            cfg.speedBodyCorr = 90;
+            cfg.valve_body_capacity = 100;
+            cfg.valve_body_capacity_heads = 100;
+            engine.changeStage(Stage::GOLOVY);
+            engine.speedGolovy = 360;
+            engine.speedTelo = 700;
+            if (mode == "spit") engine.startKssSpit(cfg);
+            else if (mode == "aka") engine.startKssAkaTelo(cfg);
+            else engine.startKssStandard(cfg);
+            cmd(Cmd::NEXT_STAGE);
+            const auto before = engine.headsVolDone;
+            tick(10000);
+            const float speed = mode == "spit" ? 7200 : mode == "aka" ? 630 : 288;
+            assert(engine.currentStage == Stage::GOLOVY_OK);
+            assert(fabs(engine.headsVolDone - before - speed / 360) < .002);
+            assert(mode == "spit" ? outputs.isHeadValveOpen() :
+                   mode == "shared" ? outputs.isBodyValveCycling() : outputs.isHeadValveCycling());
+        } else if (mode == "waiting" || mode == "manual" || mode == "valid") {
+            engine.changeStage(Stage::WAITING);
+            engine.update();
+            data.tsar.value = engine.initialTsarTemp + 6;
+            if (mode != "valid") data.tsar.status = SensorStatus::OFF;
+            if (mode == "manual") cmd(Cmd::NEXT_STAGE);
+            engine.update();
+            assert(engine.currentStage == (mode == "waiting" ? Stage::WAITING :
+                   rect ? Stage::NASEBYA : Stage::OTBOR));
+        } else if (mode == "auto" || mode == "force" || mode == "race") {
+            data.tsar.value = 78;
+            engine.changeStage(Stage::TELO);
+            engine.update();
+            data.tsar.value = 79;
+            engine.update();
+            assert(engine.currentStage == Stage::NASEBYA);
+            if (mode == "race") cmd(Cmd::NEXT_STAGE);
+            if (mode == "auto") {
+                data.tsar.value = 78;
+                clockms = engine.stageStartTime + 180000; // старое число ниже порога
+            } else data.tsar.status = SensorStatus::OFF;
+            if (mode == "force") assert(cmd(Cmd::NEXT_STAGE) == EngineResponse::ERROR_INVALID_STATE);
+            for (int i = 0; i < 5; ++i) engine.update();
+            assert(engine.currentStage == Stage::NASEBYA && !engine.skipStageRequested);
+            assert(!logger.count("Resuming TELO") && logger.count("blocked: TSAR") == 1);
+            assert(!outputs.isBodyValveCycling());
+            data.tsar.status = SensorStatus::OK;
+            data.tsar.readAt = millis();
+            engine.update();
+            assert(engine.currentStage == (mode == "auto" ? Stage::TELO : Stage::NASEBYA));
+        } else {
+            engine.changeStage(Stage::GOLOVY);
+            tick(1000);
+            if (mode == "early") cmd(Cmd::NEXT_STAGE);
+            tick(10000);
+            assert(engine.currentStage == Stage::GOLOVY_OK);
+            const auto target = state.rectVolumeTarget;
+            temp[2] = -127;
+            if (mode == "pair") temp[3] = -127;
+            tick(3000);
+            assert(state.sensorLoss.questionId);
+            engine.handleCommand(Cmd::SENSOR_CONTINUE, state.sensorLoss.questionId);
+            const auto before = engine.headsVolDone;
+            tick(10000);
+            assert(fabs(engine.headsVolDone - before - 1) < .002 && state.rectVolumeTarget == target);
+            if (mode == "one") { temp[2] = 23; tick(2000); }
+            assert(!data.isTsarValid());
+            if (mode == "set") engine.handleUiSet();
+            else cmd(mode == "next" ? Cmd::NEXT_STAGE : Cmd::DIALOG_YES);
+            assert(engine.currentStage == Stage::GOLOVY_OK && !engine.teloRefCaptured);
+            assert(outputs.isHeadValveCycling() && logger.count("blocked: TSAR") == 1);
+            if (mode == "stop") {
+                cmd(Cmd::STOP_PROCESS);
+                assert(engine.currentStage == Stage::FINISHING_WORK && !outputs.isHeadValveCycling());
+            } else {
+                temp[2] = 23;
+                tick(7000);
+                assert(data.isTsarValid() && engine.currentStage == Stage::GOLOVY_OK);
+                cmd(Cmd::DIALOG_YES);
+                engine.update();
+                assert(engine.currentStage == Stage::TELO && engine.teloRefCaptured && !engine.bodyVolDone);
+            }
+        }
+        out << 1;
+        return 0;
+    }
 
     if (test == "waterPair" || test == "waterReady" || test == "waterMixer" || test == "waterSecond") {
         cfg.mixerEnabled = true;
@@ -1445,6 +1583,7 @@ int main(int argc, char** argv) {
         assert(engine.currentStage == Stage::NASEBYA && engine.counter == 1);
         data.tsar.value = 78;
         clockms = engine.stageStartTime + cfg.reklapTime * 60000UL;
+        data.tsar.readAt = millis(); // новый замер после скачка часов для проверки BME
         for (int i = 0; i < 3; ++i) engine.update();
         out << (engine.currentStage == Stage::TELO) << "/" << (engine.currentStage == Stage::FINISHING_WORK);
     } else if (test == "bmeTemp" || test == "bmePress" || test == "bmeHum" || test == "bmeLog") {

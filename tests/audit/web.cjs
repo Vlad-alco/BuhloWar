@@ -78,6 +78,17 @@ async function probe(file, landscape) {
     }
 
     if (process.argv[2] === 'sensor') {
+        // Исполняем настоящий диалог обеих страниц отдельно от имитации сети.
+        const ui = {currentData:{stage:'GOLOVY_OK',process:2,headsVolDone:12.7,sensorLoss:{active:4}},
+            nextConfirmOpen:false,lastStage:'GOLOVY',document:ctx.document};
+        for (const id of ['dialog-panel','alert-panel','dialog-buttons','dialog-title','dialog-text'])
+            nodes[id] = {style:{}};
+        vm.runInNewContext(source(html,'checkModals') + '\ncheckModals()', ui);
+        assert.match(nodes['dialog-text'].textContent, /13 мл.*TSAR/);
+        assert.equal(nodes['dialog-buttons'].innerHTML, '');
+        ui.currentData.sensorLoss.active = 2; // Только AQUA, TSAR уже доступен.
+        ui.checkModals();
+        assert.match(nodes['dialog-buttons'].innerHTML, /DIALOG_YES/);
         const panel = {open:false, showModal(){this.open=true;}, close(){this.open=false;}};
         nodes['loss-panel'] = panel;
         for (const id of ['alarm','heading','missing','back','aqua','bme','continue','finish','stop','note']) {
