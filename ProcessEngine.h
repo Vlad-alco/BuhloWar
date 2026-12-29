@@ -236,6 +236,7 @@ private:
     void handleRazgon();
     void handleWaiting();
     
+    bool stopDistAtTankLimit(); // Порог завершения важнее смены тары.
     void handleDistOtbor();
     void handleDistReplacement();
     void handleDistBakstop();

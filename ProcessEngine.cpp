@@ -779,6 +779,14 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
     }
 
     if (currentStage == Stage::REPLACEMENT) {
+        // Новый замер мог прийти после последнего update(), но до ответа оператора.
+        if ((command == UiCommand::DIALOG_YES || command == UiCommand::DIALOG_NO) &&
+            stopDistAtTankLimit()) {
+            logger.log(command == UiCommand::DIALOG_YES ?
+                "REPLACEMENT: YES ignored, BAKSTOP has priority" :
+                "REPLACEMENT: NO received, BAKSTOP has priority");
+            return EngineResponse::SHOW_PROCESS_SCREEN;
+        }
         if (command == UiCommand::DIALOG_YES) {
             outputManager->openBodyValve();
             logger.log("REPLACEMENT: confirmed by operator. Resuming OTBOR.");
@@ -1242,13 +1250,31 @@ static bool distBmeReferenceCaptured = false;   // BME был доступен �
 static bool distBmeWasAvailable = true;         // состояние на предыдущей итерации
 static float distMidtermPressureMmHg = 760.0f;  // ЖИВОЕ (или последнее известное) давление, мм рт.ст.
 
+// И в отборе, и при смене тары используем только подтверждённый свежий TANK.
+// Для BAKSTOP берём измеренную температуру, без поправки MIDTERM на давление.
+bool ProcessEngine::stopDistAtTankLimit() {
+    const SensorData& data = sensorAdapter->getData();
+    const SystemConfig& cfg = configManager->getConfig();
+    if (!data.isTankValid() || data.tank.value < cfg.bakStopTemp) return false;
+
+    // Сначала закрываем управляемый отбор и снимаем мощность. Контактор
+    // остаётся включён до штатного перехода из BAKSTOP в охлаждение.
+    if (cfg.valveuse) outputManager->closeBodyValve();
+    outputManager->setHeaterPowerOff();
+    logger.log(String(getStageName(currentStage)) + ": bakStop reached. TANK: " + String(data.tank.value, 1) + "C");
+    changeStage(Stage::BAKSTOP);
+    return true;
+}
+
 void ProcessEngine::handleDistOtbor() {
     currentStatus.stageName = "OTBOR";
+    // При одновременном достижении двух порогов не ждём смены тары.
+    if (stopDistAtTankLimit()) return;
     const SensorData& data = sensorAdapter->getData();
     SystemConfig& cfg = configManager->getConfig(); 
 
     if (previousStage != Stage::OTBOR) {
-        logger.log("OTBOR: start. TANK: " + String(data.tank.value, 1) + "C");
+        logger.log(String("OTBOR: start. TANK: ") + (data.isTankValid() ? String(data.tank.value, 1) + "C" : String("--")));
         previousStage = Stage::OTBOR;
         
         // === СТАРТ ОТСЛЕЖИВАНИЯ ДАВЛЕНИЯ ДЛЯ MIDTERM (Сессия 11: живое давление) ===
@@ -1304,47 +1330,58 @@ void ProcessEngine::handleDistOtbor() {
 
         // === Сессия 20: || skipStageRequested — ручной переход «ДАЛЕЕ»: форс смены тары ===
         if ((tankReady && tankCorrected >= midtermSet) || skipStageRequested) {
-            if (skipStageRequested && tankCorrected < midtermSet) {
-                logger.log("OTBOR: midterm skipped by operator (T760 " + String(tankCorrected, 1) + "C < set " + String(midtermSet, 1) + "C)");
-            }
             if (cfg.valveuse) outputManager->closeBodyValve();
             midtermHandled = true;
-            logger.log("OTBOR: midterm reached. T=" + String(data.tank.value, 1) + "C (Reduced to 760: " + String(tankCorrected, 1) + "C, set " + String(midtermSet, 1) + "C/" + String(cfg.midterm_abv * 0.1f, 1) + "%, P=" + String(distMidtermPressureMmHg, 0) + " mmHg)");
+            // Ручная смена тары не подтверждает достижение температуры.
+            if (!tankReady) {
+                logger.log("OTBOR: midterm skipped by operator (TANK unavailable)");
+            } else if (tankCorrected < midtermSet) {
+                logger.log("OTBOR: midterm skipped by operator (T760 " + String(tankCorrected, 1) + "C < set " + String(midtermSet, 1) + "C)");
+            } else {
+                logger.log("OTBOR: midterm reached. T=" + String(data.tank.value, 1) + "C (Reduced to 760: " + String(tankCorrected, 1) + "C, set " + String(midtermSet, 1) + "C/" + String(cfg.midterm_abv * 0.1f, 1) + "%, P=" + String(distMidtermPressureMmHg, 0) + " mmHg)");
+            }
             changeStage(Stage::REPLACEMENT);
             return;
         }
     }
 
-    // Логика остановки по температуре бака
-    // === Сессия 20: (skipStageRequested && midtermHandled) — после смены тары «ДАЛЕЕ»
-    // ведёт в БАКСТОП (форс bakStop). До смены тары «ДАЛЕЕ» перехватывается блоком
-    // midterm выше (там стоит return), сюда флаг не доходит ===
-    if ((data.isTankValid() && data.tank.value >= cfg.bakStopTemp) || (skipStageRequested && midtermHandled)) {
-        if (skipStageRequested && data.tank.value < cfg.bakStopTemp) {
+    // После смены тары «Далее» вручную завершает отбор даже без показания.
+    if (skipStageRequested && midtermHandled) {
+        if (cfg.valveuse) outputManager->closeBodyValve();
+        if (!data.isTankValid()) {
+            logger.log("OTBOR: bakStop skipped by operator (TANK unavailable)");
+        } else {
             logger.log("OTBOR: bakStop skipped by operator (TANK " + String(data.tank.value, 1) + "C < set " + String(cfg.bakStopTemp) + "C)");
         }
-        if (cfg.valveuse) outputManager->closeBodyValve();
-        logger.log("OTBOR: bakStop reached. TANK: " + String(data.tank.value, 1) + "C");
         changeStage(Stage::BAKSTOP);
     }
 }
 
-void ProcessEngine::handleDistReplacement() { currentStatus.stageName = "REPLACEMENT"; }
+void ProcessEngine::handleDistReplacement() {
+    currentStatus.stageName = "REPLACEMENT";
+    // Пока оператор меняет тару, температура в кубе может продолжать расти.
+    stopDistAtTankLimit();
+}
 
 void ProcessEngine::handleDistBakstop() {
     currentStatus.stageName = "BAKSTOP";
 
     if (previousStage != Stage::BAKSTOP) {
         const SensorData& data = sensorAdapter->getData();
-        outputManager->setHeaterPowerOff();
-        logger.log("BAKSTOP: start. TANK: " + String(data.tank.value, 1) + "C");
+        // По температуре мощность уже снята. При ручном переходе снимаем её здесь.
+        if (outputManager->isHeaterOn()) outputManager->setHeaterPowerOff();
+        logger.log(String("BAKSTOP: start. TANK: ") + (data.isTankValid() ? String(data.tank.value, 1) + "C" : String("--")));
         logger.log("BAKSTOP: Heater power OFF (contactor kept)");
         Serial.println("[BAKSTOP] Heater power pins OFF");
         previousStage = Stage::BAKSTOP;
     }
 
     // === Сессия 20: || skipStageRequested — ручной переход «ДАЛЕЕ»: форс выхода из БАКСТОП ===
-    if (currentStatus.stageTimeSec >= configManager->getConfig().bakstopDelaySec || skipStageRequested) changeStage(Stage::FINISHING_WORK);
+    // При ответе из диалога статус ещё содержит время ожидания смены тары.
+    // Задержку контактора отсчитываем только от фактического входа в BAKSTOP.
+    const unsigned long elapsed = (millis() - stageStartTime) / 1000UL;
+    if (elapsed >= configManager->getConfig().bakstopDelaySec || skipStageRequested)
+        changeStage(Stage::FINISHING_WORK);
 }
 
 // ==================== RECT LOGIC ====================

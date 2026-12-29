@@ -639,6 +639,190 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if (test.rfind("tankDist.", 0) == 0) {
+        const string mode = test.substr(test.find_last_of('.') + 1);
+        const bool second = test.find(".after.") != string::npos;
+        cfg.valveuse = mode != "noValve";
+        if (mode == "induction") cfg.heaterType = 1;
+        cfg.bodyValveNC = false; // В DIST используется нормально открытый клапан.
+        cfg.midterm = 920;
+        cfg.bakStopTemp = 99;
+        cfg.bakstopDelaySec = 5;
+        outputs.begin(cfg.bodyValveNC);
+        cmd(Cmd::START_DIST);
+        engine.update();
+        cmd(Cmd::DIALOG_YES);
+        engine.update();
+        auto next = [&]() { cmd(Cmd::NEXT_STAGE); engine.update(); };
+        next();
+        next();
+        tick(1000);
+        assert(engine.currentStage == Stage::OTBOR && outputs.isHeaterOn() == (cfg.heaterType == 0));
+        assert(outputs.isWaterValveOpen());
+        if (cfg.valveuse) assert(outputs.isBodyValveOpen());
+        if (test.find(".limit.") != string::npos) {
+            // Порог может быть достигнут при отборе или во время ожидания ответа.
+            if (mode == "yes" || mode == "no" || mode == "set" || mode == "rise" ||
+                mode == "lost" || mode == "stale" || mode == "below") {
+                next();
+                tick(6000); // Дольше задержки контактора, но ещё до входа в BAKSTOP.
+                assert(engine.currentStage == Stage::REPLACEMENT && !outputs.isBodyValveOpen());
+            }
+            logger.messages.clear();
+            const auto writes = pinWrites.at(VALVE_BODY_PIN);
+            if (mode == "lost") {
+                temp[3] = -127;
+                tick(3000);
+                assert(state.sensorLoss.questionId);
+                temp[3] = 100;
+                tick(4000);
+                assert(engine.currentStage == Stage::REPLACEMENT && !data.isTankValid());
+                for (int n = 0; n < 250 && !data.isTankValid(); ++n) tick(10);
+                assert(data.isTankValid());
+            } else {
+                data.tank.value = mode == "below" ? 98.9375f : 99;
+            }
+            if (mode == "stale") data.tank.readAt = millis() - 4001;
+            if (mode == "yes") cmd(Cmd::DIALOG_YES);
+            else if (mode == "no") cmd(Cmd::DIALOG_NO);
+            else if (mode == "set") engine.handleUiSet();
+            else if (mode == "skip") next();
+            else engine.update();
+            if (mode == "stale" || mode == "below") {
+                assert(engine.currentStage == Stage::REPLACEMENT && outputs.isHeaterOn());
+                assert(!outputs.isBodyValveOpen() && !logger.count("bakStop reached"));
+                out << 1;
+                return 0;
+            }
+            assert(engine.currentStage == Stage::BAKSTOP && !outputs.isHeaterOn());
+            assert(outputs.isWaterValveOpen() && !engine.skipStageRequested);
+            assert(pins.at(CONTACTOR_PIN) == (cfg.heaterType == 0));
+            assert(!outputs.isBodyValveOpen());
+            // Только команда закрытия, без краткого открытия по запоздалому «Да».
+            assert(pinWrites.at(VALVE_BODY_PIN) == writes + (cfg.valveuse ? 1 : 0));
+            assert(!logger.count("Resuming OTBOR") && !logger.count("midterm reached"));
+            assert(logger.count("bakStop reached") == 1);
+            tick(4990);
+            assert(engine.currentStage == Stage::BAKSTOP);
+            assert(pins.at(CONTACTOR_PIN) == (cfg.heaterType == 0));
+            tick(10);
+            assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+            assert(outputs.isWaterValveOpen() && logger.count("Stage change: BAKSTOP") == 1);
+            out << 1;
+            return 0;
+        }
+        if (second) {
+            next();
+            assert(engine.currentStage == Stage::REPLACEMENT && !outputs.isBodyValveOpen());
+            cmd(Cmd::DIALOG_YES);
+            engine.update();
+            assert(engine.currentStage == Stage::OTBOR && outputs.isBodyValveOpen());
+        }
+        logger.messages.clear();
+        const auto& loss = state.sensorLoss;
+        if (mode == "manual") {
+            // Оператор пропускает этап раньше порога при исправном TANK.
+            next();
+            assert(engine.currentStage == (second ? Stage::BAKSTOP : Stage::REPLACEMENT));
+            assert(logger.count("skipped by operator") == 1 && !logger.count("reached."));
+            out << 1;
+            return 0;
+        }
+        if (mode == "stale") {
+            data.tank.value = 100;
+            data.tank.readAt = millis() - 4001;
+            engine.update();
+            assert(loss.active == SensorLossState::TANK && engine.currentStage == Stage::OTBOR);
+            assert(outputs.isBodyValveOpen() && outputs.isHeaterOn());
+            out << 1;
+            return 0;
+        }
+        temp[3] = -127;
+        if (mode == "pair") temp[0] = -127;
+        tick(3000);
+        const int id = loss.questionId;
+        assert(id && (loss.active & SensorLossState::TANK));
+        assert(engine.currentStage == Stage::OTBOR && outputs.isHeaterOn());
+        assert(outputs.isWaterValveOpen() && outputs.isBodyValveOpen());
+        if (mode == "stop" || mode == "finish" || mode == "alarm") {
+            if (mode == "stop") cmd(Cmd::STOP_PROCESS);
+            else if (mode == "finish") engine.handleCommand(Cmd::SENSOR_FINISH, id);
+            else {
+                data.tsa.value = 95;
+                engine.update();
+                assert(engine.alarmTSA_Active);
+                clockms = engine.alarmStartTime + cfg.emergencyTime * 60000UL;
+                data.tsa.readAt = millis();
+                engine.update();
+            }
+            assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+            assert(!outputs.isBodyValveOpen() && outputs.isWaterValveOpen() && !loss.pending);
+            out << 1;
+            return 0;
+        }
+        if (mode != "wait") {
+            assert(engine.handleCommand(Cmd::SENSOR_CONTINUE, id) == EngineResponse::OK);
+            tick(100);
+            assert(!loss.pending && (loss.active & SensorLossState::TANK));
+        }
+        if (mode == "next") {
+            next();
+            tick(100);
+            assert(!logger.count("reached.") && !logger.count("T760 0."));
+            assert(logger.count("skipped by operator (TANK unavailable)") == 1);
+            if (!second) {
+                assert(engine.currentStage == Stage::REPLACEMENT && !outputs.isBodyValveOpen());
+                cmd(Cmd::DIALOG_YES);
+                tick(100);
+                assert(engine.currentStage == Stage::OTBOR && outputs.isBodyValveOpen());
+                assert(logger.count("OTBOR: start. TANK: --") == 1);
+            } else {
+                assert(engine.currentStage == Stage::BAKSTOP && !outputs.isHeaterOn());
+                assert(logger.count("BAKSTOP: start. TANK: --") == 1);
+            }
+        } else {
+            temp[3] = mode == "both" ? 100 : mode == "low" ? 80 : second ? 99 : 93;
+            tick(4000);
+            assert(!data.isTankValid() && engine.currentStage == Stage::OTBOR);
+            if (mode == "repeat") {
+                temp[3] = -127;
+                tick(2000);
+                temp[3] = second ? 99 : 93;
+                tick(4000);
+                assert(!data.isTankValid() && engine.currentStage == Stage::OTBOR);
+            }
+            tick(2100);
+            assert(data.isTankValid() && !(loss.active & SensorLossState::TANK));
+            assert(logger.count("потеря:") == (mode == "pair" ? 2 : 1));
+            assert(logger.count("восстановлен 3/3") == 1 && logger.count("длительность мс=") == 1);
+            if (mode == "pair") assert(loss.active == SensorLossState::TSA);
+            if (mode == "wait") assert(loss.questionId == id && loss.pending == SensorLossState::TANK);
+            if (mode == "both") {
+                assert(engine.currentStage == Stage::BAKSTOP && !outputs.isHeaterOn());
+                assert(!logger.count("midterm reached") && !logger.count("Stage change: REPLACEMENT"));
+                tick(30000);
+                assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+            }
+            if (mode == "low") assert(engine.currentStage == Stage::OTBOR && outputs.isBodyValveOpen());
+            else if (mode != "both") {
+                assert(engine.currentStage == (second ? Stage::BAKSTOP : Stage::REPLACEMENT));
+                assert(!outputs.isBodyValveOpen() && outputs.isWaterValveOpen());
+                assert(outputs.isHeaterOn() == !second);
+            }
+            if (mode == "repeat") assert(logger.count("сброс серии 2/3") == 1);
+            if (mode != "low" && mode != "both") {
+                assert(logger.count(second ? "bakStop reached." : "midterm reached.") == 1);
+                if (second) {
+                    assert(pins.at(CONTACTOR_PIN));
+                    tick(5100);
+                    assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+                }
+            }
+        }
+        out << 1;
+        return 0;
+    }
+
     const bool restabilize = test.rfind("restab.", 0) == 0;
     if (restabilize || test.rfind("after.", 0) == 0) {
         // Входим в ТЕЛО через штатное подтверждение и сохраняем исходную пару опор.

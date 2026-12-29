@@ -153,6 +153,12 @@ CASES = [
     ("A04", "full", ONCE, "0/4xx-5xx", None),
     ("A05", "two", ONCE, "2", None),
     ("A05", "hold", ONCE, "1", None),
+    ("A06", "tankDist.before.both", ("DIST",), "1", None),
+    *[("A06", "tankDist.limit." + mode, ("DIST",), "1", None)
+      for mode in ("equal", "rise", "lost", "stale", "below", "skip", "yes", "no", "set", "noValve", "induction")],
+    *[("A06", f"tankDist.{phase}.{mode}", ("DIST",), "1", None)
+      for phase in ("before", "after")
+      for mode in ("manual", "stale", "stop", "finish", "alarm", "next", "low", "wait", "repeat", "pair")],
     *[("A06", f"restab.{valve}.{mode}", RECT, "1", None)
       for valve in ("nc", "no")
       for mode in ("early", "skip", "force", "wait", "high", "finish", "stop", "alarm")],
