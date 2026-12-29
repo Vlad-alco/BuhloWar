@@ -639,6 +639,147 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if (test.rfind("ref.", 0) == 0) {
+        // Один и тот же отказ на трёх штатных конфигурациях отбора.
+        const auto mode = test.substr(test.find_last_of('.') + 1);
+        cfg.bodyValveNC = test.find(".no.") == string::npos;
+        cfg.cycleLim = test.find(".shpora.") == string::npos ? 3 : 1;
+        cfg.teloRefDelayMin = 1;
+        cfg.speedBodyCorr = 100;
+        cfg.valve_body_capacity = 290;
+        cfg.headsManualMl = 100;
+        cfg.speedGolovyBase = 50;
+        cfg.headsTypeKSS = false;
+        cfg.useHeadValve = true;
+        cfg.valve_head_capacity = 220;
+        outputs.begin(cfg.bodyValveNC);
+        cmd(Cmd::START_RECT);
+        engine.update();
+        cmd(Cmd::DIALOG_YES);
+        engine.update();
+        engine.changeStage(Stage::GOLOVY);
+        tick(1000);
+        cmd(Cmd::NEXT_STAGE);
+        cmd(Cmd::DIALOG_YES);
+        engine.update();
+        assert(engine.currentStage == Stage::TELO && !engine.teloRefCaptured);
+        const auto start = engine.teloRefTimerStart;
+        const auto& loss = state.sensorLoss;
+        auto taking = [&]() {
+            return cfg.bodyValveNC ? outputs.isBodyValveCycling() : outputs.isBodyValveOpen();
+        };
+        assert(taking());
+        logger.messages.clear();
+        if (mode == "brief") {
+            // Связь вернулась раньше таймера. Вопрос остаётся, а задержка не сокращается.
+            temp[2] = -127;
+            tick(3000);
+            const int question = loss.questionId;
+            assert(question && taking());
+            temp[2] = 24;
+            tick(7000);
+            assert(data.isTsarValid() && !loss.active && loss.questionId == question);
+            tick(49990);
+            assert(!engine.teloRefCaptured && taking());
+            tick(10);
+            assert(engine.teloRefCaptured && loss.questionId == question);
+            assert(logger.count("потеря:") == 1 && logger.count("восстановлен 3/3") == 1);
+            assert(logger.count("TELO: Reference captured") == 1);
+            out << 1;
+            return 0;
+        }
+        if (mode == "deadline" || mode == "stopAt" || mode == "alarmAt" || mode == "stale") {
+            // Подставляем состояние на входе того самого прохода, когда истекает задержка.
+            if (mode == "alarmAt") {
+                cfg.emergencyTime = 1;
+                data.tsa.value = 95;
+                engine.update();
+                assert(engine.alarmTSA_Active && engine.alarmStartTime == start);
+            }
+            clockms = start + 60000;
+            data.tank.readAt = data.aqua.readAt = data.tsa.readAt = millis();
+            if (mode != "stale") {
+                data.tsar.readAt = millis();
+                data.tsar.status = SensorStatus::OFF; // Старое число остаётся в памяти.
+            }
+            if (mode == "stopAt") cmd(Cmd::STOP_PROCESS);
+            engine.update();
+            assert(!engine.teloRefCaptured && !engine.teloBmeReferenceCaptured);
+            assert(!logger.count("TELO: Reference captured"));
+            if (mode == "stopAt" || mode == "alarmAt") {
+                assert(engine.currentStage == Stage::FINISHING_WORK && !powered() && !taking());
+            } else {
+                assert(engine.currentStage == Stage::TELO && taking());
+                assert(loss.pending & SensorLossState::TSAR);
+            }
+            out << 1;
+            return 0;
+        }
+        tick(56000);
+        const auto volume = engine.bodyVolDone;
+        temp[2] = -127;
+        if (mode == "pair") temp[3] = -127;
+        tick(3000);
+        const int id = loss.questionId;
+        assert(id && (loss.active & SensorLossState::TSAR));
+        assert(!engine.teloRefCaptured && !engine.teloBmeReferenceCaptured);
+        assert(taking() && engine.bodyVolDone > volume && !state.isPaused);
+        if (mode == "continue" || mode == "pair") {
+            assert(engine.handleCommand(Cmd::SENSOR_CONTINUE, id) == EngineResponse::OK);
+            assert(!loss.pending && (loss.active & SensorLossState::TSAR));
+        }
+        tick(1000);
+        assert(millis() - start == 60000 && engine.currentStage == Stage::TELO);
+        assert(!engine.teloRefCaptured && !engine.teloBmeReferenceCaptured && taking());
+        assert(!logger.count("TELO: Reference captured"));
+        assert(logger.count("потеря:") == (mode == "pair" ? 2 : 1));
+        if (mode == "finish" || mode == "stop" || mode == "alarm") {
+            if (mode == "stop") cmd(Cmd::STOP_PROCESS);
+            else if (mode == "finish") engine.handleCommand(Cmd::SENSOR_FINISH, id);
+            else {
+                data.tsa.value = 95;
+                engine.update();
+                assert(engine.alarmTSA_Active);
+                clockms = engine.alarmStartTime + cfg.emergencyTime * 60000UL;
+                data.tsa.readAt = millis();
+                engine.update();
+            }
+            assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+            assert(!taking() && !outputs.isHeadValveCycling() && !loss.pending);
+            assert(!engine.teloRefCaptured && !logger.count("TELO: Reference captured"));
+        } else {
+            // Два новых измерения не дают права записать опору. Повторный сбой обнуляет серию.
+            temp[2] = 24;
+            tick(4000);
+            assert(!data.isTsarValid() && !engine.teloRefCaptured && !engine.teloBmeReferenceCaptured);
+            if (mode == "repeat") {
+                temp[2] = -127;
+                tick(2000);
+                temp[2] = 24;
+                tick(4000);
+                assert(!engine.teloRefCaptured && !data.isTsarValid());
+            }
+            tick(2000);
+            // В конце шага датчик уже обновлён. Движок читает его на следующем обороте.
+            assert(data.isTsarValid() && !engine.teloRefCaptured);
+            tick(10);
+            assert(data.isTsarValid() && engine.teloRefCaptured && engine.teloBmeReferenceCaptured);
+            assert(engine.rtsarM == data.tsar.value && engine.adPressM == data.pressure);
+            assert(taking() && engine.currentStage == Stage::TELO);
+            assert(logger.count("восстановлен 3/3") == 1 && logger.count("длительность мс=") == 1);
+            assert(logger.count("TELO: Reference captured") == 1);
+            if (mode == "pair") assert(loss.active == SensorLossState::TANK);
+            if (mode == "wait" || mode == "repeat") {
+                assert(loss.questionId == id && loss.pending == SensorLossState::TSAR);
+                assert(engine.handleCommand(Cmd::SENSOR_CONTINUE, id) == EngineResponse::OK);
+            }
+            tick(2000);
+            assert(logger.count("выбор: Продолжить") == (mode == "pair" ? 2 : 1));
+            assert(logger.count("TELO: Reference captured") == 1);
+        }
+        out << 1;
+        return 0;
+    }
     if (test.rfind("entry.", 0) == 0) {
         const string mode = test.substr(6);
         cfg.teloRefDelayMin = 0;

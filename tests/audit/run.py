@@ -153,6 +153,9 @@ CASES = [
     ("A04", "full", ONCE, "0/4xx-5xx", None),
     ("A05", "two", ONCE, "2", None),
     ("A05", "hold", ONCE, "1", None),
+    *[("A06", f"ref.{valve}.{mode}", RECT, "1", None)
+      for valve in ("nc", "no", "shpora")
+      for mode in ("brief", "deadline", "stale", "stopAt", "alarmAt", "wait", "continue", "repeat", "pair", "finish", "stop", "alarm")],
     *[("A06", "entry." + mode, RECT, "1", None)
       for mode in ("zero", "delay", "closed", "alarm", "spit", "kss", "aka", "shared", "yes", "set", "next", "one", "early", "stop", "pair", "auto", "force", "race")],
     *[("A06", "entry." + mode, BOTH, "1", None) for mode in ("waiting", "manual", "valid")],
