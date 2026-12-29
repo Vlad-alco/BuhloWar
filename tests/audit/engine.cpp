@@ -639,6 +639,218 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if (test.rfind("dual.", 0) == 0) {
+        // А06. Два независимых канала на общей линии. Часы и показания только стендовые.
+        using Loss = SensorLossState;
+        using Reply = EngineResponse;
+        const string mode = test.substr(test.find_last_of('.') + 1);
+        const bool take = test.find(".take.") != string::npos;
+        cfg.valveuse = true;
+        cfg.bodyValveNC = rect;
+        cfg.bakStopTemp = 99;
+        cfg.midterm = 920;
+        cfg.headsManualMl = 100;
+        cfg.speedGolovyBase = 50;
+        cfg.headsTypeKSS = false;
+        cfg.teloRefDelayMin = 0;
+        cfg.valve_body_capacity = 290;
+        outputs.begin(cfg.bodyValveNC);
+        cmd(rect ? Cmd::START_RECT : Cmd::START_DIST);
+        engine.update();
+        cmd(Cmd::DIALOG_YES);
+        engine.update();
+        if (take) {
+            cmd(Cmd::NEXT_STAGE);
+            engine.update();
+            cmd(Cmd::NEXT_STAGE);
+            engine.update();
+            if (rect) {
+                // Подготовка голов проверяется отдельно. Переход к телу штатный.
+                engine.changeStage(Stage::GOLOVY);
+                tick(1000);
+                cmd(Cmd::NEXT_STAGE);
+                cmd(Cmd::DIALOG_YES);
+                engine.update();
+                assert(engine.teloRefCaptured);
+            }
+        }
+        const Stage stage = !take ? Stage::RAZGON : rect ? Stage::TELO : Stage::OTBOR;
+        const auto& loss = state.sensorLoss;
+        const int pair = Loss::TANK | Loss::TSA;
+        const int mask = mode == "all" ? pair | Loss::AQUA | Loss::TSAR : pair;
+        auto running = [&]() {
+            assert(engine.currentStage == stage && !state.isPaused);
+            assert(outputs.isHeaterOn() && pins.at(CONTACTOR_PIN));
+            assert(outputs.isWaterValveOpen() == take);
+            if (take) assert(rect ? outputs.isBodyValveCycling() : outputs.isBodyValveOpen());
+        };
+        auto cooling = [&]() {
+            assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+            assert(outputs.isWaterValveOpen() && !outputs.isBodyValveOpen());
+            assert(!outputs.isBodyValveCycling() && !outputs.isHeadValveCycling());
+            assert(!loss.pending && !loss.questionId);
+            assert(logger.count("FINISHING: Start cooling") == 1);
+        };
+        running();
+        logger.messages.clear();
+        const bool alarm = mode == "deadline" || mode == "alarmContinue" || mode == "normal" || mode == "exact";
+        if (alarm) {
+            temp[0] = 95;
+            tick(5000);
+            assert(engine.alarmTSA_Active);
+        }
+        const auto since = engine.alarmStartTime;
+        if (mode == "tankFirst" || mode == "tsaFirst" || mode == "added") {
+            const bool tank = mode == "tankFirst";
+            temp[tank ? 3 : 0] = -127;
+            tick(3000);
+            const int old = loss.questionId;
+            assert(old && loss.pending == (tank ? Loss::TANK : Loss::TSA));
+            if (mode == "added")
+                assert(engine.handleCommand(Cmd::SENSOR_CONTINUE, old) == Reply::OK);
+            temp[tank ? 0 : 3] = -127;
+            tick(3000);
+            assert(loss.questionId != old);
+            assert(engine.handleCommand(Cmd::SENSOR_FINISH, old) == Reply::ERROR_INVALID_STATE);
+        } else {
+            temp[3] = temp[0] = -127;
+            if (mode == "all") temp[1] = temp[2] = -127;
+            tick(8000);
+        }
+        running();
+        const int id = loss.questionId;
+        // После ответа про TSA новый вопрос касается только добавившегося TANK.
+        assert(id && loss.pending == (mode == "added" ? Loss::TANK : mask) && loss.active == mask);
+        assert(state.sensorErrorMsg.find("TANK") != string::npos && state.sensorErrorMsg.find("TSA") != string::npos);
+        assert(logger.count("потеря:") == (mode == "all" ? 4 : 2));
+        assert(engine.alarmTSA_Active == alarm);
+        if (mode == "continue" || mode == "alarmContinue") {
+            assert(engine.handleCommand(Cmd::SENSOR_CONTINUE, id) == Reply::OK);
+            tick(100);
+            running();
+            assert(!loss.pending && loss.active == pair && !loss.questionId);
+            assert(logger.count("выбор: Продолжить") == 2 && logger.count("результат: сообщение подтверждено") == 2);
+        }
+        // При разных фазах опроса ждём новый ответ, затем один проход движка.
+        auto sample = [&](int n) {
+            auto& sensor = n == 0 ? data.tsa : data.tank;
+            const auto old = sensor.readAt;
+            for (int j = 0; j < 210 && sensor.readAt == old; ++j) tick(10);
+            assert(sensor.readAt != old);
+            tick(10);
+        };
+        if (mode == "added") {
+            assert(engine.handleCommand(Cmd::SENSOR_CONTINUE, id) == Reply::OK);
+            tick(200);
+            running();
+            assert(loss.active == pair && !loss.pending && logger.count("выбор: Продолжить") == 2);
+        } else if (mode == "tankLimit") {
+            // TSA ещё нет. В DIST первое подтверждение TANK на пороге должно остановить отбор.
+            assert(take && !rect);
+            temp[3] = 99;
+            sample(3);
+            sample(3);
+            running();
+            sample(3);
+            assert(engine.currentStage == Stage::BAKSTOP && !outputs.isHeaterOn());
+            assert(loss.active == Loss::TSA && loss.pending == pair && loss.questionId == id);
+            tick(5100);
+            cooling();
+        } else if (mode == "exact") {
+            // Опрос стенда раз в 2 с. Движок получает третий ответ в момент истечения VREAC.
+            const auto deadline = since + cfg.emergencyTime * 60000UL;
+            tick(deadline - millis() - 6010);
+            temp[0] = 20;
+            tick(6000);
+            assert(millis() + 10 == deadline && data.isTsaValid() && !data.isTankValid());
+            assert(engine.alarmTSA_Active && engine.alarmStartTime == since);
+            running();
+            tick(10);
+            cooling();
+            assert(logger.count("VREAC time elapsed") == 1);
+        } else if (mode == "stop" || mode == "finish") {
+            if (mode == "stop") cmd(Cmd::STOP_PROCESS);
+            else assert(engine.handleCommand(Cmd::SENSOR_FINISH, id) == Reply::SHOW_PROCESS_SCREEN);
+            cooling();
+            tick(100);
+            cooling();
+            if (mode == "finish") assert(logger.count("результат: начато охлаждение") == 2);
+        } else if (mode == "deadline" || mode == "alarmContinue") {
+            // Не перепрыгиваем срок: проверяем последний шаг до и первый на границе.
+            const auto deadline = since + cfg.emergencyTime * 60000UL;
+            assert(engine.alarmTSA_Active && engine.alarmStartTime == since && deadline > millis());
+            tick(deadline - millis() - 10);
+            running();
+            assert(engine.alarmStartTime == since && state.alarmTimerSec == 1);
+            tick(10);
+            cooling();
+            assert(logger.count("VREAC time elapsed") == 1);
+        } else if (mode == "hot") {
+            // Первый горячий ответ после очистки фильтра начинает тревогу до серии 3/3.
+            temp[0] = 95;
+            sample(0);
+            assert(engine.alarmTSA_Active && !data.isTsaValid() && loss.active == pair);
+            const auto first = engine.alarmStartTime;
+            temp[0] = -127;
+            tick(3000);
+            assert(engine.alarmTSA_Active && engine.alarmStartTime == first && loss.questionId == id);
+            tick(first + cfg.emergencyTime * 60000UL - millis());
+            cooling();
+        } else if (mode == "wait" || mode == "continue" || mode == "all") {
+            // Наблюдение действующего режима, а не допустимое время нагрева.
+            tick(200000);
+            running();
+            assert(!engine.alarmTSA_Active && loss.active == mask);
+            assert(loss.questionId == (mode == "continue" ? 0 : id));
+            assert(logger.count("потеря:") == (mode == "all" ? 4 : 2));
+            assert(!logger.count("восстановлен 3/3") && !logger.count("VREAC time elapsed"));
+        } else {
+            // При раздельном возврате каждый датчик получает свою серию и длительность.
+            const bool tank = mode == "tankFirst" || mode == "tankBack";
+            const int first = tank ? 3 : 0, last = tank ? 0 : 3;
+            temp[first] = tank ? 23 : 20;
+            for (int i = 0; i < 2; ++i) {
+                sample(first);
+                assert(loss.active == pair && engine.alarmTSA_Active == alarm);
+            }
+            sample(first);
+            assert(loss.active == (tank ? Loss::TSA : Loss::TANK));
+            assert(!engine.alarmTSA_Active && loss.pending == pair && loss.questionId == id);
+            assert(logger.count("восстановлен 3/3") == 1);
+            temp[last] = tank ? 20 : 23;
+            for (int i = 0; i < 3; ++i) sample(last);
+            running();
+            assert(!loss.active && loss.pending == pair && loss.questionId == id);
+            assert(logger.count("восстановлен 3/3") == 2 && logger.count("длительность мс=") == 2);
+            // Для каждого канала сверяем время восстановления с его собственной потерей.
+            for (string name : {"TANK", "TSA"}) {
+                unsigned long lostAt = 0;
+                int restored = 0;
+                for (const auto& msg : logger.messages) {
+                    if (msg.find("DS18B20 " + name + " ") != 0) continue;
+                    const auto ms = std::stoul(msg.substr(msg.find("ms=") + 3));
+                    if (msg.find("потеря:") != string::npos) lostAt = ms;
+                    if (msg.find("восстановлен 3/3") != string::npos) {
+                        assert(lostAt && ms > lostAt);
+                        assert(msg.find("длительность мс=" + std::to_string(ms - lostAt)) != string::npos);
+                        ++restored;
+                    }
+                }
+                assert(restored == 1);
+            }
+            assert(engine.handleCommand(Cmd::SENSOR_CONTINUE, id) == Reply::OK);
+            tick(100);
+            assert(!loss.pending && !loss.active);
+            temp[first] = -127;
+            tick(3000);
+            assert(loss.questionId && loss.questionId != id && loss.pending == (tank ? Loss::TANK : Loss::TSA));
+            assert(logger.count("потеря:") == 3);
+        }
+        assert(!logger.count("пропущено событий"));
+        out << 1;
+        return 0;
+    }
+
     if (test.rfind("tankDist.", 0) == 0) {
         const string mode = test.substr(test.find_last_of('.') + 1);
         const bool second = test.find(".after.") != string::npos;

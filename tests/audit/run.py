@@ -153,6 +153,11 @@ CASES = [
     ("A04", "full", ONCE, "0/4xx-5xx", None),
     ("A05", "two", ONCE, "2", None),
     ("A05", "hold", ONCE, "1", None),
+    ("A06", "dual.take.tankLimit", ("DIST",), "1", None),
+    *[("A06", f"dual.{stage}.{mode}", BOTH, "1", None)
+      for stage in ("heat", "take")
+      for mode in ("exact", "added", "wait", "continue", "all", "stop", "finish", "deadline", "alarmContinue",
+                   "hot", "normal", "tankFirst", "tsaFirst", "tankBack", "tsaBack")],
     ("A06", "tankDist.before.both", ("DIST",), "1", None),
     *[("A06", "tankDist.limit." + mode, ("DIST",), "1", None)
       for mode in ("equal", "rise", "lost", "stale", "below", "skip", "yes", "no", "set", "noValve", "induction")],
