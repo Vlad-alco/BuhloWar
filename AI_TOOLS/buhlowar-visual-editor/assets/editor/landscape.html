@@ -987,6 +987,8 @@
             15%  { opacity: 1; }
             100% { transform: translateY(195px); opacity: 0; }
         }
+        /* Studio switches the legacy indicator independently of demo heater state. */
+        #apparatusSvg[data-studio-active-tank="3d"] [data-studio-legacy-heat] { display:none !important; }
         .heatglow { animation: heatglow-pulse 2.8s ease-in-out infinite; transform-origin: center; }
         @keyframes heatglow-pulse {
             0%, 100% { opacity: .55; transform: scaleX(1); }
@@ -1364,7 +1366,13 @@
 </pattern>
 <clipPath id="dt3-body-clip"><path d="M-59 31V111C-59 127 59 132 59 111V31C31 42-31 42-59 31Z"/></clipPath>
 <clipPath id="dt3-lid-clip"><path d="M-62 30C-54 18-40 1-13-5C-3-7 11-7 22-4C42 1 57 16 63 30C55 42-52 43-62 30Z"/></clipPath>
-<clipPath id="studioPipeClip3d" clipPathUnits="userSpaceOnUse"><path d="M0 0H400V347H180V142H0Z"/></clipPath><clipPath id="studioPipeClipOriginal" clipPathUnits="userSpaceOnUse"><path d="M0 0H400V388H180V142H0Z"/></clipPath></defs>
+<clipPath id="studioPipeClip3d" clipPathUnits="userSpaceOnUse"><path d="M0 0H400V347H180V142H0Z"/></clipPath><clipPath id="studioPipeClipOriginal" clipPathUnits="userSpaceOnUse"><path d="M0 0H400V388H180V142H0Z"/></clipPath><!-- Studio v5: light waves only under the 3D tank; local tank coordinates.
+     The clip follows the lower steel silhouette, so no glow can cover the body. -->
+<radialGradient id="studioHeatAmbient"><stop stop-color="#ffab49" stop-opacity=".85"/><stop offset=".46" stop-color="#ff7027" stop-opacity=".46"/><stop offset="1" stop-color="#ec4419" stop-opacity="0"/></radialGradient>
+<linearGradient id="studioHeatWave" x1="0%" y1="0%" x2="100%" y2="0%"><stop stop-color="#ff882e" stop-opacity=".06"/><stop offset=".20" stop-color="#ff9952" stop-opacity=".65"/><stop offset=".5" stop-color="#ffdc97"/><stop offset=".80" stop-color="#ff9952" stop-opacity=".65"/><stop offset="1" stop-color="#ff882e" stop-opacity=".06"/></linearGradient>
+<radialGradient id="studioHeatShadow"><stop stop-color="#020810" stop-opacity=".8"/><stop offset="1" stop-color="#030810" stop-opacity="0"/></radialGradient>
+<clipPath id="studioHeatBelowBase" clipPathUnits="userSpaceOnUse"><path d="M-91 111H-59C-59 125-39 134 0 134C46 132 59 125 59 111H91V160H-91Z"/></clipPath>
+</defs>
 
                             <!-- =========================================================== -->
                             <!-- === РЕКТИФИКАЦИЯ: дефлегматор сверху, царга, бак снизу === -->
@@ -1596,6 +1604,17 @@
  <ellipse cy="-6" rx="2.8" ry="1.2" fill="url(#dt3-bright)" stroke="#74868a" stroke-width=".45"/>
  <rect x="-1.7" width="3.4" y="-7.3" height="1.8" rx=".7" fill="#a5433f"/>
 </g>
+<!-- Studio v5: add after existing tank members to preserve old nth-of-type CSS.
+     Shared tank transform moves and scales the waves with the approved 3D body. -->
+<g id="heatRectWaves" class="heat-on" data-studio-tank-part="Волны тепла" clip-path="url(#studioHeatBelowBase)" aria-label="Нагрев · волны тепла">
+ <ellipse id="heatRectAmbient" cy="139" rx="78" ry="15" fill="url(#studioHeatAmbient)" opacity=".40"/>
+ <path id="heatRectWave1" d="M-52 135Q0 153 52 135" fill="none" stroke="url(#studioHeatWave)" stroke-width="1.9" stroke-linecap="round"/>
+ <path id="heatRectWave2" d="M-64 140Q0 161 64 140" fill="none" stroke="url(#studioHeatWave)" stroke-width="1.9" stroke-linecap="round"/>
+ <path id="heatRectWave3" d="M-74 145Q0 168 74 145" fill="none" stroke="url(#studioHeatWave)" stroke-width="1.9" stroke-linecap="round"/>
+</g>
+<g id="heatRectShadow" class="heat-off" data-studio-tank-part="Тень основания (нагрев выключен)" clip-path="url(#studioHeatBelowBase)" style="display:none">
+ <ellipse cy="137" rx="73" ry="12" fill="url(#studioHeatShadow)"/>
+</g>
 </g><g id="tankRect3DJoint" data-studio-tank-variant="3d" style="display:none" aria-label="Стык царги с клампом">
  <path d="M168 465 Q168 477 185 483 L190 490 V498 Q200 502 210 498 V490 L215 483 Q232 477 232 465" fill="url(#dt3-steel)" stroke="#48606e" stroke-width=".8" stroke-linejoin="round"/>
  <path d="M172 469Q176 480 189 484L194 491V497" stroke="#e1e9e9" stroke-width="1.25" fill="none" opacity=".72"/>
@@ -1603,10 +1622,10 @@
  </g>
 
                                 <!-- ===== НАГРЕВ (под баком) — оранжевый (on) / серый (off) ===== -->
-                                <ellipse class="heatglow heat-on" cx="200" cy="640" rx="66" ry="15" fill="url(#heatg)" filter="url(#softlg)" opacity=".7"></ellipse>
-                                <ellipse class="heatglow heat-off" cx="200" cy="640" rx="66" ry="15" fill="#3a4248" filter="url(#softlg)" opacity=".3" style="display:none;"></ellipse>
-                                <rect class="heat-bar heat-on" x="150" y="632" width="100" height="9" rx="4.5" fill="url(#heatg)"></rect>
-                                <rect class="heat-bar heat-off" x="150" y="632" width="100" height="9" rx="4.5" fill="#3a4248" style="display:none;"></rect>
+                                <ellipse class="heatglow heat-on" data-studio-legacy-heat="" cx="200" cy="640" rx="66" ry="15" fill="url(#heatg)" filter="url(#softlg)" opacity=".7"></ellipse>
+                                <ellipse class="heatglow heat-off" data-studio-legacy-heat="" cx="200" cy="640" rx="66" ry="15" fill="#3a4248" filter="url(#softlg)" opacity=".3" style="display:none;"></ellipse>
+                                <rect class="heat-bar heat-on" data-studio-legacy-heat="" x="150" y="632" width="100" height="9" rx="4.5" fill="url(#heatg)"></rect>
+                                <rect class="heat-bar heat-off" data-studio-legacy-heat="" x="150" y="632" width="100" height="9" rx="4.5" fill="#3a4248" style="display:none;"></rect>
 
                                 <!-- ===== ТЕМПЕРАТУРЫ НА SVG (ректификация) — шрифты увеличены (Сессия 13) ===== -->
                                 <!-- TSA + лимит: над дефлегматором, по центру -->
@@ -1803,16 +1822,27 @@
  <ellipse cy="-6" rx="2.8" ry="1.2" fill="url(#dt3-bright)" stroke="#74868a" stroke-width=".45"/>
  <rect x="-1.7" width="3.4" y="-7.3" height="1.8" rx=".7" fill="#a5433f"/>
 </g>
+<!-- Studio v5: add after existing tank members to preserve old nth-of-type CSS.
+     Shared tank transform moves and scales the waves with the approved 3D body. -->
+<g id="heatDistWaves" class="heat-on" data-studio-tank-part="Волны тепла" clip-path="url(#studioHeatBelowBase)" aria-label="Нагрев · волны тепла">
+ <ellipse id="heatDistAmbient" cy="139" rx="78" ry="15" fill="url(#studioHeatAmbient)" opacity=".40"/>
+ <path id="heatDistWave1" d="M-52 135Q0 153 52 135" fill="none" stroke="url(#studioHeatWave)" stroke-width="1.9" stroke-linecap="round"/>
+ <path id="heatDistWave2" d="M-64 140Q0 161 64 140" fill="none" stroke="url(#studioHeatWave)" stroke-width="1.9" stroke-linecap="round"/>
+ <path id="heatDistWave3" d="M-74 145Q0 168 74 145" fill="none" stroke="url(#studioHeatWave)" stroke-width="1.9" stroke-linecap="round"/>
+</g>
+<g id="heatDistShadow" class="heat-off" data-studio-tank-part="Тень основания (нагрев выключен)" clip-path="url(#studioHeatBelowBase)" style="display:none">
+ <ellipse cy="137" rx="73" ry="12" fill="url(#studioHeatShadow)"/>
+</g>
 </g><g id="tankDist3DJoint" data-studio-tank-variant="3d" style="display:none" aria-label="Стык трубы с клампом">
  <path d="M226 347V362 Q226 367 222 372L222 376Q238 382 254 376V372Q250 367 250 362V347Z" fill="url(#pipeSteel)" stroke="#677d85" stroke-width=".55"/>
  <path d="M229 347V361Q229 368 225 373" stroke="#e1eaec" stroke-width="1.8" fill="none" opacity=".75"/>
  <path d="M214 378.2Q238 389 262 378.2" stroke="#bfcbd0" stroke-width="1.3" fill="none" stroke-linecap="round"/>
  </g>
                                 <!-- Нагрев: оранжевый (виден при heaterOn) + серый (виден при !heaterOn) — расширен под бак ×2.0 (низ бака y=660, центр 238) -->
-                                <ellipse class="heatglow heat-on" cx="238" cy="678" rx="125" ry="13" fill="url(#heatg)" filter="url(#softlg)" opacity=".7"></ellipse>
-                                <ellipse class="heatglow heat-off" cx="238" cy="678" rx="125" ry="13" fill="#3a4248" filter="url(#softlg)" opacity=".3" style="display:none;"></ellipse>
-                                <rect class="heat-bar heat-on" x="118" y="666" width="240" height="12" rx="6" fill="url(#heatg)"></rect>
-                                <rect class="heat-bar heat-off" x="118" y="666" width="240" height="12" rx="6" fill="#3a4248" style="display:none;"></rect>
+                                <ellipse class="heatglow heat-on" data-studio-legacy-heat="" cx="238" cy="678" rx="125" ry="13" fill="url(#heatg)" filter="url(#softlg)" opacity=".7"></ellipse>
+                                <ellipse class="heatglow heat-off" data-studio-legacy-heat="" cx="238" cy="678" rx="125" ry="13" fill="#3a4248" filter="url(#softlg)" opacity=".3" style="display:none;"></ellipse>
+                                <rect class="heat-bar heat-on" data-studio-legacy-heat="" x="118" y="666" width="240" height="12" rx="6" fill="url(#heatg)"></rect>
+                                <rect class="heat-bar heat-off" data-studio-legacy-heat="" x="118" y="666" width="240" height="12" rx="6" fill="#3a4248" style="display:none;"></rect>
 
                                 <!-- ===== ЗАГОЛОВОК: СМЕНА ТАРЫ (верхние строки, только дистилляция) ===== -->
                                 <!-- Значения обновляются в updateApparatusSVG() из cfg.midterm_abv (крепость отбора) и cfg.midterm (T куба, приведённая к 760 мм рт.ст.). Скрывается, если уставка не задана (midterm=0).
