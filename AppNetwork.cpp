@@ -774,6 +774,7 @@ void AppNetwork::handleApiStatus() {
     
     // --- Калибровка датчиков ---
     json += "\"webCalibStatus\":" + String(status.webCalibStatus) + ",";
+    json += "\"webSearchId\":" + String(status.webSearchId) + ",";
     json += "\"webCalibSensorName\":\"" + status.webCalibSensorName + "\",";
 
     // === RECT INFO ===
@@ -992,7 +993,7 @@ void AppNetwork::handleApiCommand() {
         UiCommand action;
         int question = 0;
         if (!processEngine || end <= from ||
-            !processEngine->decodeSensorAnswer(body.substring(from, end), action, question)) {
+            !processEngine->decodeSensorAnswer(body.substring(from, end), action, question, true)) {
             server->send(409, "text/plain", "Sensor question changed");
             return;
         }

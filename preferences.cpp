@@ -567,6 +567,17 @@ void ConfigManager::saveSensorAddress(int address, uint8_t* addr) {
   }
 }
 
+// А08. Изменяем только восемь байтов. При отказе восстанавливаем буфер
+// EEPROM, чтобы следующее сохранение настроек не записало отвергнутый адрес.
+bool ConfigManager::commitSensorAddress(int address, uint8_t* addr) {
+  uint8_t previous[8];
+  loadSensorAddress(address, previous);
+  saveSensorAddress(address, addr);
+  if (EEPROM.commit()) return true;
+  saveSensorAddress(address, previous);
+  return false;
+}
+
 void ConfigManager::loadSensorAddress(int address, uint8_t* addr) {
   for (int i = 0; i < 8; i++) {
     addr[i] = EEPROM.read(address + i);

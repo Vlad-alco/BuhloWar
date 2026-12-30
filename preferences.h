@@ -237,6 +237,7 @@ public:
 
   // Методы для работы с адресами датчиков
   void saveSensorAddress(int address, uint8_t* addr);
+  bool commitSensorAddress(int address, uint8_t* addr);
   void loadSensorAddress(int address, uint8_t* addr);
   
   // Функция расчета крепости

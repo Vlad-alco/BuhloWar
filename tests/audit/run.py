@@ -223,9 +223,15 @@ CASES = [
       for mode in ("pending", "active", "timeout", "lcd", "abandoned", "lost", "found",
                    "water", "heat", "take", "cool", "ended", "alarm")],
     ("A07", "scan", BOTH, "0", None),
+    *[("A08", "restartBind." + action + str(slot), ONCE, "1", None)
+      for action in ("save", "cancel") for slot in range(4)],
+    *[("A08", "bind." + mode, ONCE, "1", None)
+      for mode in ("save", "closed", "cancel", "retry", "process", "address", "busy", "boundary",
+                   "invalid", "range", "multiple", "lcd", "lcdError", "lcdMultiple", "reorder",
+                   "initialLoss", "repeatLoss", "writeError", "occupied", "unplug")],
     ("A08", "noRise", ONCE, "0/9/9", None),
-    ("A08", "badScan", ONCE, "0/9/9", "1/1/1"),
-    ("A08", "webSave", ONCE, "1/9/9", "1/1/1"),
+    ("A08", "badScan", ONCE, "0/9/9", None),
+    ("A08", "webSave", ONCE, "1/9/9", None),
     ("A09", "box", BOTH, "1/1", None),
     ("A09", "overlap", BOTH, "1/1", "0/0"),
     ("A09", "brief", BOTH, "1/1", "0/0"),
@@ -518,6 +524,20 @@ def native_checks(tmp, groups, frames):
             continue
         for mode in modes:
             actual = execute([str(exe), test, mode], tmp)
+            if test.startswith("bind.") and test != "bind.process":
+                log = (tmp / "bind.log").read_text(encoding="utf-8")
+                if test in ("bind.initialLoss", "bind.repeatLoss"):
+                    events = re.findall(r"scan (lost|restored) 0101010101010101", log)
+                    if events != ["lost", "restored"] or not re.search(r"restored \w+ ms=[1-9]\d*", log):
+                        raise ValueError(test + ": " + log)
+                if test == "bind.save":
+                    events = re.findall(r"DS18B20: (detected|confirmed|saved slot=0)", log)
+                    if events != ["detected", "confirmed", "saved slot=0"] or "0909090909090909 -> 0101010101010101" not in log:
+                        raise ValueError(test + ": " + log)
+                for case, event in (("cancel", "discarded, cancelled"), ("closed", "discarded, timeout"),
+                                    ("writeError", "write failed"), ("multiple", "multiple candidates")):
+                    if test == "bind." + case and (log.count(event) != 1 or "saved slot=" in log):
+                        raise ValueError(test + ": " + log)
             if test == "codes":
                 pairs = re.findall(r'"safety_code":(\d+),"safety":(\d+),', actual)
                 if len(pairs) != 4:
@@ -708,6 +728,11 @@ def main():
         checks = list(native_checks(Path(folder), groups, frames))
         if groups.intersection({"A34", "A35"}):
             checks.extend(diagnostics_checks(Path(folder), groups))
+        if "A08" in groups:
+            import json
+            pages = json.loads(execute(["node", str(HERE / "web.cjs"), "bind"], ROOT))
+            for page in ("index.html", "index_landscape_knob.html"):
+                checks.append(("A08", page + ".bind", pages[page], "ok", None))
         if "A07" in groups:
             import json
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "search"], ROOT))

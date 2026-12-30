@@ -147,9 +147,10 @@ public:
           else if (!sm->isCalibrating((SensorIndex)calibItemIndex)) {
               // Таймаут или ошибка
               isCalibrating = false;
-              // Показываем NOT FOUND на время (можно добавить состояние, но проще просто обновить экран)
-              lcd->setCursor(8, selectedItem); // Позиция после имени
-              lcd->print("NOT FND "); 
+              // Стираем всю подсказку «heat up» после имени датчика.
+              lcd->setCursor(6, selectedItem);
+              lcd->print(sm->searchResult() == SEARCH_MULTIPLE ? "MULTI RETRY   " :
+                         sm->searchResult() == SEARCH_WRITE_ERROR ? "SAVE ERR      " : "NOT FND       ");
               calibItemIndex = -1; // Следующее обновление вернёт температуры без задержки loop.
           }
       } 

@@ -9,6 +9,7 @@
 #include "SensorAdapter.cpp"
 #undef private
 #include <stdexcept>
+#include <fstream>
 
 ProcessEngine processEngine;
 bool needMainMenuRedraw = false;
@@ -640,6 +641,209 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if (test.rfind("restartBind.", 0) == 0) {
+        // Проверяем все четыре роли после загрузки только записанных данных.
+        const int slot = test.back() - '0';
+        const auto idx = SensorIndex(slot);
+        const Cmd actions[] = {Cmd::IDENTIFY_TSA, Cmd::IDENTIFY_AQUA, Cmd::IDENTIFY_TSAR, Cmd::IDENTIFY_TANK};
+        uint8_t* fields[] = {cfg.tsaAddress, cfg.aquaAddress, cfg.tsarAddress, cfg.tankAddress};
+        memset(fields[slot], 9, 8);
+        memset(sm->sensorData[slot].address, 9, 8);
+        configManager.saveConfig();
+        EEPROM.trace = true;
+        // Обе страницы отправляют команды через локальный HTTP-обработчик и очередь.
+        auto post = [&](String text, String requestId) {
+            http.body = String("{\"cmd\":\"") + text + "\",\"requestId\":\"" + requestId + "\"}";
+            CommandEndpoint{}.handleApiCommand();
+            return http.code;
+        };
+        const char* names[] = {"TSA", "AQUA", "TSAR", "TANK"};
+        assert(post(String("IDENTIFY_") + names[slot], "aaa1") == 200 && queue.size() == 1);
+        assert(queue.back().command == actions[slot]);
+        engine.executeQueued(queue.back());
+        queue.clear();
+        tick(1100);
+        temp[slot] += 6;
+        tick(1100);
+        assert(state.webCalibStatus == SEARCH_FOUND && EEPROM.snapshots.empty());
+        const bool cancelled = test.find("cancel") != string::npos;
+        const String key = engine.bootId + ":" + String(state.webSearchId);
+        assert(post("SENSOR_SAVE:old:1", "aaa2") == 409 && queue.empty());
+        const String response = String(cancelled ? "SENSOR_CANCEL:" : "SENSOR_SAVE:") + key;
+        assert(post(response, "aaa3") == 200 && queue.size() == 1);
+        assert(queue.back().param == state.webSearchId);
+        assert(queue.back().command == (cancelled ? Cmd::SENSOR_CANCEL_SEARCH : Cmd::SENSOR_SAVE_ADDRESS));
+        engine.executeQueued(queue.back());
+        tick(2100);
+        assert(EEPROM.snapshots.size() == (cancelled ? 0u : 1u));
+        if (!cancelled) EEPROM.bytes = EEPROM.snapshots.front();
+        cfg = SystemConfig{};
+        configManager.loadConfig();
+        SensorManager reboot;
+        reboot.begin();
+        assert(!reboot.searchActive() && !reboot.pendingAddress && !reboot.isReady(idx));
+        for (int i = 0; i < SENSOR_COUNT; ++i) {
+            for (int j = 0; j < 8; ++j) {
+                assert(fields[i][j] == (cancelled && i == slot ? 9 : i+1));
+                assert(reboot.sensorData[i].address[j] == fields[i][j]);
+            }
+        }
+        out << 1;
+        return 0;
+    }
+
+    if (test.rfind("bind.", 0) == 0) {
+        const string mode = test.substr(5);
+        using Reply = EngineResponse;
+        auto& sd = sm->sensorData[SENSOR_TSA];
+        // Адрес 9 не на шине. В слоте ещё остались показания прежнего датчика.
+        memset(sd.address, 9, 8);
+        memset(cfg.tsaAddress, 9, 8);
+        configManager.saveSensorAddress(ADDR_TSA_ADDRESS, cfg.tsaAddress);
+        const auto before = EEPROM.bytes;
+        EEPROM.trace = true;
+        logger.messages.clear();
+        auto unchanged = [&] {
+            assert(cfg.tsaAddress[0] == 9 && sd.address[0] == 9);
+            assert(before == EEPROM.bytes && EEPROM.snapshots.empty());
+        };
+        auto saved = [&] {
+            assert(cfg.tsaAddress[0] == 1 && sd.address[0] == 1);
+            assert(EEPROM.read(ADDR_TSA_ADDRESS) == 1 && EEPROM.snapshots.size() == 1);
+            assert(!sd.received && !sd.isConnected && !sd.lastValidRead && !sd.medianFilled);
+            assert(!sd.medianIndex && sd.filteredTemperature == -127 && !sm->isReady(SENSOR_TSA));
+            assert(sm->waitingForPoll() && logger.count("saved slot=0") == 1);
+            tick(2500);
+            assert(sm->isReady(SENSOR_TSA) && sm->getTSA() == temp[0]);
+            uint8_t bytes[8];
+            configManager.loadSensorAddress(ADDR_TSA_ADDRESS, bytes);
+            assert(!memcmp(bytes, cfg.tsaAddress, 8));
+        };
+        if (mode == "multiple" || mode == "lcdMultiple") {
+            memset(cfg.aquaAddress, 8, 8);
+            memset(sm->sensorData[SENSOR_AQUA].address, 8, 8);
+        }
+        if (mode == "address") scanOrder[0] = 0;
+        if (mode == "reorder") scanOrder = {2,1,3,4};
+        if (mode == "initialLoss") temp[0] = -127;
+        if (mode == "lcd" || mode == "lcdError" || mode == "lcdMultiple") {
+            AppState screen = STATE_SENSORS_MENU;
+            SensorsMenu menu(&lcd, &configManager, &screen);
+            menu.handleSetButton();
+            tick(1200);
+            menu.update();
+            temp[0] = 26;
+            temp[1] = 36;
+            EEPROM.failCommit = mode == "lcdError";
+            tick(1200);
+            menu.update();
+            if (mode == "lcd") saved();
+            else {
+                assert(sm->searchResult() == (mode == "lcdError" ? SEARCH_WRITE_ERROR : SEARCH_MULTIPLE));
+                unchanged();
+            }
+            assert(!sm->searchActive() && !state.webCalibStatus);
+        } else {
+            assert(cmd(Cmd::IDENTIFY_TSA) == Reply::OK);
+            const int id = state.webSearchId;
+            auto answer = [&](Cmd c) { return engine.handleCommand(c, id); };
+            tick(1100);
+            assert(state.webCalibStatus == SEARCH_RUNNING);
+            if (mode == "reorder") scanOrder = {1,2,3,4};
+            if (mode == "initialLoss" || mode == "repeatLoss") {
+                if (mode == "repeatLoss") {
+                    temp[0] = -127;
+                    tick(1700);
+                }
+                temp[0] = 31;
+                tick(1000);
+                assert(state.webCalibStatus == SEARCH_RUNNING);
+                unchanged();
+                assert(logger.count("scan lost") == 1 && logger.count("scan restored") == 1);
+                temp[0] = 37;
+            } else {
+                temp[0] = mode == "boundary" ? 25 : mode == "busy" ? 20 : 25.0625f;
+                if (mode == "busy" || mode == "multiple") temp[1] = 44;
+                if (mode == "invalid") temp[0] = NAN;
+                if (mode == "range") temp[0] = 126;
+            }
+            tick(1100);
+            unchanged();
+            if (mode == "address" || mode == "busy" || mode == "boundary" ||
+                mode == "invalid" || mode == "range" || mode == "multiple") {
+                assert(state.webCalibStatus == (mode == "multiple" ? SEARCH_MULTIPLE : SEARCH_RUNNING));
+                assert(answer(Cmd::SENSOR_SAVE_ADDRESS) == Reply::ERROR_INVALID_STATE);
+                assert(answer(Cmd::SENSOR_CANCEL_SEARCH) == Reply::OK);
+            } else {
+                assert(state.webCalibStatus == SEARCH_FOUND && logger.count("detected ") == 1);
+                cmd(Cmd::DIALOG_YES); // Общий ответ старой страницы недействителен.
+                unchanged();
+                assert(state.webCalibStatus == SEARCH_FOUND);
+                Cmd decoded = Cmd::NONE;
+                int key = 0;
+                const String suffix = engine.bootId + ":" + String(id);
+                assert(!engine.decodeSensorAnswer(String("SENSOR_SAVE:") + suffix, decoded, key)); // Даже с верным номером через облако нельзя.
+                assert(engine.decodeSensorAnswer(String("SENSOR_SAVE:") + suffix, decoded, key, true));
+                assert(decoded == Cmd::SENSOR_SAVE_ADDRESS && key == id);
+                assert(!engine.decodeSensorAnswer(String("SENSOR_SAVE:old:") + String(id), decoded, key, true));
+                assert(!engine.decodeSensorAnswer(String("SENSOR_CANCEL:") + suffix, decoded, key)); // Даже с верным номером через облако нельзя.
+                assert(engine.decodeSensorAnswer(String("SENSOR_CANCEL:") + suffix, decoded, key, true));
+                assert(decoded == Cmd::SENSOR_CANCEL_SEARCH);
+                if (mode == "closed" || mode == "cancel" || mode == "retry" || mode == "process") {
+                    if (mode == "closed") tick(31000);
+                    else if (mode == "process") {
+                        // Потерянный старый датчик снова доступен для запуска.
+                        memset(cfg.tsaAddress, 1, 8);
+                        memset(sd.address, 1, 8);
+                        tick(8000);
+                        assert(cmd(Cmd::START_DIST) == Reply::SHOW_WATER_TEST);
+                        assert(answer(Cmd::SENSOR_SAVE_ADDRESS) == Reply::ERROR_INVALID_STATE);
+                        assert(!sm->pendingAddress && !state.webCalibStatus);
+                        out << 1;
+                        return 0;
+                    } else assert(answer(Cmd::SENSOR_CANCEL_SEARCH) == Reply::OK);
+                    if (mode == "retry") {
+                        temp[0] = 20;
+                        cmd(Cmd::IDENTIFY_TSA);
+                        tick(1100);
+                        temp[0] = 28;
+                        tick(1100);
+                        assert(state.webCalibStatus == SEARCH_FOUND && state.webSearchId != id);
+                        assert(answer(Cmd::SENSOR_CANCEL_SEARCH) == Reply::ERROR_INVALID_STATE);
+                    }
+                    assert(answer(Cmd::SENSOR_SAVE_ADDRESS) == Reply::ERROR_INVALID_STATE);
+                    unchanged();
+                } else {
+                    if (mode == "occupied") memset(cfg.aquaAddress, 1, 8);
+                    if (mode == "unplug") temp[0] = -127;
+                    EEPROM.failCommit = mode == "writeError";
+                    assert(answer(Cmd::SENSOR_SAVE_ADDRESS) == Reply::OK);
+                    assert(answer(Cmd::SENSOR_SAVE_ADDRESS) == Reply::ERROR_INVALID_STATE);
+                    tick(500);
+                    unchanged();
+                    assert(cmd(Cmd::START_DIST) == Reply::ERROR_INVALID_STATE);
+                    // Преобразование длится 800 мс, адаптер опрашивает менеджер раз в секунду.
+                    for (int i = 0; i < 140 && state.webCalibStatus == SEARCH_VERIFY; ++i) tick(10);
+                    if (mode == "writeError" || mode == "unplug" || mode == "occupied") {
+                        assert(state.webCalibStatus == (mode == "writeError" ? SEARCH_WRITE_ERROR : SEARCH_FAILED));
+                        unchanged();
+                        assert(!logger.count("saved slot="));
+                    } else {
+                        assert(state.webCalibStatus == SEARCH_SAVED);
+                        assert(answer(Cmd::SENSOR_SAVE_ADDRESS) == Reply::ERROR_INVALID_STATE);
+                        saved();
+                    }
+                }
+            }
+        }
+        // Проверяем строки журнала из этого запуска отдельно от состояния движка.
+        std::ofstream log("bind.log");
+        for (auto& line : logger.messages) log << line << "\n";
+        assert(log.good());
+        out << 1;
+        return 0;
+    }
+
     if (test.rfind("identify.", 0) == 0) {
         const string mode = test.substr(9);
         const auto start = rect ? Cmd::START_RECT : Cmd::START_DIST;
@@ -677,7 +881,7 @@ int main(int argc, char** argv) {
                 assert(state.webCalibStatus == 2 && logger.count("search found") == 1);
                 temp[0] = 20;
             } else if (local) menu.handleBackButton();
-            else cmd(Cmd::DIALOG_NO);
+            else engine.handleCommand(Cmd::SENSOR_CANCEL_SEARCH, state.webSearchId);
             assert(!sm->searchActive() && !sm->calibScanPending && !sm->calibCheckPending);
             assert(cmd(start) == Reply::ERROR_INVALID_STATE && !powered());
             if (mode == "lost") temp[3] = -127;
@@ -2344,7 +2548,7 @@ int main(int argc, char** argv) {
         clockms += 1000;
         engine.update();
         const bool found = state.webCalibStatus == 2;
-        cmd(Cmd::DIALOG_NO);
+        engine.handleCommand(Cmd::SENSOR_CANCEL_SEARCH, state.webSearchId);
         out << found << "/" << int(cfg.tsaAddress[0]) << "/" << int(EEPROM.read(ADDR_TSA_ADDRESS));
         return 0;
     }

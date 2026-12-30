@@ -1273,6 +1273,8 @@
                 }
                 
                 currentData.webCalibStatus = newData.webCalibStatus;
+                currentData.webCalibSensorName = newData.webCalibSensorName;
+                currentData.webSearchId = newData.webSearchId;
                 
                 // === Синхронизация мастера калибровки с ESP32 ===
                 if (newData.calibWizard) {
@@ -1892,27 +1894,37 @@
             }
             lastStage = stage;
 
-            if (currentData.webCalibStatus && currentData.webCalibStatus > 0) {
+            if (currentData.webCalibStatus > 0 && !cloudMode) {
                 const ws = currentData.webCalibStatus;
+                const name = currentData.webCalibSensorName || '';
+                const messages = {
+                    1: ['ПОИСК', 'Нагрейте один датчик более чем на 5 °C.'],
+                    2: ['ДАТЧИК НАЙДЕН', 'Сохранить привязку? До подтверждения адрес не меняется.'],
+                    3: ['ПОИСК ЗАВЕРШЁН', 'Время истекло или датчик недоступен. Повторите поиск.'],
+                    4: ['ГОТОВО', 'Адрес сохранён.'],
+                    5: ['НЕСКОЛЬКО ДАТЧИКОВ', 'Адрес не изменён. Повторите поиск, нагревая только один датчик.'],
+                    6: ['ОШИБКА ЗАПИСИ', 'Адрес не изменён. Повторите поиск.'],
+                    7: ['ПРОВЕРКА', 'Проверяем датчик перед записью…']
+                };
+                const [title, text] = messages[ws] || ['ОШИБКА', 'Проверьте версию страницы.'];
                 dPanel.style.display = 'flex';
-                const sensorName = currentData.webCalibSensorName || "";
-                if (ws == 1) {
-                    document.getElementById('dialog-title').textContent = "КАЛИБРОВКА " + sensorName;
-                    document.getElementById('dialog-text').textContent = "Грейте датчик " + sensorName + "...";
-                    document.getElementById('dialog-buttons').innerHTML = '<button onclick="sendCommand(\'DIALOG_NO\');closeDialogPanel()" class="bg-red-600 hover:bg-red-700 text-white px-8 py-3 rounded-lg font-bold">ОТМЕНА</button>';
-                    return;
-                } else if (ws == 2) {
-                    document.getElementById('dialog-title').textContent = "✓ ДАТЧИК НАЙДЕН";
-                    document.getElementById('dialog-text').textContent = "Датчик " + sensorName + " определён. Адрес сохранён.";
-                    document.getElementById('dialog-buttons').innerHTML = '<button onclick="sendCommand(\'DIALOG_YES\');closeDialogPanel()" class="bg-green-600 hover:bg-green-700 text-white px-8 py-3 rounded-lg font-bold">ОК</button>';
-                    return;
-                } else if (ws == 3) {
-                    document.getElementById('dialog-title').textContent = "✗ НЕ НАЙДЕН";
-                    document.getElementById('dialog-text').textContent = "Не удалось определить нагреваемый датчик " + sensorName + ".";
-                    document.getElementById('dialog-buttons').innerHTML = '<button onclick="sendCommand(\'DIALOG_YES\');closeDialogPanel()" class="bg-gray-600 hover:bg-gray-700 text-white px-8 py-3 rounded-lg font-bold">ОК</button>';
-                    return;
-                }
-}
+                document.getElementById('dialog-title').textContent = title + ' ' + name;
+                document.getElementById('dialog-text').textContent = text;
+                const buttons = document.getElementById('dialog-buttons');
+                buttons.innerHTML = '';
+                // Кнопка запоминает номер показанного поиска, даже если пришёл новый кадр.
+                const key = currentData.bootId + ':' + currentData.webSearchId;
+                const add = (label, action, color) => {
+                    const button = document.createElement('button');
+                    button.className = 'bg-' + color + '-600 text-white px-6 py-3 rounded-lg font-bold';
+                    button.textContent = label;
+                    button.onclick = () => sendCommand(action + ':' + key);
+                    buttons.appendChild(button);
+                };
+                if (ws === 2) add('Сохранить', 'SENSOR_SAVE', 'green');
+                if (ws !== 7) add(ws === 1 || ws === 2 ? 'Отмена' : 'ОК', 'SENSOR_CANCEL', 'red');
+                return;
+            }
 
             if (stage === 'WATER_TEST') { 
                 dPanel.style.display = 'flex';
@@ -2140,13 +2152,17 @@
         }
 
         async function sendCommand(cmd) {
+            // Старая кнопка локального поиска после перехода в облако тоже недействительна.
+            if (cloudMode && /^(IDENTIFY_|SENSOR_SAVE:|SENSOR_CANCEL:)/.test(cmd)) return;
             const now = Date.now();
             const sensor = cmd.startsWith('SENSOR_');
             if (cmd !== 'STOP' && !sensor && now - lastCommandTime < 800) return;
             lastCommandTime = now;
             const start = cmd === 'START_RECT' || cmd === 'START_DIST';
             const local = !(cloudMode && cloudApiUrl);
-            const label = sensor ? (cmd.startsWith('SENSOR_FINISH:') ? 'Завершить' : 'Продолжить')
+            const label = cmd.startsWith('SENSOR_SAVE:') ? 'Сохранить адрес' :
+                cmd.startsWith('SENSOR_CANCEL:') ? 'Закрыть поиск' :
+                sensor ? (cmd.startsWith('SENSOR_FINISH:') ? 'Завершить' : 'Продолжить')
                 : cmd === 'STOP' ? 'СТОП' : start ? 'СТАРТ' : cmd;
             let id;
             if (start) {
@@ -2314,25 +2330,23 @@
         function updateSensorSearch(data) {
             const idle = data.running === false && data.process === 0 &&
                 (data.stage === 'IDLE' || data.stage === 'ENDED');
-            const busy = data.webCalibStatus === 1 || data.sensorSearch === true;
-            currentData.canIdentify = idle && !busy;
+            const busy = [1,2,7].includes(data.webCalibStatus) || data.sensorSearch === true;
+            currentData.canIdentify = !cloudMode && idle && !busy;
             const allowed = currentData.canIdentify && !currentData.startPending;
             for (const button of document.querySelectorAll('[data-sensor-search]')) {
                 button.disabled = !allowed;
                 button.style.cursor = allowed ? 'pointer' : 'default';
             }
             const note = document.getElementById('sensor-search-note');
-            if (note) note.textContent = busy ? 'Уже идёт поиск датчика.' :
+            if (note) note.textContent = cloudMode ? 'Только просмотр. Для привязки используйте корпус или локальную страницу.' :
+                busy ? 'Уже идёт поиск датчика.' :
                 allowed ? 'Для определения выберите датчик и нагрейте его более чем на 5 °C.' :
                 'Только просмотр. Поиск и переназначение доступны после завершения процесса.';
         }
         function startSensorCalib(sensor) {
-            if (!currentData.canIdentify || currentData.startPending || currentData.process) return;
+            if (cloudMode || !currentData.canIdentify || currentData.startPending || currentData.process) return;
             return sendCommand('IDENTIFY_' + sensor);
         }
-        function confirmSensorCalib(save) { sendCommand(save ? 'DIALOG_YES' : 'DIALOG_NO'); closeDialogPanel(); }
-        function cancelSensorCalib() { closeDialogPanel(); }
-        function dismissCalibError() { sendCommand('DIALOG_NO'); closeDialogPanel(); }
         function completeCalibration() { sendCommand('FINISH_CALIBRATION'); }
 
         function formatTime(s) {

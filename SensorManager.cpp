@@ -72,10 +72,18 @@ void SensorManager::update() {
         if (sd.isConnected && !dsFresh(checkAt, sd.lastValidRead)) sd.loseReading();
     }
 
-    // А07. Срок проверяет сам контроллер, даже если меню или браузер закрыты.
-    if (searchActive() && (configManager.isProcessRunning() ||
-        (!calibScanPending && checkAt - sensorData[calibScanTarget].calibrationStartTime >= CALIBRATION_TIMEOUT))) {
-        finishSearch(configManager.isProcessRunning() ? "process active" : "timeout");
+    // А08. Закрытая страница не оставляет бессрочного разрешения на запись.
+    if ((pendingAddress || searchActive()) && (configManager.isProcessRunning() || expired())) {
+        const char* reason = configManager.isProcessRunning() ? "process active" : "timeout";
+        if (searchActive()) finishSearch(reason);
+        else discardCandidate(reason);
+    }
+    if (verifyingAddress) {
+        if (millis() - calibCheckRequestTime >= 800) {
+            const bool saved = dsFresh(millis(), calibCheckRequestTime) && saveCandidate();
+            finishSearch(saved ? "saved" : "verification failed");
+        }
+        return;
     }
 
     // === Этап 6: ожидание завершения асинхронного скана калибровки ===
@@ -176,6 +184,9 @@ bool SensorManager::startCalibration(SensorIndex index, bool fromWeb) {
     // запрос асинхронный, а чтение результатов происходит в update()
     // через 800 мс (finishCalibScan). Счётчик устройств берём из
     // последнего сканирования адресов — он не требует конвертации.
+    discardCandidate("superseded");
+    lastWeb = fromWeb;
+    result = SEARCH_FAILED;
     calibDeviceCount = sensors.getDeviceCount();
     if (calibDeviceCount == 0) {
         logger.log("DS18B20: search rejected, no devices");
@@ -189,6 +200,7 @@ bool SensorManager::startCalibration(SensorIndex index, bool fromWeb) {
     calibScanRequestTime = millis();
     calibScanPending = true;
     calibScanTarget = index;
+    result = SEARCH_RUNNING;
     webSearch = fromWeb;
     conversionInProgress = false; // Скан заменил обычную конвертацию.
     awaitSensorPoll = true;
@@ -201,152 +213,198 @@ bool SensorManager::startCalibration(SensorIndex index, bool fromWeb) {
     return true;
 }
 
-// === Этап 6: чтение результатов скана шины (вызывается из update()) ===
-void SensorManager::finishCalibScan() {
-    calibScanPending = false;
-
-    // Конвертация завершена — чтение адресов и температур мгновенное
-    for (int i = 0; i < calibDeviceCount; i++) {
-        sensors.getAddress(calibInitialAddrs[i], i);
-        calibInitialTemps[i] = sensors.getTempCByIndex(i);
-        
-        Serial.print("  Dev "); Serial.print(i); 
-        Serial.print(" Addr: ");
-        for(int j=0; j<8; j++) { Serial.print(calibInitialAddrs[i][j], HEX); Serial.print(":"); }
-        Serial.print(" T: "); Serial.println(calibInitialTemps[i]);
-    }
-
-    // Запускаем таймер калибровки (дальше — обычный поток проверки дельты)
-    sensorData[calibScanTarget].calibrationInProgress = true;
-    sensorData[calibScanTarget].calibrationStartTime = millis();
+// Срок отсчитывается от получения исходных измерений, как в А07.
+bool SensorManager::expired() const {
+    return !calibScanPending &&
+        millis() - sensorData[calibScanTarget].calibrationStartTime >= CALIBRATION_TIMEOUT;
 }
 
-// === НОВЫЙ МЕТОД: Проверка дельты для LCD (без диалогов) ===
-bool SensorManager::checkCalibrationDelta(SensorIndex index, DeviceAddress& foundAddr) {
-    if (index >= SENSOR_COUNT || index != calibScanTarget || !sensorData[index].calibrationInProgress) return false;
+static String addressText(const uint8_t* addr) {
+    char text[17];
+    for (int i = 0; i < 8; ++i) snprintf(text + 2*i, 3, "%02X", unsigned(addr[i]));
+    return String(text);
+}
 
-    // Не сохранять после истечения срока, в том числе между опросами шины.
-    if (configManager.isProcessRunning() ||
-        millis() - sensorData[index].calibrationStartTime >= CALIBRATION_TIMEOUT) {
+static bool goodReading(float t) {
+    return t >= -55.0f && t <= 125.0f; // Также исключает NaN и код обрыва −127.
+}
+
+// При повторном чтении используем физический адрес, даже если изменился порядок на шине.
+float SensorManager::scanReading(int i) {
+    const float value = sensors.getTempC(calibInitialAddrs[i]);
+    if (goodReading(value)) {
+        if (missing[i]) {
+            logger.log(String("DS18B20: scan restored ") + addressText(calibInitialAddrs[i]) +
+                       " ms=" + String(millis() - lostAt[i]));
+            missing[i] = false;
+        }
+    } else {
+        if (!missing[i]) {
+            missing[i] = true;
+            lostAt[i] = millis();
+            logger.log(String("DS18B20: scan lost ") + addressText(calibInitialAddrs[i]));
+        }
+        // Нельзя сравнивать температуру после обрыва с показанием до него.
+        calibInitialTemps[i] = DEVICE_DISCONNECTED_C;
+    }
+    return value;
+}
+
+void SensorManager::finishCalibScan() {
+    calibScanPending = false;
+    sensorData[calibScanTarget].calibrationStartTime = millis();
+    if (!dsFresh(millis(), calibScanRequestTime)) {
+        finishSearch("stale scan");
+        return;
+    }
+    for (int i = 0; i < calibDeviceCount; ++i) {
+        missing[i] = false;
+        addressKnown[i] = sensors.getAddress(calibInitialAddrs[i], i);
+        if (!addressKnown[i]) {
+            logger.log(String("DS18B20: scan address error index=") + String(i));
+            continue;
+        }
+        // Один и тот же адрес не должен считаться двумя разными кандидатами.
+        for (int j = 0; j < i; ++j)
+            if (addressKnown[j] && !memcmp(calibInitialAddrs[i], calibInitialAddrs[j], 8))
+                addressKnown[i] = false;
+        if (addressKnown[i]) calibInitialTemps[i] = scanReading(i);
+    }
+    sensorData[calibScanTarget].calibrationInProgress = true;
+}
+
+bool SensorManager::freeAddress(const uint8_t* addr) const {
+    const auto& cfg = configManager.getConfig();
+    const uint8_t* assigned[] = {cfg.tsaAddress, cfg.aquaAddress, cfg.tsarAddress, cfg.tankAddress};
+    for (int j = 0; j < SENSOR_COUNT; ++j) {
+        if (j == calibScanTarget) continue;
+        const auto& sd = sensorData[j];
+        if ((sd.isCalibrated && !memcmp(sd.address, addr, 8)) ||
+            !memcmp(assigned[j], addr, 8)) return false;
+    }
+    return true;
+}
+
+bool SensorManager::checkCalibrationDelta(SensorIndex index, DeviceAddress& foundAddr) {
+    if (index >= SENSOR_COUNT || index != calibScanTarget ||
+        !sensorData[index].calibrationInProgress) return false;
+    if (configManager.isProcessRunning() || expired()) {
         finishSearch(configManager.isProcessRunning() ? "process active" : "timeout");
         return false;
     }
-
-    // === Этап 6: неблокирующая проверка дельты ===
-    // Как было: каждый вызов делал БЛОКИРУЮЩУЮ конвертацию (~750 мс),
-    // замораживая интерфейс на каждую проверку. Теперь: первый вызов
-    // запускает конвертацию асинхронно и возвращает false; результаты
-    // читаем вызовами позже (опрос идёт раз в секунду — к тому моменту
-    // конвертация гарантированно готова).
     if (!calibCheckPending) {
-        sensors.setWaitForConversion(false);
         sensors.requestTemperatures();
         calibCheckRequestTime = millis();
         calibCheckPending = true;
-        return false;  // Результат будет готов на следующем опросе
+        return false;
     }
-    if (millis() - calibCheckRequestTime < 800) {
-        return false;  // Конвертация ещё идёт — опрос без блокировки
-    }
-    calibCheckPending = false;  // Конвертация готова, читаем ниже
+    if (millis() - calibCheckRequestTime < 800) return false;
+    calibCheckPending = false;
+    if (!dsFresh(millis(), calibCheckRequestTime)) return false;
 
-    Serial.print("[CalibCheck] ");
-    
-    float maxDelta = 0;
-    int maxDeltaIdx = -1;
-
-    for (int i = 0; i < calibDeviceCount; i++) {
-        float currentTemp = sensors.getTempCByIndex(i);
-        float delta = currentTemp - calibInitialTemps[i];
-        
-        Serial.print("D"); Serial.print(i); Serial.print("="); Serial.print(delta, 1); Serial.print(" ");
-
-        if (delta > CALIBRATION_TEMP_INCREASE) {
-            // Нашли нагретый. Проверим, не занят ли он уже другим слотом
-            bool alreadyUsed = false;
-            for (int j = 0; j < SENSOR_COUNT; j++) {
-                if (j != index && sensorData[j].isCalibrated && 
-                    memcmp(sensorData[j].address, calibInitialAddrs[i], 8) == 0) {
-                    alreadyUsed = true;
-                    break;
-                }
-            }
-            
-            if (!alreadyUsed && delta > maxDelta) {
-                maxDelta = delta;
-                maxDeltaIdx = i;
-            }
+    int match = -1;
+    for (int i = 0; i < calibDeviceCount; ++i) {
+        if (!addressKnown[i]) continue;
+        const float t = scanReading(i);
+        if (!goodReading(t)) continue;
+        if (!goodReading(calibInitialTemps[i])) {
+            calibInitialTemps[i] = t;
+            continue;
         }
+        if (t - calibInitialTemps[i] <= CALIBRATION_TEMP_INCREASE ||
+            !freeAddress(calibInitialAddrs[i])) continue;
+        if (match >= 0) {
+            result = SEARCH_MULTIPLE;
+            finishSearch("multiple candidates");
+            return false;
+        }
+        match = i;
     }
-    Serial.println();
-
-    if (maxDeltaIdx != -1) {
-        // НАЙДЕН!
-        memcpy(foundAddr, calibInitialAddrs[maxDeltaIdx], 8);
-        
-        // Сохраняем сразу в слот
-        memcpy(sensorData[index].address, foundAddr, 8);
-        sensorData[index].isCalibrated = true;
-        // Данные старого адреса не должны участвовать в фильтре нового.
-        sensorData[index].resetFilter();
-
-        // И сохраняем в EEPROM
-        saveAddressToConfig(index);
+    if (match < 0) return false;
+    memcpy(candidate, calibInitialAddrs[match], 8);
+    memcpy(foundAddr, candidate, 8);
+    logger.log(String("DS18B20: detected ") + addressText(candidate));
+    if (webSearch) {
+        result = SEARCH_FOUND;
+        pendingAddress = true;
         finishSearch("found");
-        
-        Serial.print("FOUND! Slot "); Serial.print(index); 
-        Serial.print(" Delta: "); Serial.println(maxDelta);
         return true;
     }
-
-    return false;
+    const bool saved = saveCandidate();
+    finishSearch(saved ? "saved" : "verification failed");
+    return saved;
 }
 
-// Старый метод для Web (оставляем как есть или адаптируем)
 bool SensorManager::checkCalibration(SensorIndex index, DeviceAddress& foundAddr) {
-    // Для Web используем ту же логику, что и для LCD
-    return checkCalibrationDelta(index, foundAddr);
+    return webSearch && checkCalibrationDelta(index, foundAddr);
 }
 
-// Один выход из поиска на любой фазе. Обычный опрос начнёт новую конвертацию.
+// Снимаем блокировку шины. Привязка в вебе остаётся прежней до отдельного ответа.
 void SensorManager::finishSearch(const char* reason) {
+    if (result == SEARCH_RUNNING || result == SEARCH_VERIFY) result = SEARCH_FAILED;
+    if (result != SEARCH_FOUND) pendingAddress = false;
     sensorData[calibScanTarget].calibrationInProgress = false;
-    calibScanPending = false;
-    calibCheckPending = false;
+    calibScanPending = calibCheckPending = verifyingAddress = false;
     calibDeviceCount = 0;
     webSearch = false;
     logger.log(String("DS18B20: search ") + reason + ", polling resumed");
 }
 
+void SensorManager::discardCandidate(const char* reason) {
+    if (!pendingAddress) return;
+    pendingAddress = false;
+    result = SEARCH_FAILED;
+    logger.log(String("DS18B20: candidate discarded, ") + reason);
+}
+
 void SensorManager::cancelCalibration(SensorIndex index) {
-    if (isCalibrating(index)) finishSearch("cancelled");
+    if (index != calibScanTarget) return;
+    if (searchActive()) finishSearch("cancelled");
+    else discardCandidate("cancelled");
 }
 
-void SensorManager::confirmCalibrationSave(SensorIndex index) {
-    // Не давать позднему подтверждению вмешаться в другой поиск или процесс.
-    if (!searchActive() && !configManager.isProcessRunning()) saveAddressToConfig(index);
-}
-
-void SensorManager::saveAddressToConfig(SensorIndex index) {
-    if (index >= SENSOR_COUNT || configManager.isProcessRunning() || !sensorData[index].isCalibrated) return;
-    
-    SystemConfig& cfg = configManager.getConfig();
-    uint8_t* targetAddr = nullptr;
-    int eepromAddr = 0;
-    
-    switch(index) {
-        case SENSOR_TSA: targetAddr = cfg.tsaAddress; eepromAddr = ADDR_TSA_ADDRESS; break;
-        case SENSOR_AQUA: targetAddr = cfg.aquaAddress; eepromAddr = ADDR_AQUA_ADDRESS; break;
-        case SENSOR_TSAR: targetAddr = cfg.tsarAddress; eepromAddr = ADDR_TSAR_ADDRESS; break;
-        case SENSOR_TANK: targetAddr = cfg.tankAddress; eepromAddr = ADDR_TANK_ADDRESS; break;
-        default: return;
+bool SensorManager::confirmCalibrationSave(SensorIndex index) {
+    if (index != calibScanTarget || !pendingAddress || searchActive()) return false;
+    if (configManager.isProcessRunning() || expired()) {
+        discardCandidate("confirmation expired");
+        return false;
     }
-    
-    memcpy(targetAddr, sensorData[index].address, 8);
-    configManager.saveSensorAddress(eepromAddr, sensorData[index].address);
-    configManager.saveConfig();
-    
-    Serial.print("Saved address for sensor "); Serial.print(index); Serial.println(" to EEPROM");
+    // Пока оператор выбирал, датчик могли отключить. Запрашиваем новый замер без задержки loop.
+    logger.log(String("DS18B20: confirmed ") + addressText(candidate));
+    pendingAddress = false;
+    verifyingAddress = true;
+    webSearch = true;
+    result = SEARCH_VERIFY;
+    awaitSensorPoll = true;
+    conversionInProgress = false;
+    sensors.requestTemperatures();
+    calibCheckRequestTime = millis();
+    return true;
+}
+
+bool SensorManager::saveCandidate() {
+    if (!goodReading(sensors.getTempC(candidate)) || !freeAddress(candidate) ||
+        configManager.isProcessRunning() || expired()) return false;
+    auto& cfg = configManager.getConfig();
+    uint8_t* fields[] = {cfg.tsaAddress, cfg.aquaAddress, cfg.tsarAddress, cfg.tankAddress};
+    const int offsets[] = {ADDR_TSA_ADDRESS, ADDR_AQUA_ADDRESS, ADDR_TSAR_ADDRESS, ADDR_TANK_ADDRESS};
+    const int i = calibScanTarget;
+    if (!configManager.commitSensorAddress(offsets[i], candidate)) {
+        result = SEARCH_WRITE_ERROR;
+        logger.log(String("DS18B20: write failed ") + addressText(candidate));
+        return false;
+    }
+    auto& sd = sensorData[i];
+    const String previous = addressText(fields[i]);
+    if (!sd.isCalibrated || memcmp(sd.address, candidate, 8)) {
+        sd = SensorData(); // Новому адресу не передаём историю, время и признак связи прежнего.
+        memcpy(sd.address, candidate, 8);
+        sd.isCalibrated = true;
+    }
+    memcpy(fields[i], candidate, 8);
+    result = SEARCH_SAVED;
+    logger.log(String("DS18B20: saved slot=") + String(i) + " " + previous + " -> " + addressText(candidate));
+    return true;
 }
 
 // Геттеры

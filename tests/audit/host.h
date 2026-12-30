@@ -98,9 +98,11 @@ struct Memory {
     // А14. Снимки содержимого при успешных commit только в опытах миграции.
     bool trace = false;
     std::vector<std::array<byte, 512>> snapshots;
+    bool failCommit = false;
     unsigned commitDelayMs = 0;
     bool commit() {
         clockms += commitDelayMs;
+        if (failCommit) return false;
         if (trace) snapshots.push_back(bytes);
         return true;
     }
@@ -112,6 +114,8 @@ struct Memory {
 struct OneWire { OneWire(int) {} };
 using DeviceAddress = byte[8];
 std::array<float, 4> temp{20, 21, 22, 23};
+// Порядок перечисления устройств не обязан совпадать с физическим адресом.
+std::array<int, 4> scanOrder{1, 2, 3, 4};
 struct DallasTemperature {
     DallasTemperature(OneWire*) {}
     void begin() {}
@@ -119,13 +123,14 @@ struct DallasTemperature {
     void requestTemperatures() {}
     int getDeviceCount() { return int(temp.size()); }
     bool getAddress(DeviceAddress addr, int i) {
-        memset(addr, i + 1, 8);
+        if (!scanOrder.at(i)) return false;
+        memset(addr, scanOrder.at(i), 8);
         return true;
     }
     float getTempC(DeviceAddress addr) {
         return addr[0] >= 1 && addr[0] <= temp.size() ? temp.at(addr[0] - 1) : -127;
     }
-    float getTempCByIndex(int i) { return temp.at(i); }
+    float getTempCByIndex(int i) { return temp.at(scanOrder.at(i) - 1); }
 };
 struct TwoWire {} Wire;
 float boxReading = 25, humidityReading = 44, pressurePa = 101325;

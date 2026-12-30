@@ -88,6 +88,12 @@ struct SensorLossState {
     uint8_t pending = 0;  // Ещё нужен ответ оператора, даже если данные вернулись.
 };
 
+// Значения используются также на двух страницах управления.
+enum SearchResult {
+    SEARCH_IDLE = 0, SEARCH_RUNNING = 1, SEARCH_FOUND = 2, SEARCH_FAILED = 3,
+    SEARCH_SAVED = 4, SEARCH_MULTIPLE = 5, SEARCH_WRITE_ERROR = 6, SEARCH_VERIFY = 7
+};
+
 struct SystemStatus {
     // Текущий процесс
     ProcessType activeProcess = PROCESS_NONE;
@@ -122,7 +128,8 @@ struct SystemStatus {
     String sensorErrorMsg = "";        // Список датчиков с проблемой, например "TSA TANK"
         // === Статус калибровки датчиков (для Web) ===
     bool sensorSearch = false;   // Единый поиск с корпуса или веба
-    int webCalibStatus = 0;      // 0=IDLE, 1=ПОИСК, 2=НАЙДЕН, 3=ОШИБКА
+    int webCalibStatus = SEARCH_IDLE;
+    int webSearchId = 0;  // Ответ действителен только для этого поиска.
     String webCalibSensorName = ""; // Имя датчика
 
     // === НОВЫЕ ПОЛЯ ДЛЯ ИНФОРМАЦИИ О ПРОЦЕССЕ (WEB) ===
@@ -226,7 +233,8 @@ enum class UiCommand {
     CALIB_CANCEL,              // Отмена калибровки
     // А06. Передаём номер показанного вопроса в param. Другие диалоги не затрагиваем.
     SENSOR_CONTINUE,
-    SENSOR_FINISH
+    SENSOR_FINISH,
+    SENSOR_SAVE_ADDRESS, SENSOR_CANCEL_SEARCH
 };
 
 // ==================== ОТВЕТЫ PROCESSENGINE ====================

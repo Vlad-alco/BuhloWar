@@ -184,15 +184,14 @@ void ProcessEngine::update() {
     checkSafety();
     monitorTemperatures();
     // Только веб-поиск обслуживается здесь. Поиском с корпуса управляет его меню.
-    if (!processRunning && currentStatus.webCalibStatus == 1) {
+    if (!processRunning && currentStatus.webCalibStatus != SEARCH_IDLE) {
         auto* sm = SensorManager::getInstance();
-        const auto idx = sensorNameToIndex(currentStatus.webCalibSensorName);
-        DeviceAddress addr;
-        if (sm->searchFromWeb() && sm->checkCalibration(idx, addr)) {
-            currentStatus.webCalibStatus = 2;
-        } else if (!sm->searchFromWeb()) {
-            currentStatus.webCalibStatus = 3;
+        if (sm->webResult() == SEARCH_RUNNING) {
+            DeviceAddress addr;
+            sm->checkCalibration(sensorNameToIndex(currentStatus.webCalibSensorName), addr);
         }
+        // Также передаём истечение срока, результат записи и смену владельца поиска.
+        currentStatus.webCalibStatus = sm->webResult();
     }
     // === СИНХРОНИЗАЦИЯ СОСТОЯНИЯ КАЛИБРОВКИ КЛАПАНОВ ===
     if (valveCalMenu) {
@@ -332,12 +331,24 @@ bool ProcessEngine::getFrame(ProcessFrame& out) const {
 
 // Облако передаёт только строку команды. Сверяем её целиком с показанным
 // вопросом этого включения. При выполнении движок ещё раз проверит номер.
-bool ProcessEngine::decodeSensorAnswer(const String& text, UiCommand& action, int& question) const {
+bool ProcessEngine::decodeSensorAnswer(const String& text, UiCommand& action, int& question, bool localWeb) const {
     if (!statusMutex || !xSemaphoreTake(statusMutex, pdMS_TO_TICKS(10))) return false;
     const auto& loss = publishFront->status.sensorLoss;
     const int id = loss.pending ? loss.questionId : 0;
+    const auto& status = publishFront->status;
+    const int search = status.webCalibStatus == SEARCH_IDLE ? 0 : status.webSearchId;
     const String boot = publishFront->bootId;
     xSemaphoreGive(statusMutex);
+    // Подтверждение относится к одному поиску и одному включению контроллера.
+    // Обе облачные ветки могут отвечать на потерю показаний, но не менять привязку.
+    if (search && localWeb && boot.length()) {
+        const String key = boot + ":" + String(search);
+        if (text == String("SENSOR_SAVE:") + key) action = UiCommand::SENSOR_SAVE_ADDRESS;
+        else if (text == String("SENSOR_CANCEL:") + key) action = UiCommand::SENSOR_CANCEL_SEARCH;
+        else return false;
+        question = search;
+        return true;
+    }
     if (!id || !boot.length()) return false;
     const String suffix = boot + ":" + String(id);
     if (text == String("SENSOR_CONTINUE:") + suffix) action = UiCommand::SENSOR_CONTINUE;
@@ -615,6 +626,25 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
     // Ответ о датчиках не передаём мастеру клапанов и штатным диалогам.
     if (command == UiCommand::SENSOR_CONTINUE || command == UiCommand::SENSOR_FINISH)
         return answerSensorLoss(command, param);
+    // До исполнения ответа в очереди могли начать другой поиск или процесс.
+    if (command == UiCommand::SENSOR_SAVE_ADDRESS || command == UiCommand::SENSOR_CANCEL_SEARCH) {
+        auto* sm = SensorManager::getInstance();
+        if (processRunning || param <= 0 || currentStatus.webSearchId != param ||
+            currentStatus.webCalibStatus == SEARCH_IDLE || sm->webResult() == SEARCH_IDLE)
+            return EngineResponse::ERROR_INVALID_STATE;
+        const auto idx = sensorNameToIndex(currentStatus.webCalibSensorName);
+        if (command == UiCommand::SENSOR_SAVE_ADDRESS) {
+            if (currentStatus.webCalibStatus != SEARCH_FOUND || !sm->confirmCalibrationSave(idx))
+                return EngineResponse::ERROR_INVALID_STATE;
+            currentStatus.webCalibStatus = SEARCH_VERIFY;
+        } else {
+            if (sm->webResult() == SEARCH_VERIFY) return EngineResponse::ERROR_BUSY;
+            sm->cancelCalibration(idx);
+            currentStatus.webCalibStatus = SEARCH_IDLE;
+            currentStatus.webCalibSensorName = "";
+        }
+        return EngineResponse::OK;
+    }
     // Проверяем при исполнении команды, даже если при отправке страница была в IDLE.
     if (command == UiCommand::IDENTIFY_TSA || command == UiCommand::IDENTIFY_AQUA ||
         command == UiCommand::IDENTIFY_TSAR || command == UiCommand::IDENTIFY_TANK) {
@@ -630,7 +660,9 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
         if (!sm->startCalibration(sensorNameToIndex(name), true))
             return EngineResponse::ERROR_INVALID_STATE;
         currentStatus.webCalibSensorName = name;
-        currentStatus.webCalibStatus = 1;
+        currentStatus.webSearchId = currentStatus.webSearchId >= 0x7fffffff ? 1 :
+                                    currentStatus.webSearchId + 1;
+        currentStatus.webCalibStatus = SEARCH_RUNNING;
         return EngineResponse::OK;
     }
     // Запоздалые ответы и тесты не должны снова открыть отбор во время охлаждения.
@@ -817,36 +849,7 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
             return EngineResponse::SHOW_PROCESS_SCREEN;
         }
     }
-    // Ответ на старый поиск не должен подменять диалог процесса.
-    if (!processRunning && command == UiCommand::DIALOG_NO) {
-    if (currentStatus.webCalibStatus >= 1 && currentStatus.webCalibStatus <= 3) {
-        SensorIndex idx = sensorNameToIndex(currentStatus.webCalibSensorName);
-        if (SensorManager::getInstance()->searchFromWeb()) SensorManager::getInstance()->cancelCalibration(idx);
-        currentStatus.webCalibStatus = 0;
-        currentStatus.webCalibSensorName = "";
-        Serial.println("[WebCalib] Cancelled");
-        logger.log("[WebCalib] Cancelled");
-        return EngineResponse::OK;
-    }
-}
-
-    if (!processRunning && command == UiCommand::DIALOG_YES) {
-    if (currentStatus.webCalibStatus == 2) { // Найден — сохраняем
-        SensorIndex idx = sensorNameToIndex(currentStatus.webCalibSensorName);
-        SensorManager::getInstance()->confirmCalibrationSave(idx);
-        currentStatus.webCalibStatus = 0;
-        currentStatus.webCalibSensorName = "";
-        Serial.println("[WebCalib] Saved");
-        logger.log("[WebCalib] Saved");
-        return EngineResponse::OK;
-    }
-    if (currentStatus.webCalibStatus == 3) { // Не найден — просто закрываем
-        currentStatus.webCalibStatus = 0;
-        currentStatus.webCalibSensorName = "";
-        return EngineResponse::OK;
-    }
-    // ... остальной DIALOG_YES (WATER_TEST и т.д.)
-}
+    // Обычные ответы диалогов процесса не подтверждают и не отменяют поиск.
     if (dialogPending && currentStage == Stage::WATER_TEST) {
         if (command == UiCommand::DIALOG_YES) {
             outputManager->closeWaterValve();
@@ -937,6 +940,7 @@ bool ProcessEngine::startProcess(ProcessType type) {
     // Отклонённый запуск не стирает итог предыдущего прогона.
     if (!configManager->startProcess(type)) return false;
     // Закрыть устаревший результат поиска до первого диалога запуска.
+    SensorManager::getInstance()->discardCandidate("process started");
     currentStatus.webCalibStatus = 0;
     currentStatus.webCalibSensorName = "";
     activeProcess = type;

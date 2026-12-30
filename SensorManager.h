@@ -117,7 +117,19 @@ private:
     void updateSensorData();
     float applySignalGuards(int index, float rawTemp);
     void loadAddressesFromConfig();
-    void saveAddressToConfig(SensorIndex index);
+    // А08. Найденный адрес не меняет настройки до успешной записи.
+    DeviceAddress candidate = {};
+    bool pendingAddress = false;
+    bool verifyingAddress = false;
+    bool addressKnown[MAX_CALIBRATION_DEVICES] = {};
+    bool missing[MAX_CALIBRATION_DEVICES] = {};
+    uint32_t lostAt[MAX_CALIBRATION_DEVICES] = {};
+    bool freeAddress(const uint8_t* addr) const;
+    float scanReading(int slot);
+    bool saveCandidate();
+    bool expired() const;
+    int result = SEARCH_IDLE;
+    bool lastWeb = false;
     
     SensorManager() : oneWire(ONE_WIRE_BUS), sensors(&oneWire) {}
     
@@ -148,17 +160,20 @@ public:
     bool isTANKConnected();
     
     // === НОВЫЙ МЕТОД ===
-    // Возвращает true если найден нагретый датчик > 5 градусов
+    // Для LCD успех означает запись, для веба — ожидание подтверждения.
     bool checkCalibrationDelta(SensorIndex index, DeviceAddress& foundAddr);
     // ===================
     
     bool startCalibration(SensorIndex index, bool fromWeb = false);
-    bool searchActive() const { return calibScanPending || sensorData[calibScanTarget].calibrationInProgress; }
+    bool searchActive() const { return verifyingAddress || calibScanPending || sensorData[calibScanTarget].calibrationInProgress; }
     bool waitingForPoll() const { return awaitSensorPoll; }
     bool searchFromWeb() const { return searchActive() && webSearch; }
     bool checkCalibration(SensorIndex index, DeviceAddress& foundAddr); // Оставим для Web
     void cancelCalibration(SensorIndex index);
-    void confirmCalibrationSave(SensorIndex index);
+    bool confirmCalibrationSave(SensorIndex index);
+    int searchResult() const { return result; }
+    int webResult() const { return lastWeb ? result : SEARCH_IDLE; }
+    void discardCandidate(const char* reason);
     
     bool isCalibrated(SensorIndex index);
     bool isCalibrating(SensorIndex index);

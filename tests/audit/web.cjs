@@ -77,6 +77,63 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if (process.argv[2] === 'bind') {
+        const sent = [], buttons = [];
+        const ui = {currentData:ctx.currentData, nextConfirmOpen:false, lastStage:'IDLE',
+            document:ctx.document, sendCommand:cmd=>sent.push(cmd)};
+        for (const id of ['dialog-panel','alert-panel','dialog-buttons','dialog-title','dialog-text'])
+            nodes[id] = {style:{}};
+        ctx.document.createElement = () => ({});
+        nodes['dialog-buttons'].appendChild = b => buttons.push(b);
+        vm.runInNewContext(source(html,'checkModals'), ui);
+        let seq = 0;
+        for (const remote of [false,true]) {
+            ui.cloudMode = remote;
+            if (remote) {
+                // Даже кадр с оставшимся локальным диалогом не открывает запись через облако.
+                await read(true,0,20,23,0,{bootId:'boot8',snapshot:++seq,process:0,stage:'IDLE',
+                    webSearchId:12,webCalibStatus:2,webCalibSensorName:'TSAR',running:false});
+                buttons.length = 0;
+                ui.checkModals();
+                assert.equal(buttons.length,0);
+                assert.equal(nodes['dialog-panel'].style.display,'none');
+                const count = posts.length;
+                for (const cmd of ['IDENTIFY_TSA','SENSOR_SAVE:boot8:12','SENSOR_CANCEL:boot8:12'])
+                    await ctx.sendCommand(cmd);
+                assert.equal(posts.length,count);
+                continue;
+            }
+            const show = async (ws, id) => {
+                await read(remote,0,20,23,0,{bootId:'boot8',snapshot:++seq,process:0,stage:'IDLE',
+                    webSearchId:id,webCalibStatus:ws,webCalibSensorName:'TSAR',running:false});
+                buttons.length = 0;
+                ui.checkModals();
+                assert.match(nodes['dialog-title'].textContent,/TSAR/);
+                if (ws !== 4) assert.doesNotMatch(nodes['dialog-text'].textContent,/Адрес сохранён/);
+            };
+            await show(1,11);
+            assert.deepEqual(buttons.map(b=>b.textContent),['Отмена']);
+            await show(2,11);
+            assert.deepEqual(buttons.map(b=>b.textContent),['Сохранить','Отмена']);
+            const prev = buttons[0];
+            assert.equal(sent.length,0);
+            await show(2,12);
+            prev.onclick();
+            buttons[1].onclick();
+            buttons[0].onclick();
+            assert.deepEqual(sent.splice(0),['SENSOR_SAVE:boot8:11','SENSOR_CANCEL:boot8:12','SENSOR_SAVE:boot8:12']);
+            await show(7,12);
+            assert.equal(buttons.length,0);
+            await show(4,12);
+            assert.equal(nodes['dialog-text'].textContent,'Адрес сохранён.');
+            for (const ws of [3,5,6]) {
+                await show(ws,13);
+                assert.deepEqual(buttons.map(b=>b.textContent),['ОК']);
+            }
+        }
+        return 'ok';
+    }
+
     if (process.argv[2] === 'search') {
         assert.equal((html.match(/<button disabled data-sensor-search/g)||[]).length, 4);
         const buttons = Array.from({length:4}, () => ({style:{}}));
@@ -96,6 +153,11 @@ async function probe(file, landscape) {
             }
         }
         const idle = {process:0,stage:'IDLE',running:false};
+        await read(true,0,21,24,0,idle);
+        assert.ok(buttons.every(b=>b.disabled));
+        assert.match(nodes['sensor-search-note'].textContent,/Только просмотр/);
+        ctx.startSensorCalib('TSA');
+        assert.equal(ctx.currentData.tsa,21);
         await read(false,0,21,24,0,{...idle,sensorSearch:true});
         assert.ok(buttons.every(b=>b.disabled));
         ctx.startSensorCalib('AQUA');

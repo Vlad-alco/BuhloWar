@@ -41,7 +41,7 @@ public:
     // (меню, loop) — там писатель и читатель в одной задаче.
     bool getStatusCopy(SystemStatus& out) const;
     bool getFrame(ProcessFrame& out) const;
-    bool decodeSensorAnswer(const String& text, UiCommand& action, int& question) const;
+    bool decodeSensorAnswer(const String& text, UiCommand& action, int& question, bool localWeb = false) const;
     const SensorData& getSensorData() { return sensorAdapter->getData(); } // Геттер датчиков
     bool startProcess(ProcessType type);
     bool stopCurrentProcess();
