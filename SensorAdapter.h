@@ -14,7 +14,11 @@
 class SensorAdapter {
 private:
     // BME280
-    Adafruit_BME280 bme;
+    // А12. Наблюдаем за штатным поиском без второго запроса на общую шину.
+    class DiagnosticBME280 : public Adafruit_BME280 {
+    public:
+        bool beginWithTrace(uint8_t address, TwoWire* wire);
+    } bme;
     bool bmeInitialized = false;
     uint8_t lastBmeAddress = 0x77;  // А12. После обнаружения первым проверяем знакомый адрес.
     uint8_t bmeFault = 0;           // Причина потери сохраняется до полного успешного чтения.

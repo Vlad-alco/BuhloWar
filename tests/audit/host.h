@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -75,7 +76,16 @@ struct String : string {
     float toFloat() { return std::atof(c_str()); }
 };
 
+// Перехватываем только диагностические строки А12, отдельно от журнала SD.
+std::vector<string> bmeUsb;
 struct LiquidCrystal_I2C {
+    void printf(const char* fmt, unsigned long ms, unsigned addr, const char* result) {
+        if (std::strncmp(fmt, "[BME280]", 8) != 0) return;
+        char line[96];
+        const int n = std::snprintf(line, sizeof(line), fmt, ms, addr, result);
+        assert(n > 0 && n < int(sizeof(line)));
+        bmeUsb.emplace_back(line);
+    }
     template<class... T> void print(T...) {}
     template<class... T> void println(T...) {}
     template<class... T> void printf(T...) {}
@@ -180,9 +190,19 @@ struct TwoWire {
 std::vector<int> bmeAttempts;
 float boxReading = 25, humidityReading = 44, pressurePa = 101325;
 int bmeAddress = 0x76, bmeReads = 0; // -1 — нет ответа на шине
+int bmeChipId = 0x60;
 struct Adafruit_BME280 {
+protected:
+    int32_t _sensorID = 0;
+public:
     enum { MODE_NORMAL, SAMPLING_X1, FILTER_OFF, STANDBY_MS_1000 };
-    bool begin(int address, TwoWire*) { bmeAttempts.push_back(address); return address == bmeAddress; }
+    bool begin(int address, TwoWire*) {
+        bmeAttempts.push_back(address);
+        // Как в Adafruit 2.3.0, при отсутствии ответа чтение ID пропускается.
+        if (address != bmeAddress) return false;
+        _sensorID = bmeChipId;
+        return _sensorID == 0x60;
+    }
     void setSampling(int, int, int, int, int, int) {}
     float readPressure() { ++bmeReads; return pressurePa; }
     float readTemperature() { return boxReading; }

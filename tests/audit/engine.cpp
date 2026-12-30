@@ -2334,6 +2334,43 @@ int main(int argc, char** argv) {
         }
         assert(!std::getline(log, line));
     };
+    if (test == "bmeUsb") {
+        // После успешного запуска старый ID не должен имитировать ответ на адрес.
+        assert(data.isBmeValid() && bmeUsb.size() == 2);
+        assert(bmeUsb[0].find(" addr=0x77 NO_ACK\n") != string::npos);
+        assert(bmeUsb[1].find(" addr=0x76 INIT_OK\n") != string::npos);
+        bmeAddress = -1;
+        tick(2500);
+        assert(!data.isBmeValid() && bmeUsb.size() == 2);
+        // Без ответа, затем ответ с неподтверждённым ID, затем исправный датчик.
+        auto retry = [&](const char* result, bool found) {
+            const size_t count = bmeUsb.size();
+            tick(30000 - (millis() - sensors.lastBmeRetryMs) - 100);
+            assert(bmeUsb.size() == count);
+            tick(100);
+            const string prefix = "[BME280] ms=" + std::to_string(millis()) + " addr=";
+            assert(bmeUsb.size() == count + (found ? 1 : 2));
+            assert(bmeUsb[count] == prefix + "0x76 " + result + "\n");
+            if (!found) assert(bmeUsb.back() == prefix + "0x77 NO_ACK\n");
+            assert(bmeAttempts.size() == bmeUsb.size());
+            assert(!data.isBmeValid() && !logger.count("BME280 restored"));
+        };
+        retry("NO_ACK", false);
+        bmeAddress = 0x76;
+        bmeChipId = 0xFF;
+        retry("ID_CHECK_FAILED", false);
+        bmeChipId = 0x60;
+        retry("INIT_OK", true);
+        tick(2000);
+        assert(data.isBmeValid() && bmeUsb.size() == 7);
+        // В tick() движок выполняется перед опросом. Новое чтение он увидит на следующем такте.
+        assert(!logger.count("BME280 restored"));
+        tick(10);
+        saveBmeLog();
+        assert(logger.count("BME280 no I2C reply") == 1 && logger.count("BME280 restored") == 1);
+        assert(!logger.count("[BME280]"));
+        out << 1; return 0;
+    }
     if (test == "bmeBounds") {
         // Физические границы включены. Отказ любого канала сохраняет весь предыдущий комплект.
         auto check = [&](float t, float p, float h, bool good) {

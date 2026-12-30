@@ -251,6 +251,7 @@ CASES = [
     ("A09", "lostExit", RECT, "1/130/1", None),
     ("A10", "limit", BOTH, "0", None),
     ("A10", "codes", ONCE, "00/11/22/33", None),
+    ("A12", "bmeUsb", ONCE, "1", None),
     ("A12", "bmeBounds", ONCE, "1", None),
     ("A12", "bmeRetry", BOTH, "1", None),
     ("A12", "bmePair", BOTH, "1", None),
@@ -611,12 +612,12 @@ def native_checks(tmp, groups, frames):
                                     ("writeError", "write failed"), ("multiple", "multiple candidates")):
                     if test == "bind." + case and (log.count(event) != 1 or "saved slot=" in log):
                         raise ValueError(test + ": " + log)
-            if test in ("bmePair", "bmeFinish", "bmeRetry", "bmeLate", "bmeTemp", "bmePress", "bmeHum"):
+            if test in ("bmeUsb", "bmePair", "bmeFinish", "bmeRetry", "bmeLate", "bmeTemp", "bmePress", "bmeHum"):
                 # Журнал модели после выгрузки очереди. Не считаем кадры измерениями.
                 log = (tmp / "system.log").read_text(encoding="utf-8-sig")
                 reason = {"bmeLate": "absent at startup", "bmeTemp": "read error: BOX",
                           "bmePress": "read error: pressure", "bmeHum": "read error: humidity",
-                          "bmeRetry": "no I2C reply"}.get(test, "read error: pressure humidity")
+                          "bmeUsb": "no I2C reply", "bmeRetry": "no I2C reply"}.get(test, "read error: pressure humidity")
                 periods = 2 if test == "bmeRetry" else 1
                 if (log.count("BME280 " + reason) != periods or log.count("BOX: data lost") != periods
                         or log.count("BME280 restored") != periods

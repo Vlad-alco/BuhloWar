@@ -67,13 +67,25 @@ bool SensorAdapter::begin(SensorManager* dsManager, TwoWire* wire) {
 }
 
 // ==================== BME280: ИНИЦИАЛИЗАЦИЯ/ВОССТАНОВЛЕНИЕ (этап 6) ====
+// В Adafruit BME280 2.3.0 после ответа на адрес библиотека записывает в
+// _sensorID один байт. Метка -1 отличает пропуск чтения от старого ID и от 0xFF.
+// Возвращаем ровно результат begin(). Вывод идёт только в USB, без записи на SD.
+bool SensorAdapter::DiagnosticBME280::beginWithTrace(uint8_t address, TwoWire* wire) {
+    _sensorID = -1;
+    const bool ready = Adafruit_BME280::begin(address, wire);
+    // Ошибка чтения ID тоже может дать неверный байт. Причину по нему не угадываем.
+    const char* result = ready ? "INIT_OK" : (_sensorID == -1 ? "NO_ACK" : "ID_CHECK_FAILED");
+    Serial.printf("[BME280] ms=%lu addr=0x%02X %s\n", millis(), static_cast<unsigned>(address), result);
+    return ready;
+}
+
 // Выделено из begin(), чтобы вызывать ПОВТОРНО при отвале датчика
 // (ретрай раз в 30 секунд из update()). Возвращает true при успехе.
 bool SensorAdapter::initBME() {
     // А12. Если знакомый адрес не ответил, проверяем второй. Повторы не дублируют журнал.
-    if (!bme.begin(lastBmeAddress, bmeWire)) {
+    if (!bme.beginWithTrace(lastBmeAddress, bmeWire)) {
         const uint8_t other = lastBmeAddress == 0x77 ? 0x76 : 0x77;
-        if (!bme.begin(other, bmeWire)) return false;
+        if (!bme.beginWithTrace(other, bmeWire)) return false;
         lastBmeAddress = other;
     }
     // Настройка BME280
