@@ -228,6 +228,9 @@ private:
     unsigned long alarmStartTime = 0;
     bool alarmTSA_Active = false;
     bool alarmBOX_Active = false;
+    // Отказ контроля BOX отличается от перегрева и не снимает его.
+    bool boxWasAvailable = false;
+    SensorEpisode boxEpisode;
     
     void printStartupInfo();
     

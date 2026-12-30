@@ -16,6 +16,7 @@ private:
     // BME280
     Adafruit_BME280 bme;
     bool bmeInitialized = false;
+    bool boxSample = false;  // Ответ на адрес BME ещё не даёт нового показания BOX.
     TwoWire* bmeWire = nullptr;            // Шина, на которой нашли BME (для повторной инициализации)
     unsigned long lastBmeRetryMs = 0;      // Момент последней попытки восстановления BME
     bool initBME();                        // Этап 6: выделенная инициализация/ретрай BME
@@ -64,6 +65,7 @@ public:
     
     // Статус датчиков
     bool isBME280Available() const { return bmeInitialized; }
+    bool hasBoxSample() const { return boxSample && currentData.isBmeValid(); }
     bool isDS18B20Available() const { return dsManager != nullptr; }
     
     // Утилиты расчетов

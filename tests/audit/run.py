@@ -232,9 +232,13 @@ CASES = [
     ("A08", "noRise", ONCE, "0/9/9", None),
     ("A08", "badScan", ONCE, "0/9/9", None),
     ("A08", "webSave", ONCE, "1/9/9", None),
+    *[("A09", "safety." + mode, BOTH, "1", None)
+      for mode in ("boxFirst", "tsaFirst", "same", "boxClears", "short",
+                   "boxLoss", "tsaLoss", "bothLoss", "stop", "deadline")],
+    *[("A09", "safety." + mode, RECT, "1", None) for mode in ("next", "finish")],
     ("A09", "box", BOTH, "1/1", None),
-    ("A09", "overlap", BOTH, "1/1", "0/0"),
-    ("A09", "brief", BOTH, "1/1", "0/0"),
+    ("A09", "overlap", BOTH, "1/1", None),
+    ("A09", "brief", BOTH, "1/1", None),
     ("A09", "signal", BOTH, "1/0/1/1", None),
     ("A09", "next", RECT, "1/130/1", None),
     ("A09", "lossTimer", RECT, "1/130/1", None),
@@ -538,6 +542,22 @@ def native_checks(tmp, groups, frames):
                                     ("writeError", "write failed"), ("multiple", "multiple candidates")):
                     if test == "bind." + case and (log.count(event) != 1 or "saved slot=" in log):
                         raise ValueError(test + ": " + log)
+            if test.startswith("safety."):
+                log = (tmp / "safety.log").read_text(encoding="utf-8")
+                case = test.split(".")[1]
+                periods = 2 if case == "short" else 1
+                active = case in ("deadline", "stop", "next", "finish")
+                expected = {"BOX OVERHEAT": periods, "BOX Normal": 0 if active else periods,
+                            "ALARM! TSA LIMIT": 1, "ALARM CLEARED: TSA Normal": int(not active)}
+                if case in ("boxLoss", "bothLoss"):
+                    expected.update({"BOX: data lost, warning held": 1, "BOX: monitoring resumed": 1})
+                    if not re.search(r"BOX: monitoring resumed, ms=[1-9]\d*", log):
+                        raise ValueError(test + ": " + log)
+                if case in ("tsaLoss", "bothLoss"):
+                    if not re.search(r"DS18B20 TSA .*восстановлен 3/3.*длительность мс=[1-9]\d*", log):
+                        raise ValueError(test + ": " + log)
+                if any(log.count(event) != count for event, count in expected.items()):
+                    raise ValueError(test + ": " + log)
             if test == "codes":
                 pairs = re.findall(r'"safety_code":(\d+),"safety":(\d+),', actual)
                 if len(pairs) != 4:
@@ -570,6 +590,8 @@ def web_checks(groups, frames):
             for group, case, target, known in [
                 ("A04", "stop100", "START_RECT/STOP", None),
                 ("A04", "stop1000", "START_RECT/STOP", None),
+                ("A09", "priority", "ВНИМАНИЕ/06:57/0|АВАРИЯ/02:10/1|АВАРИЯ/02:09/0|"
+                 "АВАРИЯ/02:08/0|ВНИМАНИЕ/06:57/0|НОРМА/06:57/0", None),
                 ("A10", "box", "ВНИМАНИЕ/06:57/0", None),
                 ("A10", "hot", "АВАРИЯ/02:10/1", None),
                 ("A10", "lost", "АВАРИЯ/02:03/0", "НОРМА/06:57/0"),
@@ -751,7 +773,7 @@ def main():
         if "A35" in groups:
             checks.extend(clock_checks(Path(folder)))
             checks.extend(deployment_checks(Path(folder)))
-        if groups.intersection({"A04", "A10", "A11"}):
+        if groups.intersection({"A04", "A09", "A10", "A11"}):
             checks.extend(web_checks(groups, frames))
 
     counts = dict.fromkeys(["PASS", "XFAIL", "XPASS", "FAIL"], 0)

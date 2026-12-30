@@ -41,6 +41,7 @@ bool SensorAdapter::begin(SensorManager* dsManager, TwoWire* wire) {
     currentData.aqua.value = -127.0f;
     currentData.tsar.value = -127.0f;
     currentData.tank.value = -127.0f;
+    boxSample = false;
     currentData.boxTemp = -127.0f;
     currentData.pressure = 0.0f;
     currentData.humidity = 0.0f;
@@ -168,6 +169,10 @@ void SensorAdapter::updateBME280Data() {
     float pressure = bme.readPressure();
     float humidity = bme.readHumidity();
     
+    // А09. Для возврата контроля BOX нужен новый комплект показаний.
+    // При повторном обнаружении на шине это условие выполнится только после чтения.
+    boxSample = isfinite(temp) && isfinite(pressure) && pressure > 0 &&
+                isfinite(humidity) && humidity >= 0 && humidity <= 100 && temp != -127.0f;
     if (isnan(temp) || isnan(pressure) || isnan(humidity)) {
         Serial.println("[SensorAdapter] BME280 read error!");
         bmeInitialized = false;

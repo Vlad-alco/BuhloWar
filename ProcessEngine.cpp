@@ -372,11 +372,12 @@ void ProcessEngine::checkSafety() {
     const SensorData& data = sensorAdapter->getData();
     SystemConfig& cfg = configManager->getConfig();
     
-    // --- 1. Проверка TSA (Приоритет выше) ---
+    // А09. Сначала определяем причину TSA и исходный срок VREAC.
+    // BOX проверяем независимо, даже когда его звук уступает место TSA.
     // Превышение после обрыва учитываем сразу. Для снятия тревоги нужны три ответа.
     if (data.tsa.fresh() && data.tsa.value > cfg.tsaLimit) {  // если датчик не валиден — тревога не срабатывает
         if (!alarmTSA_Active) {
-            alarmTSA_Active = true; 
+            alarmTSA_Active = true;
             alarmStartTime = millis();  // Этап 2.1: аварийный таймер в сим-времени (полный разгон)
             currentStatus.safety = SafetyState::WARNING_TSA;
             currentStatus.alarm = AlarmType::ALARM_TSA;
@@ -403,8 +404,8 @@ void ProcessEngine::checkSafety() {
         // нормализации TSA (ветка ниже). На новый старт процесса это не влияет:
         // startProcess() сбрасывает тревогу (строки 740-741), отсчёт начинается
         // заново с полным emergencyTime.
-            if (currentStatus.alarmTimerSec == 0 && currentStage != Stage::FINISHING_WORK && processRunning) {
-    currentStatus.safety = SafetyState::EMERGENCY;
+        if (currentStatus.alarmTimerSec == 0 && currentStage != Stage::FINISHING_WORK && processRunning) {
+            currentStatus.safety = SafetyState::EMERGENCY;
             changeStage(Stage::FINISHING_WORK);
             Serial.println("[Safety] VREAC time elapsed! -> FINISHING WORK");
 
@@ -436,46 +437,54 @@ void ProcessEngine::checkSafety() {
             logger.log("[Safety] VREAC time elapsed before confirmed recovery! -> FINISHING WORK");
         }
     } else {
-        // Температура в норме
-        if (alarmTSA_Active) { 
-            alarmTSA_Active = false; 
-            outputManager->stopAlarm(); 
+        if (alarmTSA_Active) {
+            alarmTSA_Active = false;
+            currentStatus.alarmTimerSec = 0;
             Serial.println("[Safety] TSA normalized.");
-            // === ЛОГИРОВАНИЕ ===
             logger.log("ALARM CLEARED: TSA Normal");
-            // ==================
-        }
-        if (!alarmBOX_Active) { 
-            currentStatus.safety = SafetyState::NORMAL; 
-            currentStatus.alarm = AlarmType::NONE; 
         }
     }
 
-    // --- 2. Проверка BOX (Только если нет аварии TSA и BME доступен) ---
-    // Если BME недоступен, boxTemp заморожен, проверку пропускаем
-    if (!alarmTSA_Active && currentStatus.bmeAvailable) {
-        if (data.boxTemp > cfg.boxMaxTemp) {
-            if (!alarmBOX_Active) {
-                alarmBOX_Active = true; 
-                currentStatus.safety = SafetyState::WARNING_BOX;
-                currentStatus.alarm = AlarmType::ATTENTION_BOX;
-                outputManager->alarmBeep(AlarmType::ATTENTION_BOX);
+    // Не используем признак из предыдущего кадра дисплея. При обрыве
+    // последнее состояние BOX сохраняется до достоверного измерения.
+    const bool boxAvailable = sensorAdapter->hasBoxSample();
+    if (boxAvailable != boxWasAvailable) {
+        boxWasAvailable = boxAvailable;
+        if (!boxAvailable) {
+            boxEpisode.lost = true;
+            boxEpisode.since = millis();
+            postSensorEvent(alarmBOX_Active ? "BOX: data lost, warning held" :
+                                              "BOX: data lost, monitoring suspended");
+        } else if (boxEpisode.lost) {
+            postSensorEvent(String("BOX: monitoring resumed, ms=") +
+                            String(uint32_t(millis() - boxEpisode.since)));
+            boxEpisode.lost = false;
+        }
+    }
+    if (boxAvailable) {
+        const bool hot = data.boxTemp > cfg.boxMaxTemp;
+        if (hot != alarmBOX_Active) {
+            alarmBOX_Active = hot;
+            if (hot) {
                 Serial.println("[Safety] BOX OVERHEAT!");
-                // === ЛОГИРОВАНИЕ ===
                 logger.log("WARNING: BOX OVERHEAT > " + String(cfg.boxMaxTemp) + "C");
-                // ==================
-            }
-        } else {
-            if (alarmBOX_Active) {
-                alarmBOX_Active = false; 
-                outputManager->stopAlarm();
-                currentStatus.safety = SafetyState::NORMAL; 
-                currentStatus.alarm = AlarmType::NONE;
+            } else {
                 Serial.println("[Safety] BOX Temp normalized.");
-                // === ЛОГИРОВАНИЕ ===
                 logger.log("WARNING CLEARED: BOX Normal");
-                // ==================
             }
+        }
+    }
+
+    // Приоритет TSA относится только к индикации и звуку. Его включение
+    // и аварийный переход уже обработаны выше. Возвращаем BOX без второй
+    // записи о перегреве и без перезапуска зуммера на каждом проходе.
+    if (!alarmTSA_Active) {
+        const auto nextAlarm = alarmBOX_Active ? AlarmType::ATTENTION_BOX : AlarmType::NONE;
+        currentStatus.safety = alarmBOX_Active ? SafetyState::WARNING_BOX : SafetyState::NORMAL;
+        if (currentStatus.alarm != nextAlarm) {
+            currentStatus.alarm = nextAlarm;
+            if (alarmBOX_Active) outputManager->alarmBeep(nextAlarm);
+            else outputManager->stopAlarm();
         }
     }
 }
@@ -968,6 +977,8 @@ bool ProcessEngine::startProcess(ProcessType type) {
     nasebTimeOverride = 0;   // ФИКС L1: сброс одноразовой подмены от прошлого процесса
     
     emergencyState = false; alarmTSA_Active = false; alarmBOX_Active = false;
+    currentStatus.alarm = AlarmType::NONE;
+    currentStatus.alarmTimerSec = 0;
     outputManager->stopAlarm(); outputManager->resetEmergency();
     
     razgonMixerStarted = false;

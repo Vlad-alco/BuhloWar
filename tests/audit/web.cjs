@@ -382,6 +382,15 @@ async function probe(file, landscape) {
         await read(cloud, 3, -127, 30, 0);
         codes.push(ctx.currentData.safety_code);
         values[mode + '.codes'] = codes.join('/');
+        // А09. Проверяем приоритет на обеих страницах при достоверных показаниях.
+        // Код канала, потеря TSA и точная граница порога проверяются отдельно в А10.
+        await read(cloud, 0, 25, 30, 0);
+        const chain = [];
+        for (const [code,t,b,left] of [[1,25,70,0], [2,95,70,130], [2,95,30,129],
+                                       [2,95,70,128], [1,25,70,0], [0,25,30,0]]) {
+            chain.push(await read(cloud, code, t, b, left));
+        }
+        values[mode + '.priority'] = chain.join('|');
         await read(cloud, 0, 25, 30, 0);
         values[mode + '.limit'] = await read(cloud, 0, 92, 30, 0);
         // Отправляем только в массив posts, без соединения с устройством.

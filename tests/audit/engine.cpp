@@ -2599,6 +2599,144 @@ int main(int argc, char** argv) {
     engine.update();
     assert(engine.currentStage == Stage::RAZGON && outputs.isHeaterOn() && powered());
 
+    if (test.rfind("safety.", 0) == 0) {
+        const string mode = test.substr(7);
+        const auto tsa = AlarmType::ALARM_TSA, box = AlarmType::ATTENTION_BOX;
+        logger.messages.clear();
+        // Статус LCD, опубликованный снимок и выбранный звук должны совпадать.
+        auto expect = [&](AlarmType sound) {
+            ProcessFrame frame;
+            assert(engine.getFrame(frame));
+            const auto safety = sound == tsa ? SafetyState::WARNING_TSA :
+                                sound == box ? SafetyState::WARNING_BOX : SafetyState::NORMAL;
+            assert(frame.status.safety == safety && frame.status.alarm == sound);
+            assert(outputs.currentAlarm == sound);
+            if (sound == tsa) {
+                assert(frame.status.line2.find("ALARMTSA") != string::npos);
+                assert(frame.status.alarmTimerSec > 0);
+                assert(outputs.bsm.totalCount == 3);
+            } else {
+                assert(frame.status.line2.find(sound == box ? "ATTENT" : "NORMA") != string::npos);
+                assert(!frame.status.alarmTimerSec);
+                if (sound == box) assert(outputs.bsm.totalCount == 2);
+            }
+        };
+        auto step = [&] {
+            clockms += 10;
+            if (data.tsa.status == SensorStatus::OK) data.tsa.readAt = millis();
+            engine.update();
+            engine.flushSensorEvent();
+        };
+        auto hot = [&] { data.tsa.value = cfg.tsaLimit + 1; step(); expect(tsa); };
+        auto setBox = [&](float t) { data.boxTemp = t; step(); };
+        if (mode == "stop" || mode == "deadline" || mode == "finish" || mode == "next") {
+            if (mode == "finish" || mode == "next") engine.changeStage(Stage::VALVE_CAL);
+            data.boxTemp = 70;
+            data.tsa.value = 95;
+            step();
+            const auto since = engine.alarmStartTime;
+            assert(engine.alarmBOX_Active && engine.alarmTSA_Active);
+            clockms += 50000;
+            data.tsa.status = SensorStatus::OFF;
+            engine.update();
+            assert(state.alarmTimerSec == 130);
+            if (mode == "stop") {
+                cmd(Cmd::STOP_PROCESS);
+                engine.update();
+                assert(!powered() && engine.currentStage == Stage::FINISHING_WORK);
+            }
+            if (mode == "finish" || mode == "next") {
+                cmd(mode == "finish" ? Cmd::FINISH_CALIBRATION : Cmd::NEXT_STAGE);
+                engine.update();
+                assert(engine.currentStage != Stage::VALVE_CAL && state.alarmTimerSec == 130);
+                assert(engine.alarmStartTime == since && outputs.currentAlarm == tsa);
+            }
+            clockms = since + 180000;
+            engine.update();
+            assert(!powered() && engine.currentStage == Stage::FINISHING_WORK);
+            assert(reports == 1 && engine.alarmBOX_Active && engine.alarmTSA_Active);
+            assert(logger.count("VREAC time elapsed") == (mode == "stop" ? 0 : 1));
+            if (mode != "stop") assert(state.safety == SafetyState::EMERGENCY);
+        } else if (mode == "tsaLoss" || mode == "bothLoss" || mode == "boxLoss") {
+            // Реальный путь ошибки через адаптер. При ошибке BME не подтверждаем
+            // остывание старым числом, даже если на шине снова ответил его адрес.
+            boxReading = 70;
+            temp[0] = 95;
+            tick(6000);
+            expect(tsa);
+            const auto since = engine.alarmStartTime;
+            if (mode != "boxLoss") temp[0] = -127;
+            if (mode != "tsaLoss") {
+                boxReading = NAN;
+                bmeAddress = -1;
+            }
+            tick(7000);
+            assert(engine.alarmBOX_Active && engine.alarmStartTime == since);
+            assert(state.alarmTimerSec == 180 - (millis() - since)/1000);
+            expect(tsa);
+            temp[0] = 20;
+            if (mode != "boxLoss") {
+                tick(4000);
+                assert(!data.isTsaValid());
+                expect(tsa);
+            }
+            tick(6100);
+            expect(box);
+            if (mode != "tsaLoss") {
+                assert(!sensors.hasBoxSample() && !logger.count("BOX Normal"));
+                bmeAddress = 0x76;
+                boxReading = 25;
+                sensors.lastBmeRetryMs = millis() - 30000;
+                tick(20);
+                assert(!sensors.hasBoxSample());
+                expect(box);
+                // Передаём очередной успешный ответ. Автоповтор чтения относится к А12.
+                sensors.bmeInitialized = true;
+            }
+            boxReading = 25;
+            tick(3000);
+            expect(AlarmType::NONE);
+        } else {
+            // Оба порядка, одновременное появление и снятие в разных порядках.
+            if (mode == "boxFirst") {
+                setBox(70);
+                expect(box);
+            }
+            if (mode == "same") data.boxTemp = 70;
+            hot();
+            const auto since = engine.alarmStartTime;
+            const auto beep = outputs.bsm.stepStart;
+            setBox(70);
+            assert(engine.alarmBOX_Active && engine.alarmStartTime == since);
+            expect(tsa);
+            assert(outputs.bsm.stepStart == beep);
+            if (mode == "boxClears" || mode == "short") {
+                setBox(cfg.boxMaxTemp);
+                expect(tsa);
+                assert(!engine.alarmBOX_Active && outputs.bsm.stepStart == beep);
+                if (mode == "short") {
+                    setBox(70);
+                    expect(tsa);
+                    setBox(25);
+                }
+            }
+            data.tsa.value = cfg.tsaLimit;
+            step();
+            expect((mode == "boxClears" || mode == "short") ? AlarmType::NONE : box);
+            const auto after = outputs.bsm.stepStart;
+            step();
+            assert(outputs.bsm.stepStart == after);
+            setBox(25);
+            expect(AlarmType::NONE);
+        }
+        for (int i=0; i<20; ++i) engine.flushSensorEvent();
+        std::ofstream log("safety.log");
+        for (const auto& line : logger.messages) log << line << "\n";
+        assert(log.good());
+        out << 1;
+        return 0;
+    }
+
     if (test == "alarmDeadline" || test == "staleHeat" || test == "staleTank") {
         if (test == "alarmDeadline") {
             data.tsa.value = 95;
