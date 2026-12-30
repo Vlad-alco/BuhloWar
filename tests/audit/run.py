@@ -269,6 +269,7 @@ CASES = [
     ("A12", "bmeLog", BOTH, "1/1/0", None),
     ("A12", "returnValid", RECT, "1/0", None),
     ("A12", "returnAbsent", RECT, "1/0", None),
+    ("A13", "mem.cloudStrings", ONCE, "1", None),
     ("A13", "mem.layout", ONCE, "1", "0"),
     ("A13", "mem.ambiguous", ONCE, "0", "1"),
     ("A13", "mem.blank", ONCE, "0/15|0/15", None),

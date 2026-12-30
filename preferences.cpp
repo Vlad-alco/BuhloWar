@@ -128,7 +128,9 @@ void ConfigManager::writeString(int address, const char* value, int maxLen) {
   for (int i = 0; i < len; i++) {
     EEPROM.write(address + 1 + i, value[i]);
   }
-  EEPROM.write(address + 1 + len, 0);  // Null terminator
+  // Первый байт хранит длину. При полной строке следующий байт уже принадлежит соседнему полю.
+  // При чтении readString добавляет завершающий ноль в буфер независимо от записи в EEPROM.
+  if (len < maxLen - 1) EEPROM.write(address + 1 + len, 0);
 }
 
 void ConfigManager::readString(int address, char* value, int maxLen) {

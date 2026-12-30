@@ -163,6 +163,29 @@ static void timerProbe(const string& scenario) {
 static void storageProbe(const string& scenario) {
     auto& cfg = configManager.getConfig();
     auto& out = std::cout;
+    if (scenario == "cloudStrings") {
+        // Проверяем каждую длину и обрезку отдельно, пока соседнее поле не перезаписано.
+        auto check = [&](int start, int next, int capacity) {
+            assert(next - start == capacity);
+            for (int len = 0; len <= capacity + 1; ++len) {
+                const string value(len, 'x');
+                const int stored = std::min(len, capacity - 1);
+                EEPROM.write(start - 1, 0x55);
+                EEPROM.write(next, 0x55);
+                configManager.writeString(start, value.c_str(), capacity);
+                assert(EEPROM.read(start - 1) == 0x55 && EEPROM.read(next) == 0x55);
+                assert(EEPROM.read(start) == stored);
+                if (stored < capacity - 1) assert(EEPROM.read(start + 1 + stored) == 0);
+                std::vector<char> buf(capacity, '?');
+                configManager.readString(start, buf.data(), capacity);
+                assert(buf[stored] == 0 && string(buf.data()) == value.substr(0, stored));
+            }
+        };
+        check(ADDR_CLOUD_URL, ADDR_CLOUD_API_KEY, sizeof(cfg.cloudUrl));
+        check(ADDR_CLOUD_API_KEY, ADDR_ENG_SPEED_GOL_base, sizeof(cfg.cloudApiKey));
+        out << 1;
+        return;
+    }
     if (scenario == "layout") {
         std::array<bool, EEPROM_SIZE> used{};
         bool separate = true;
