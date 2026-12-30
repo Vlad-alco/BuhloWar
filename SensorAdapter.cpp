@@ -23,7 +23,15 @@ bool SensorAdapter::begin(SensorManager* dsManager, TwoWire* wire) {
     
     // Инициализация BME280 (этап 6: вынесена в initBME() для повторных попыток)
     bmeWire = wire;            // Запоминаем шину — понадобится при восстановлении
+    lastBmeAddress = 0x77;
     bmeInitialized = initBME();
+    // При запуске сообщаем адрес найденного датчика отдельно от готовности данных.
+    if (bmeInitialized) {
+        logger.log(lastBmeAddress == 0x77 ? "BME280 found at 0x77, waiting for data" :
+                                           "BME280 found at 0x76, waiting for data");
+    }
+    bmeFault = bmeInitialized ? 0 : ABSENT_AT_BOOT;
+    currentData.bmeReadAt = 0;
     
     
     // Инициализация структуры данных
@@ -53,7 +61,7 @@ bool SensorAdapter::begin(SensorManager* dsManager, TwoWire* wire) {
     
     Serial.println(dsManager->getDiscoveredCount());
     Serial.print("  - BME280: ");
-    Serial.println(bmeInitialized ? "OK" : "NOT FOUND");
+    Serial.println(bmeInitialized ? "FOUND, waiting for data" : "NOT FOUND");
     
     return true;
 }
@@ -62,11 +70,11 @@ bool SensorAdapter::begin(SensorManager* dsManager, TwoWire* wire) {
 // Выделено из begin(), чтобы вызывать ПОВТОРНО при отвале датчика
 // (ретрай раз в 30 секунд из update()). Возвращает true при успехе.
 bool SensorAdapter::initBME() {
-    bool ok = bme.begin(BME280_ADDRESS_ALTERNATE, bmeWire);
-    if (!ok) {
-        Serial.println("[SensorAdapter] ERROR: Could not find BME280 sensor!");
-        logger.log("[SensorAdapter] ERROR: Could not find BME280 sensor!");
-        return false;
+    // А12. Если знакомый адрес не ответил, проверяем второй. Повторы не дублируют журнал.
+    if (!bme.begin(lastBmeAddress, bmeWire)) {
+        const uint8_t other = lastBmeAddress == 0x77 ? 0x76 : 0x77;
+        if (!bme.begin(other, bmeWire)) return false;
+        lastBmeAddress = other;
     }
     // Настройка BME280
     bme.setSampling(
@@ -78,7 +86,7 @@ bool SensorAdapter::initBME() {
         Adafruit_BME280::STANDBY_MS_1000
     );
     Serial.println("[SensorAdapter] BME280 initialized successfully");
-    logger.log("[SensorAdapter] BME280 initialized successfully");
+    // Обнаружение ещё не подтверждает восстановление показаний.
     return true;
 }
 
@@ -106,10 +114,9 @@ void SensorAdapter::update() {
     // датчик сам вернётся в работу без перезагрузки устройства.
     if (!bmeInitialized && (currentTime - lastBmeRetryMs >= 30000)) {
         lastBmeRetryMs = currentTime;
-        if (initBME()) {
-            Serial.println("[SensorAdapter] BME280 RESTORED after retry!");
-            logger.log("[SensorAdapter] BME280 restored after retry");
-        }
+        // Возобновляем опрос. До следующего чтения старый комплект остаётся недостоверным.
+        bmeInitialized = initBME();
+        if (bmeInitialized) lastBME280Update = millis();
     }
     
     // Обновление общей структуры данных
@@ -165,20 +172,31 @@ void SensorAdapter::updateDS18B20Data() {
 void SensorAdapter::updateBME280Data() {
     if (!bmeInitialized) return;
     
-    float temp = bme.readTemperature();
-    float pressure = bme.readPressure();
-    float humidity = bme.readHumidity();
-    
-    // А09. Для возврата контроля BOX нужен новый комплект показаний.
-    // При повторном обнаружении на шине это условие выполнится только после чтения.
-    boxSample = isfinite(temp) && isfinite(pressure) && pressure > 0 &&
-                isfinite(humidity) && humidity >= 0 && humidity <= 100 && temp != -127.0f;
-    if (isnan(temp) || isnan(pressure) || isnan(humidity)) {
-        Serial.println("[SensorAdapter] BME280 read error!");
+    // А12. Библиотека не возвращает признак ошибки передачи при чтении регистров.
+    // При отсутствии ответа не подставляем случайные числа вместо измерений.
+    bmeWire->beginTransmission(lastBmeAddress);
+    if (bmeWire->endTransmission() != 0) {
+        bmeFault = NO_REPLY;
+        boxSample = bmeInitialized = false;
+        return;
+    }
+    const float temp = bme.readTemperature();
+    const float pressure = bme.readPressure();
+    const float humidity = bme.readHumidity();
+
+    // Рабочие диапазоны Bosch BME280. Порог перегрева BOX проверяет отдельно движок.
+    bmeFault = 0;
+    if (!isfinite(temp) || temp < -40 || temp > 85) bmeFault |= BAD_BOX;
+    if (!isfinite(pressure) || pressure < 30000 || pressure > 110000) bmeFault |= BAD_PRESSURE;
+    if (!isfinite(humidity) || humidity < 0 || humidity > 100) bmeFault |= BAD_HUMIDITY;
+    boxSample = bmeFault == 0;
+    if (!boxSample) {
+        // Для ранее принятой поправки сохраняем последний полный комплект без изменения даты.
         bmeInitialized = false;
         return;
     }
-    
+
+    currentData.bmeReadAt = millis();
     currentData.boxTemp = temp;
     currentData.pressure = pressure / 100.0F; // Па -> гПа
     currentData.humidity = humidity;
@@ -200,7 +218,7 @@ void SensorAdapter::updateCurrentDataStruct() {
         currentData.tank.status = SensorStatus::NOT_FOUND;
     }
     
-    if (bmeInitialized) {
+    if (boxSample) {
         currentData.bmeStatus = SensorStatus::OK;
     } else {
         currentData.bmeStatus = SensorStatus::NOT_FOUND;
@@ -217,7 +235,7 @@ bool SensorAdapter::isAnySensorFailed() const {
                     currentData.tank.status == SensorStatus::OFF);
     
     // Проверка BME280
-    bool bmeFailed = (currentData.bmeStatus == SensorStatus::OFF);
+    bool bmeFailed = bmeFault != 0;
     
     return dsFailed || bmeFailed;
 }

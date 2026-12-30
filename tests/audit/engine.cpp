@@ -591,6 +591,11 @@ static void rangeProbe(const string& mode, const char* payload) {
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     const string test = argv[1];
+    if (test.rfind("bme", 0) == 0) {
+        // Каждый сценарий получает новый файл в отдельной временной папке запуска.
+        std::ofstream("system.log", std::ios::binary | std::ios::trunc);
+        logger.record = true;
+    }
     const bool rect = string(argv[2]) == "RECT";
     auto& cfg = configManager.getConfig();
     cfg = SystemConfig{};
@@ -2315,7 +2320,54 @@ int main(int argc, char** argv) {
         overlapProbe(test.substr(8), argv[2]);
         return 0;
     }
+    auto saveBmeLog = [&] {
+        for (unsigned i=0; i<engine.SENSOR_EVENTS; ++i) engine.flushSensorEvent();
+        // Сопоставляем все вызовы с фактически записанными строками, включая их порядок.
+        std::ifstream log("system.log", std::ios::binary);
+        char bom[3];
+        log.read(bom, 3);
+        assert(log && !memcmp(bom, "\xef\xbb\xbf", 3));
+        string line;
+        for (const auto& event : logger.messages) {
+            assert(std::getline(log, line) && line.front() == '[');
+            assert(line.substr(line.find("] ") + 2) == event + "\r");
+        }
+        assert(!std::getline(log, line));
+    };
+    if (test == "bmeBounds") {
+        // Физические границы включены. Отказ любого канала сохраняет весь предыдущий комплект.
+        auto check = [&](float t, float p, float h, bool good) {
+            const auto prior = data;
+            boxReading = t; pressurePa = p; humidityReading = h;
+            sensors.lastBmeRetryMs = millis() - 30000;
+            tick(2100);
+            assert(data.isBmeValid() == good && sensors.isBME280Available() == good);
+            if (good) assert(data.bmeReadAt != prior.bmeReadAt && data.boxTemp == t &&
+                             data.pressure == p/100 && data.humidity == h);
+            else assert(data.bmeReadAt == prior.bmeReadAt && prior.boxTemp == data.boxTemp &&
+                        prior.pressure == data.pressure && prior.humidity == data.humidity);
+        };
+        check(-40,30000,0,true);
+        check(85,110000,100,true);
+        assert(engine.alarmBOX_Active);
+        check(-41,99000,50,false);
+        check(86,99000,50,false);
+        check(20,29999,50,false);
+        check(20,110001,50,false);
+        check(20,99000,-1,false);
+        check(20,99000,101,false);
+        check(INFINITY,99000,50,false);
+        check(20,INFINITY,50,false);
+        check(20,99000,INFINITY,false);
+        check(25,99000,50,true);
+        assert(!engine.alarmBOX_Active);
+        out << 1; return 0;
+    }
     if (test == "bme76" || test == "bme77" || test == "bmeAbsent" || test == "bmeZero") {
+        if (test == "bme77") assert(bmeAttempts.size() == 1 && logger.count("BME280 found at 0x77") == 1);
+        if (test == "bme76") assert(bmeAttempts.size() == 2 && logger.count("BME280 found at 0x76") == 1);
+        if (test == "bmeAbsent") assert(logger.count("BME280 absent at startup") == 1);
+        if (test == "bmeZero") assert(logger.count("BME280 read error: pressure") == 1);
         out << data.isBmeValid() << "/" << (bmeReads > 0);
         return 0;
     }
@@ -2323,6 +2375,7 @@ int main(int argc, char** argv) {
         assert(!data.isBmeValid() && !bmeReads);
         bmeAddress = 0x76;
         tick(35000);
+        saveBmeLog();
         out << data.isBmeValid() << "/" << (bmeReads > 0);
         return 0;
     }
@@ -2599,6 +2652,69 @@ int main(int argc, char** argv) {
     engine.update();
     assert(engine.currentStage == Stage::RAZGON && outputs.isHeaterOn() && powered());
 
+    if (test == "bmeRetry") {
+        assert((bmeAttempts == std::vector<int>{0x77,0x76}));
+        const auto first = data.bmeReadAt;
+        bmeAddress = -1;
+        tick(2500);
+        assert(!data.isBmeValid() && data.bmeReadAt == first);
+        bmeAddress = 0x77;
+        pressurePa = 0;
+        tick(22000);
+        assert((bmeAttempts == std::vector<int>{0x77,0x76,0x76,0x77}));
+        assert(!data.isBmeValid() && !logger.count("BME280 restored"));
+        pressurePa = 99000;
+        tick(31000);
+        assert(data.isBmeValid() && data.pressure == 990 && bmeAttempts.size() == 5 && bmeAttempts.back() == 0x77);
+        // Новый краткий отказ у самой границы поиска. Успех поиска не снимает отказ.
+        bmeAddress = -1;
+        tick(2100);
+        bmeAddress = 0x77;
+        sensors.lastBmeRetryMs = millis() - 30000;
+        tick(2000);
+        assert(!data.isBmeValid() && logger.count("BME280 restored") == 1);
+        tick(100);
+        assert(data.isBmeValid());
+        saveBmeLog();
+        out << 1; return 0;
+    }
+    if (test == "bmePair" || test == "bmeFinish") {
+        // Совместная потеря TSA и двух каналов BME. Проверяем ответ до и после восстановления.
+        const bool finish = test == "bmeFinish";
+        temp[0] = -127; pressurePa = 0; humidityReading = 101;
+        tick(6000);
+        const auto& loss = state.sensorLoss;
+        const int id = loss.questionId;
+        assert(id && loss.active == (SensorLossState::TSA | SensorLossState::BME));
+        if (!finish) assert(engine.handleCommand(Cmd::SENSOR_CONTINUE,id) == EngineResponse::OK);
+        temp[0] = 20; pressurePa = 99000; humidityReading = 51;
+        sensors.lastBmeRetryMs = millis() - 30000;
+        tick(11000);
+        assert(!loss.active && data.isBmeValid() && data.isTsaValid());
+        if (finish) {
+            assert(engine.handleCommand(Cmd::SENSOR_FINISH,id) == EngineResponse::SHOW_PROCESS_SCREEN);
+            assert(!powered() && engine.currentStage == Stage::FINISHING_WORK);
+        } else assert(engine.currentStage == Stage::RAZGON && powered());
+        saveBmeLog();
+        out << 1; return 0;
+    }
+    if (test == "bmeMidterm") {
+        // 89°C ниже уставки 90°C при нормальном давлении. После восстановления при 950 гПа порог достигнут.
+        cfg.midterm = 900; cfg.bakStopTemp = 99;
+        engine.changeStage(Stage::OTBOR);
+        engine.update();
+        pressurePa = 0;
+        tick(2500);
+        assert(!data.isBmeValid());
+        data.tank.value = 89;
+        engine.update();
+        assert(engine.currentStage == Stage::OTBOR);
+        temp[3] = 89; pressurePa = 95000;
+        sensors.lastBmeRetryMs = millis() - 30000;
+        tick(6000);
+        assert(data.isBmeValid() && engine.currentStage == Stage::REPLACEMENT);
+        out << 1; return 0;
+    }
     if (test == "alarmFrames") {
         // Реальные снимки модели и тот же JSON, который уходит в оба канала.
         auto capture = [&] {
@@ -2628,9 +2744,9 @@ int main(int argc, char** argv) {
         capture();
         tick(2200);
         capture();
-        // А12 проверяет автоматическое подключение отдельно.
+        // А12. Ускоряем только срок поиска, сам опрос возобновляет адаптер.
         bmeAddress = 0x76;
-        sensors.bmeInitialized = true;
+        sensors.lastBmeRetryMs = millis() - 30000;
         boxReading = 25;
         tick(3000);
         capture();
@@ -2736,8 +2852,7 @@ int main(int argc, char** argv) {
                 tick(20);
                 assert(!sensors.hasBoxSample());
                 expect(box);
-                // Передаём очередной успешный ответ. Автоповтор чтения относится к А12.
-                sensors.bmeInitialized = true;
+                assert(sensors.bmeInitialized && !data.isBmeValid());
             }
             boxReading = 25;
             tick(3000);
@@ -2868,6 +2983,8 @@ int main(int argc, char** argv) {
         engine.changeStage(Stage::TELO);
         engine.update();
         assert(engine.teloRefCaptured && engine.teloBmeReferenceCaptured == (test == "returnValid"));
+        ProcessFrame frame;
+        assert(engine.getFrame(frame) && (frame.referencePressure > 0) == engine.teloBmeReferenceCaptured);
         data.tsar.value = 79;
         engine.update();
         assert(engine.currentStage == Stage::NASEBYA && engine.counter == 1);
@@ -2896,6 +3013,7 @@ int main(int argc, char** argv) {
                 stale |= data.isBmeValid();
             }
         }
+        saveBmeLog();
         if (test == "bmeLog") {
             out << logger.count("BME280 read error") << "/" << logger.count("BME280 restored")
                 << "/" << premature;

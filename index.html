@@ -293,7 +293,7 @@
                             <i data-lucide="droplets" class="w-6 h-6" id="icon-water-hdr" title="Вода"></i>
                         </div>
                         <!-- BME status indicator -->
-                        <div id="bme-status-badge" class="bme-badge bme-ok ml-1">BME +</div>
+                        <div id="bme-status-badge" class="bme-badge bme-err ml-1">BME --</div>
                     </div>
                 </div>
             </header>
@@ -308,7 +308,7 @@
                 <div class="flex items-center justify-between gap-1.5 sm:gap-2 text-[11px] sm:text-xs">
                     <button onclick="showPage('settings')" class="w-7 h-7 sm:w-8 sm:h-8 bg-gray-700 hover:bg-gray-600 rounded-lg flex items-center justify-center flex-shrink-0"><i data-lucide="settings" class="w-4 h-4 text-gray-300"></i></button>
                     <button onclick="testAlarm()" class="w-7 h-7 sm:w-8 sm:h-8 bg-gray-700 hover:bg-gray-600 rounded-lg flex items-center justify-center flex-shrink-0" title="Test alarm"><i data-lucide="volume-2" class="w-4 h-4 text-gray-300"></i></button>
-                    <div class="text-center flex-shrink-0"><div class="text-blue-400 font-bold" id="pressure-value">760</div><span class="text-gray-500 text-[9px] sm:text-[10px]">mm Hg</span></div>
+                    <div class="text-center flex-shrink-0"><div class="text-blue-400 font-bold" id="pressure-value">--</div><span class="text-gray-500 text-[9px] sm:text-[10px]">mm Hg</span></div>
                     <div class="text-center flex-shrink-0"><div class="text-green-400 font-bold" id="power-display">3000</div><span class="text-gray-500 text-[9px] sm:text-[10px]">W</span></div>
                     
                     <!-- ИСПРАВЛЕНО: Температура и Влажность -->
@@ -420,7 +420,7 @@
                             <div class="text-gray-500" style="font-size:10px">790</div>
                             <div class="flex-1 w-4 relative my-1" style="min-height:80px;">
                                 <div class="baro-tube">
-                                    <div id="baro-mercury" class="baro-mercury"></div>
+                                    <div id="baro-mercury" hidden class="baro-mercury"></div>
                                     <div class="baro-marks">
                                         <div class="baro-mark major"></div><div class="baro-mark"></div><div class="baro-mark"></div>
                                         <div class="baro-mark major"></div><div class="baro-mark"></div><div class="baro-mark"></div>
@@ -431,11 +431,11 @@
                             </div>
                             <div class="text-gray-500" style="font-size:10px">720</div>
                             <div class="text-center mt-1">
-                                <div class="text-cyan font-bold" id="press-val-m" style="font-size:16px;font-variant-numeric:tabular-nums;">760</div>
+                                <div class="text-cyan font-bold" id="press-val-m" style="font-size:16px;font-variant-numeric:tabular-nums;">--</div>
                                 <div class="text-gray-500" style="font-size:9px">мм.рт.ст</div>
                             </div>
                             <div class="text-center mt-1" style="font-size:11px">
-                                <span id="press-corr-m" class="text-amber" style="font-variant-numeric:tabular-nums;">0.0</span>°
+                                <span id="press-corr-m" class="text-amber" style="font-variant-numeric:tabular-nums;">--</span>°
                             </div>
                         </div>
                     </div>
@@ -1047,6 +1047,9 @@
                 Number.isFinite(data.box_temp) && data.box_temp > -100;
             currentData.tsa = tsaOK ? data.tsa : undefined;
             currentData.box_temp = boxOK ? data.box_temp : undefined;
+            // А12. Сохранённое для расчётов давление не является свежим измерением.
+            currentData.bmeWorking = data.bmeWorking === true && boxOK &&
+                Number.isFinite(data.pressure) && data.pressure > 0 && Number.isFinite(data.humidity);
             currentData.alarmTimerSec = Number.isInteger(data.alarmTimerSec) && data.alarmTimerSec >= 0
                 ? data.alarmTimerSec : null;
             currentData.safety_detail = code === 2 && !tsaOK ? 'TSA недоступен. Отсчёт продолжается' :
@@ -1238,7 +1241,6 @@
                 currentData.pressure = newData.pressure;
                 currentData.box_temp = newData.box_temp;
                 currentData.humidity = newData.humidity;
-                currentData.bmeWorking = newData.bmeWorking;
                     currentData.power = newData.power;
                     currentData.network_mode = newData.network_mode || 'X';  // Режим сети W/A/X
                 
@@ -1375,14 +1377,15 @@
             
             // Время процесса отображается только под диаграммой (center-time-val)
             const pressureInfoEl = document.getElementById('pressure-value');
-            if (pressureInfoEl) pressureInfoEl.textContent = Math.round(currentData.pressure || 0);
+            const bme = bmeDisplay();
+            if (pressureInfoEl) pressureInfoEl.textContent = bme.pressure;
             document.getElementById('power-display').textContent = currentData.power || 0;
             
             // === ШАПКА: Температура и Влажность ===
             const boxMax = currentData.cfg ? currentData.cfg.boxMaxTemp : '--';
             document.getElementById('box-temp-value').textContent = Number.isFinite(currentData.box_temp) ? currentData.box_temp.toFixed(0) : '--';
             document.getElementById('box-temp-max').textContent = boxMax;
-            document.getElementById('humidity-value').textContent = (currentData.humidity || 0).toFixed(0);
+            document.getElementById('humidity-value').textContent = bme.humidity;
             // =====================================
             
             updateHeaderIcons();
@@ -1524,15 +1527,12 @@
             document.getElementById('center-time-val').textContent = formatTime(currentData.time || 0);
             updateCalculationsBlock();
 
-            document.getElementById('press-val-m').textContent = Math.round(currentData.pressure || 760);
-            
-            let pressCorr = ((currentData.pressure || 760) - 760) * 0.037;
-            let pressCorrText = (pressCorr >= 0 ? "+" : "") + pressCorr.toFixed(2);
+            const bme = bmeDisplay();
+            document.getElementById('press-val-m').textContent = bme.pressure;
             const pressCorrEl = document.getElementById('press-corr-m');
-            pressCorrEl.textContent = pressCorrText;
+            pressCorrEl.textContent = bme.correction;
             pressCorrEl.style.color = "var(--amber)";
-            
-            if (!gaugeAnimating) updateBarometer(currentData.pressure || 760);
+            if (!gaugeAnimating || !currentData.bmeWorking) updateBarometer(currentData.pressure);
 
             // BME status
             const bmeBadge = document.getElementById('bme-status-badge');
@@ -1725,9 +1725,19 @@
         function drawGauge(animValue = null) { /* no-op: gauge canvas удалён */ }
         function animateGaugeEntry() { /* no-op: gauge canvas удалён */ }
 
+        // А12. Прочерки вместо подстановки начальных или старых значений.
+        function bmeDisplay() {
+            if (!currentData.bmeWorking) return {pressure:'--', humidity:'--', correction:'--'};
+            const corr = (currentData.pressure - 760) * 0.037;
+            return {pressure:Math.round(currentData.pressure), humidity:currentData.humidity.toFixed(0),
+                    correction:(corr >= 0 ? '+' : '') + corr.toFixed(2)};
+        }
+
         function updateBarometer(pressureMmHg) {
             const el = document.getElementById('baro-mercury');
             if (!el) return;
+            el.hidden = !currentData.bmeWorking;
+            if (el.hidden) return;
             const minP = 720; const maxP = 790;
             let pct = ((pressureMmHg - minP) / (maxP - minP)) * 100;
             pct = Math.max(0, Math.min(100, pct));
@@ -2379,7 +2389,7 @@
                 animateGaugeEntry();
                 const baro = document.getElementById('baro-mercury');
                 if(baro) baro.style.height = '0%';
-                setTimeout(() => updateBarometer(currentData.pressure || 760), 50);
+                setTimeout(() => updateBarometer(currentData.pressure), 50);
             } else {
                 gaugeAnimating = false;
             }

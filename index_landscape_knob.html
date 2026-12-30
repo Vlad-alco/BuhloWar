@@ -1653,7 +1653,7 @@
                         <div style="text-align:center;">
                             <div class="baro-range">790</div>
                             <div class="baro-tube-wrap" style="height:160px;">
-                                <div class="baro-mercury" id="baro-mercury"></div>
+                                <div class="baro-mercury" id="baro-mercury" hidden></div>
                                 <div class="baro-tube-marks">
                                     <div class="baro-mark major"></div><div class="baro-mark"></div><div class="baro-mark"></div>
                                     <div class="baro-mark major"></div><div class="baro-mark"></div><div class="baro-mark"></div>
@@ -1664,10 +1664,10 @@
                             <div class="baro-range">720</div>
                         </div>
                         <div class="baro-values">
-                            <div class="baro-val" id="press-val-hud">760</div>
+                            <div class="baro-val" id="press-val-hud">--</div>
                             <div class="baro-unit">мм.рт.ст</div>
-                            <div class="baro-corr" id="press-corr-hud">+0.00°</div>
-                            <div id="bme-status-badge" class="bme-badge bme-ok" style="margin-top:6px;">BME +</div>
+                            <div class="baro-corr" id="press-corr-hud">--°</div>
+                            <div id="bme-status-badge" class="bme-badge bme-err" style="margin-top:6px;">BME --</div>
                         </div>
                     </div>
                 </div>
@@ -2368,6 +2368,9 @@
                 Number.isFinite(data.box_temp) && data.box_temp > -100;
             currentData.tsa = tsaOK ? data.tsa : undefined;
             currentData.box_temp = boxOK ? data.box_temp : undefined;
+            // А12. Сохранённое для расчётов давление не является свежим измерением.
+            currentData.bmeWorking = data.bmeWorking === true && boxOK &&
+                Number.isFinite(data.pressure) && data.pressure > 0 && Number.isFinite(data.humidity);
             currentData.alarmTimerSec = Number.isInteger(data.alarmTimerSec) && data.alarmTimerSec >= 0
                 ? data.alarmTimerSec : null;
             currentData.safety_detail = code === 2 && !tsaOK ? 'TSA недоступен. Отсчёт продолжается' :
@@ -2852,7 +2855,7 @@
                 currentData.outlets=rectOutlets(newData);
                 // Copy all data fields
                 ['tsa','tsar','aqua','tank','stage','time','process','str_bak','str_out','str_bak_valid','str_out_valid',
-                 'pressure','box_temp','humidity','bmeWorking','power','network_mode','online','alarmTimerSec','rectMethodName','rectSubStage',
+                 'pressure','box_temp','humidity','power','network_mode','online','alarmTimerSec','rectMethodName','rectSubStage',
                  'rectTimeRemaining','rectVolumeTarget','bodyMethodName','bodySpeed','bodyCycle','headsSpeed','headsSpeedCalc',
                  'rtsarM','adPressM','headsTotalTarget','heaterStatus','useHeadValve','bodyValveNC','heaterOn','mixerOn',
                  'waterValveOpen','headsVolDone','headsVolSub','bodyVolDone','headsVolTarget',
@@ -3025,13 +3028,11 @@
             document.getElementById('power-val-hud').textContent=(currentData.power||0)+'W';
             document.getElementById('box-temp-hud').textContent=Number.isFinite(currentData.box_temp) ? currentData.box_temp.toFixed(0) : '--';
             document.getElementById('box-max-hud').textContent=boxMax;
-            document.getElementById('humidity-hud').textContent=(currentData.humidity||0).toFixed(0)+'%';
-
-            // Barometer
-            document.getElementById('press-val-hud').textContent=Math.round(currentData.pressure||760);
-            let pc=((currentData.pressure||760)-760)*0.037;let pct=(pc>=0?'+':'')+pc.toFixed(2);
-            const pce=document.getElementById('press-corr-hud');pce.textContent=pct+'°';
-            if(!gaugeAnimating)updateBarometer(currentData.pressure||760);
+            const bme = bmeDisplay();
+            document.getElementById('humidity-hud').textContent=bme.humidity+'%';
+            document.getElementById('press-val-hud').textContent=bme.pressure;
+            document.getElementById('press-corr-hud').textContent=bme.correction+'°';
+            if(!gaugeAnimating || !currentData.bmeWorking)updateBarometer(currentData.pressure);
 
             // BME status
             const bmeBadge=document.getElementById('bme-status-badge');
@@ -3136,7 +3137,15 @@
         }
 
         // === BAROMETER ===
-        function updateBarometer(p){const el=document.getElementById('baro-mercury');if(!el)return;let pct=((p-720)/(790-720))*100;pct=Math.max(0,Math.min(100,pct));el.style.height=pct+'%';}
+        // А12. Прочерки вместо подстановки начальных или старых значений.
+        function bmeDisplay() {
+            if (!currentData.bmeWorking) return {pressure:'--', humidity:'--', correction:'--'};
+            const corr = (currentData.pressure - 760) * 0.037;
+            return {pressure:Math.round(currentData.pressure), humidity:currentData.humidity.toFixed(0),
+                    correction:(corr >= 0 ? '+' : '') + corr.toFixed(2)};
+        }
+
+        function updateBarometer(p){const el=document.getElementById('baro-mercury');if(!el)return;el.hidden=!currentData.bmeWorking;if(el.hidden)return;let pct=((p-720)/(790-720))*100;pct=Math.max(0,Math.min(100,pct));el.style.height=pct+'%';}
 
         // === GAUGE ===
         const GS={minT:0,maxT:105,startA:0.75*Math.PI,endA:2.25*Math.PI,
@@ -3254,7 +3263,8 @@
             const pressureCoeff=cfg.pressureCoeff||0.028;
             const adPressMmHg=(currentData.adPressM||0)*0.75;
             const pressDiffMmHg=(currentData.pressure||760)-adPressMmHg;
-            const pressCorr=(pressDiffMmHg/0.75)*pressureCoeff;
+            // А12. Без захваченной опоры движок не применяет поправку и после возврата BME.
+            const pressCorr=adPressMmHg>0 ? (pressDiffMmHg/0.75)*pressureCoeff : 0;
 
             // Пороги
             let baseVal, deltaVal, hystVal;
@@ -3619,7 +3629,7 @@
                 animateGaugeEntry();
                 const baro=document.getElementById('baro-mercury');
                 if(baro)baro.style.height='0%';
-                setTimeout(()=>updateBarometer(currentData.pressure||760),50);
+                setTimeout(()=>updateBarometer(currentData.pressure),50);
             }else{
                 gaugeAnimating=false;
             }

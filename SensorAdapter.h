@@ -16,6 +16,8 @@ private:
     // BME280
     Adafruit_BME280 bme;
     bool bmeInitialized = false;
+    uint8_t lastBmeAddress = 0x77;  // А12. После обнаружения первым проверяем знакомый адрес.
+    uint8_t bmeFault = 0;           // Причина потери сохраняется до полного успешного чтения.
     bool boxSample = false;  // Ответ на адрес BME ещё не даёт нового показания BOX.
     TwoWire* bmeWire = nullptr;            // Шина, на которой нашли BME (для повторной инициализации)
     unsigned long lastBmeRetryMs = 0;      // Момент последней попытки восстановления BME
@@ -64,7 +66,10 @@ public:
     float getDS18B20Temperature(SensorIndex index);
     
     // Статус датчиков
-    bool isBME280Available() const { return bmeInitialized; }
+    bool isBME280Available() const { return hasBoxSample(); }
+    // Одновременно могут быть недостоверны несколько каналов.
+    enum BmeFault : uint8_t { ABSENT_AT_BOOT = 1, NO_REPLY = 2, BAD_BOX = 4, BAD_PRESSURE = 8, BAD_HUMIDITY = 16 };
+    uint8_t getBmeFault() const { return bmeFault; }
     bool hasBoxSample() const { return boxSample && currentData.isBmeValid(); }
     bool isDS18B20Available() const { return dsManager != nullptr; }
     

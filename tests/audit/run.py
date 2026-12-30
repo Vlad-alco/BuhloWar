@@ -36,6 +36,10 @@ def build(tmp):
         if header.name not in ("SDLogger.h", "AppNetwork.h"):
             shutil.copy(header, tmp)
     shutil.copy(HERE / "host.h", tmp / "Arduino.h")
+    # А12. Исполняем штатный способ записи строки на доступную карту без ротации.
+    sd = (ROOT / "SDLogger.h").read_text(encoding="utf-8")
+    (tmp / "system_log.inc").write_text(
+        extract(sd, r"^    void log\(const String &message\) \{.*?^    \}"), encoding="utf-8")
     shutil.copy(HERE / "engine.cpp", tmp)
     (tmp / "freertos").mkdir()
     for module in ("LiquidCrystal_I2C", "EEPROM", "FS", "SD", "SDLogger", "Wire", "OneWire",
@@ -247,18 +251,23 @@ CASES = [
     ("A09", "lostExit", RECT, "1/130/1", None),
     ("A10", "limit", BOTH, "0", None),
     ("A10", "codes", ONCE, "00/11/22/33", None),
+    ("A12", "bmeBounds", ONCE, "1", None),
+    ("A12", "bmeRetry", BOTH, "1", None),
+    ("A12", "bmePair", BOTH, "1", None),
+    ("A12", "bmeFinish", BOTH, "1", None),
+    ("A12", "bmeMidterm", ("DIST",), "1", None),
     ("A12", "bme76", ONCE, "1/1", None),
-    ("A12", "bme77", ONCE, "1/1", "0/0"),
+    ("A12", "bme77", ONCE, "1/1", None),
     ("A12", "bmeAbsent", ONCE, "0/0", None),
-    ("A12", "bmeZero", ONCE, "0/1", "1/1"),
-    ("A12", "bmeEarly", ONCE, "0", "1"),
-    ("A12", "bmeLate", ONCE, "1/1", "0/0"),
-    ("A12", "bmeTemp", BOTH, "1/1/1/0", "0/0/0/0"),
-    ("A12", "bmePress", BOTH, "1/1/1/0", "0/0/0/0"),
-    ("A12", "bmeHum", BOTH, "1/1/1/0", "0/0/0/0"),
-    ("A12", "bmeLog", BOTH, "1/1/0", "0/2/1"),
+    ("A12", "bmeZero", ONCE, "0/1", None),
+    ("A12", "bmeEarly", ONCE, "0", None),
+    ("A12", "bmeLate", ONCE, "1/1", None),
+    ("A12", "bmeTemp", BOTH, "1/1/1/0", None),
+    ("A12", "bmePress", BOTH, "1/1/1/0", None),
+    ("A12", "bmeHum", BOTH, "1/1/1/0", None),
+    ("A12", "bmeLog", BOTH, "1/1/0", None),
     ("A12", "returnValid", RECT, "1/0", None),
-    ("A12", "returnAbsent", RECT, "1/0", "0/1"),
+    ("A12", "returnAbsent", RECT, "1/0", None),
     ("A13", "mem.layout", ONCE, "1", "0"),
     ("A13", "mem.ambiguous", ONCE, "0", "1"),
     ("A13", "mem.blank", ONCE, "0/15|0/15", None),
@@ -602,6 +611,27 @@ def native_checks(tmp, groups, frames):
                                     ("writeError", "write failed"), ("multiple", "multiple candidates")):
                     if test == "bind." + case and (log.count(event) != 1 or "saved slot=" in log):
                         raise ValueError(test + ": " + log)
+            if test in ("bmePair", "bmeFinish", "bmeRetry", "bmeLate", "bmeTemp", "bmePress", "bmeHum"):
+                # Журнал модели после выгрузки очереди. Не считаем кадры измерениями.
+                log = (tmp / "system.log").read_text(encoding="utf-8-sig")
+                reason = {"bmeLate": "absent at startup", "bmeTemp": "read error: BOX",
+                          "bmePress": "read error: pressure", "bmeHum": "read error: humidity",
+                          "bmeRetry": "no I2C reply"}.get(test, "read error: pressure humidity")
+                periods = 2 if test == "bmeRetry" else 1
+                if (log.count("BME280 " + reason) != periods or log.count("BOX: data lost") != periods
+                        or log.count("BME280 restored") != periods
+                        or len(re.findall(r"BOX: monitoring resumed, ms=[1-9]\d* BOX=.* hPa RH=", log)) != periods):
+                    raise ValueError(test + ": " + log)
+                if test in ("bmePair", "bmeFinish"):
+                    choice = "Продолжить" if test == "bmePair" else "Завершить"
+                    result = "сообщение подтверждено, этап сохранён" if test == "bmePair" else "начато охлаждение"
+                    for role in ("TSA", "BME280"):
+                        for event in ("выбор: " + choice, "результат: " + result):
+                            if len(re.findall(r"A06 #\d+ " + role + " .*" + event, log)) != 1:
+                                raise ValueError(test + ": " + log)
+                    if len(re.findall(r"DS18B20 TSA .*потеря:", log)) != 1 or len(re.findall(
+                            r"DS18B20 TSA .*восстановлен 3/3.*длительность мс=[1-9]\d*", log)) != 1:
+                        raise ValueError(test + ": " + log)
             if test.startswith("safety."):
                 log = (tmp / "safety.log").read_text(encoding="utf-8")
                 case = test.split(".")[1]
@@ -822,6 +852,11 @@ def main():
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "sensor"], ROOT))
             for page in ("index.html", "index_landscape_knob.html"):
                 checks.append(("A06", page + ".sensor", pages[page], "ok", None))
+        if "A12" in groups:
+            import json
+            pages = json.loads(execute(["node", str(HERE / "web.cjs"), "bme"], ROOT))
+            for page in ("index.html", "index_landscape_knob.html"):
+                checks.append(("A12", page + ".bme", pages[page], "ok", None))
         if "A28" in groups:
             import json
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "stage2"], ROOT))

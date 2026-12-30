@@ -62,6 +62,7 @@ struct SensorData {
     float boxTemp = -127.0f;    // Температура окружающей среды
     float pressure = 0.0f;      // Атмосферное давление (гПа)
     float humidity = 0.0f;      // Влажность (%)
+    uint32_t bmeReadAt = 0; // А12. Время последнего полного чтения, не обновляется при ошибке.
     SensorStatus bmeStatus = SensorStatus::NOT_FOUND;
     
     unsigned long timestamp = 0; // Время считывания (мс)
@@ -116,7 +117,7 @@ struct SystemStatus {
     int alarmTimerSec = 0;             // Остаток времени vreac (секунды)
     
      // === НОВОЕ: Флаг доступности BME280 ===
-    bool bmeAvailable = true; 
+    bool bmeAvailable = false;
     // ====================================
     
     // Сеть

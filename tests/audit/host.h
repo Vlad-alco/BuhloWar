@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <fstream>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -82,9 +83,46 @@ struct LiquidCrystal_I2C {
     void setCursor(int, int) {}
     void write(int) {}
 } Serial;
+// А12. Только для опытов BME. Временная папка стенда играет роль исправной SD.
+// Код записи, включая BOM и завершение строки, извлекается из SDLogger.h.
+struct LogCard {
+    enum Mode { FILE_READ, FILE_APPEND };
+    struct SDScopeLock { bool locked = true; };
+    struct File {
+        std::fstream stream;
+        explicit operator bool() const { return stream.is_open(); }
+        size_t size() { return size_t(stream.tellp()); }
+        void close() { stream.close(); }
+        void write(const uint8_t* bytes, size_t count) {
+            stream.write(reinterpret_cast<const char*>(bytes), count);
+        }
+        void println(const String& line) { stream << line << "\r\n"; }
+    };
+    struct Card {
+        unsigned cardSize() { return 1024; }
+        File open(const string& path, Mode mode) {
+            assert(path == "/system.log");
+            File f;
+            f.stream.open("system.log", std::ios::binary | std::ios::ate |
+                          (mode == FILE_READ ? std::ios::in : std::ios::out | std::ios::app));
+            return f;
+        }
+    } SD;
+    bool sdChecked = false, sdAvailable = false;
+    size_t currentFileSize = 0;
+    static constexpr size_t MAX_LOG_SIZE = 102400;
+    void rotateLogs() { assert(false && "A12: unexpected rotation"); }
+    String getTimeStr() { return String(millis()); }
+    #include "system_log.inc"
+};
 struct SDLogger {
+    LogCard card;
+    bool record = false;
     std::vector<string> messages;
-    void log(String s) { messages.push_back(s); }
+    void log(String s) {
+        messages.push_back(s);
+        if (record) card.log(s);
+    }
     int count(const string& part) const {
         return std::count_if(messages.begin(), messages.end(),
             [&](const string& s) { return s.find(part) != string::npos; });
@@ -132,12 +170,19 @@ struct DallasTemperature {
     }
     float getTempCByIndex(int i) { return temp.at(scanOrder.at(i) - 1); }
 };
-struct TwoWire {} Wire;
+// А12. Ответ на адрес и содержимое измерений моделируем независимо.
+extern int bmeAddress;
+struct TwoWire {
+    int selected = -1;
+    void beginTransmission(uint8_t addr) { selected = addr; }
+    int endTransmission() { return selected == bmeAddress ? 0 : 2; }
+} Wire;
+std::vector<int> bmeAttempts;
 float boxReading = 25, humidityReading = 44, pressurePa = 101325;
 int bmeAddress = 0x76, bmeReads = 0; // -1 — нет ответа на шине
 struct Adafruit_BME280 {
     enum { MODE_NORMAL, SAMPLING_X1, FILTER_OFF, STANDBY_MS_1000 };
-    bool begin(int address, TwoWire*) { return address == bmeAddress; }
+    bool begin(int address, TwoWire*) { bmeAttempts.push_back(address); return address == bmeAddress; }
     void setSampling(int, int, int, int, int, int) {}
     float readPressure() { ++bmeReads; return pressurePa; }
     float readTemperature() { return boxReading; }

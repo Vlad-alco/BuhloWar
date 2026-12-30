@@ -77,6 +77,24 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if (process.argv[2] === 'bme') {
+        vm.runInContext(source(html,'bmeDisplay') + '\n' + source(html,'updateBarometer'), ctx);
+        const bar = nodes['baro-mercury'] = {style:{}};
+        for (const remote of [false,true]) {
+            // Реальный обработчик страницы получает старые числа вместе с признаком потери.
+            for (const ok of [true,false,true]) {
+                await read(remote,0,20,25,0,{bmeWorking:ok,pressure:750,humidity:0,sensorValid:{box:ok}});
+                const view = ctx.bmeDisplay();
+                ctx.updateBarometer(ctx.currentData.pressure);
+                assert.equal(view.pressure,ok ? 750 : '--');
+                assert.equal(view.humidity,ok ? '0' : '--');
+                assert.equal(view.correction,ok ? '-0.37' : '--');
+                assert.equal(bar.hidden,!ok);
+                assert.equal(ctx.currentData.box_temp,ok ? 25 : undefined);
+            }
+        }
+        return 'ok';
+    }
     if (process.argv[2] === 'alarms') {
         const samples = JSON.parse(process.argv[3]), result = {};
         const data = ctx.currentData, cause = nodes['mon-cause'];

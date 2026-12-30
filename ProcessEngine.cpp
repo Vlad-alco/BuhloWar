@@ -309,7 +309,8 @@ void ProcessEngine::publishStatus() {
     back.headCycling = outputManager->isHeadValveCycling();
     back.bodyCycling = outputManager->isBodyValveCycling();
     back.referenceTemp = rtsarM;
-    back.referencePressure = adPressM;
+    // А12. Не выдаём условные 760 мм рт. ст. за измеренную опору на страницах.
+    back.referencePressure = teloBmeReferenceCaptured ? adPressM : 0.0f;
     back.bootId = bootId;
     back.runId = runId;
     back.rectVolumes = rectVolumes;
@@ -455,16 +456,28 @@ void ProcessEngine::checkSafety() {
     // Не используем признак из предыдущего кадра дисплея. При обрыве
     // последнее состояние BOX сохраняется до достоверного измерения.
     const bool boxAvailable = sensorAdapter->hasBoxSample();
-    if (boxAvailable != boxWasAvailable) {
-        boxWasAvailable = boxAvailable;
+    // А12. Один эпизод для BOX, давления и влажности, в том числе при отсутствии с запуска.
+    // До первого опроса найденного датчика нет ни потери, ни восстановления.
+    const uint8_t fault = sensorAdapter->getBmeFault();
+    if ((!boxAvailable && fault && !boxEpisode.lost) || (boxAvailable && boxEpisode.lost)) {
+        const uint32_t now = millis();
+        const String context = String(" ") + (processRunning ? getProcessName() : String("IDLE")) +
+            "/" + getStageName(currentStage) + " ms=" + String(now);
         if (!boxAvailable) {
             boxEpisode.lost = true;
-            boxEpisode.since = millis();
-            postSensorEvent(alarmBOX_Active ? "BOX: data lost, warning held" :
-                                              "BOX: data lost, monitoring suspended");
-        } else if (boxEpisode.lost) {
-            postSensorEvent(String("BOX: monitoring resumed, ms=") +
-                            String(uint32_t(millis() - boxEpisode.since)));
+            boxEpisode.since = now;
+            String cause = "BME280 read error:";
+            if (fault == SensorAdapter::ABSENT_AT_BOOT) cause = "BME280 absent at startup";
+            if (fault == SensorAdapter::NO_REPLY) cause = "BME280 no I2C reply";
+            if (fault & SensorAdapter::BAD_BOX) cause += " BOX";
+            if (fault & SensorAdapter::BAD_PRESSURE) cause += " pressure";
+            if (fault & SensorAdapter::BAD_HUMIDITY) cause += " humidity";
+            postSensorEvent(cause + context + (alarmBOX_Active ? " BOX: data lost, warning held" :
+                " BOX: data lost, monitoring suspended") + ", no fresh pressure/humidity");
+        } else {
+            postSensorEvent(String("BME280 restored") + context + " BOX: monitoring resumed, ms=" +
+                String(uint32_t(now - boxEpisode.since)) + " BOX=" + String(data.boxTemp, 1) +
+                " C P=" + String(data.pressure, 1) + " hPa RH=" + String(data.humidity, 1) + "%");
             boxEpisode.lost = false;
         }
     }
@@ -1330,10 +1343,10 @@ void ProcessEngine::handleDistOtbor() {
         distBmeReferenceCaptured = true;
         distBmeWasAvailable = true;
         if (bmeJustCameOnline) {
-            logger.log("OTBOR: BME online. Midterm pressure: " + String(distMidtermPressureMmHg, 1) + " mmHg");
+            logger.log("OTBOR: Midterm pressure tracking resumed: " + String(distMidtermPressureMmHg, 1) + " mmHg");
         }
     } else if (distBmeWasAvailable && distBmeReferenceCaptured) {
-        logger.log("OTBOR: BME lost! Midterm pressure frozen at: " + String(distMidtermPressureMmHg, 1) + " mmHg");
+        logger.log("OTBOR: Midterm pressure frozen at: " + String(distMidtermPressureMmHg, 1) + " mmHg");
         distBmeWasAvailable = false;
     }
 
@@ -1464,7 +1477,8 @@ void ProcessEngine::handleNasebya() {
             const SensorData& data = sensorAdapter->getData();
             
             // Пересчитываем поправку давления (актуальная на текущий момент)
-            float pCorr = (data.pressure - adPressM) * cfg.pressureCoeff;
+            // А12. Без опоры при входе в «Тело» поправка отключена и при возврате.
+            const float pCorr = teloBmeReferenceCaptured ? (data.pressure - adPressM) * cfg.pressureCoeff : 0.0f;
             
             // Порог возврата: должна упасть ниже уставки Залёта (rtsarM + Histeresis)
             float threshold = rtsarM + cfg.histeresis + pCorr;
@@ -2024,13 +2038,13 @@ void ProcessEngine::handleTelo() {
         // Мониторинг потери/восстановления BME
         if (teloBmeWasAvailable && !currentStatus.bmeAvailable) {
             // BME пропал - используем последние данные
-            logger.log("ERROR: BME280 connection lost during TELO! Using frozen pressure: " + String(data.pressure) + " hPa");
+            logger.log("TELO: Using frozen pressure: " + String(data.pressure) + " hPa");
             Serial.println("[TELO] BME LOST! Pressure frozen at: " + String(data.pressure) + " hPa");
         }
         else if (!teloBmeWasAvailable && currentStatus.bmeAvailable) {
             // BME восстановился - обновляем референс и восстанавливаем динамическую коррекцию
             adPressM = data.pressure;
-            logger.log("INFO: BME280 restored. Dynamic correction resumed. New adPressM: " + String(adPressM, 1) + " hPa");
+            logger.log("TELO: Dynamic pressure correction resumed. New adPressM: " + String(adPressM, 1) + " hPa");
             Serial.println("[TELO] BME Restored. Dynamic correction resumed.");
         }
         teloBmeWasAvailable = currentStatus.bmeAvailable;
@@ -2527,7 +2541,8 @@ void ProcessEngine::updateDisplayData() {
         if (currentStatus.safety == SafetyState::WARNING_TSA) {
             snprintf(statusBuf, sizeof(statusBuf), "ALARMTSA %s", formatTimeMMSS(currentStatus.alarmTimerSec).c_str());
         } else if (currentStatus.safety == SafetyState::WARNING_BOX) {
-            snprintf(statusBuf, sizeof(statusBuf), "ATTENT %dC", (int)data.boxTemp);
+            if (data.isBmeValid()) snprintf(statusBuf, sizeof(statusBuf), "ATTENT %dC", (int)data.boxTemp);
+            else strcpy(statusBuf, "ATTENT BOX --");
         } else if (currentStatus.safety == SafetyState::EMERGENCY) {
             strcpy(statusBuf, "EMERGENCY");
         } else {
@@ -2604,7 +2619,10 @@ void ProcessEngine::updateDisplayData() {
             // Строка 2 (Статус)
             char statusBuf[15];
             if (currentStatus.safety == SafetyState::WARNING_TSA) snprintf(statusBuf, sizeof(statusBuf), "ALARMTSA %s", formatTimeMMSS(currentStatus.alarmTimerSec).c_str());
-            else if (currentStatus.safety == SafetyState::WARNING_BOX) snprintf(statusBuf, sizeof(statusBuf), "ATTENT %dC", (int)data.boxTemp);
+            else if (currentStatus.safety == SafetyState::WARNING_BOX) {
+                if (data.isBmeValid()) snprintf(statusBuf, sizeof(statusBuf), "ATTENT %dC", (int)data.boxTemp);
+                else strcpy(statusBuf, "ATTENT BOX --");
+            }
             else if (currentStatus.safety == SafetyState::EMERGENCY) strcpy(statusBuf, "EMERGENCY");
             else strcpy(statusBuf, "NORMA");
             
