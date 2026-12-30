@@ -177,8 +177,34 @@ const BW_DEMO = (() => {
   RECT:{tsa:[200,46,'L','#ffb24d'],tsar:[168,310,'L','#35e0d0'],aqua:[300,46,'R','#8fd4ff'],cube:[256,560,'R','#4da3ff']},
   DIST:{tsa:[100,253,'L','#ffb24d'],tsar:[196,62,'R','#35e0d0'],aqua:[25,166,'L','#8fd4ff'],cube:[170,530,'L','#4da3ff']}
  };
+ // In both SVG-only and monitoring screens, position the soft horizon relative
+ // to the actual geometry and carry the neutral ground shadow with the visible tank.
+ function drawSceneBackground(doc){
+  const scene=doc?.getElementById('studioSceneBackground'),svg=doc?.getElementById('apparatusSvg');
+  if(!scene||!svg||!scene.getBoundingClientRect().width)return;
+  const inv=scene.getScreenCTM()?.inverse(),matrix=svg.getScreenCTM();
+  if(!inv||!matrix)return;
+  const pt=new doc.defaultView.DOMPoint(200,567).matrixTransform(matrix).matrixTransform(inv);
+  if(Number.isFinite(pt.y)){
+   const yy=Math.max(0,Math.min(720,pt.y));
+   doc.getElementById('studioSceneFloor').setAttribute('d',`M0 ${yy}Q200 ${yy-15} 400 ${yy}V720H0Z`);
+   doc.getElementById('studioSceneHorizon').setAttribute('y',yy-10);
+  }
+  const visible=e=>e&&e.getBoundingClientRect().width&&e.getBoundingClientRect().height&&doc.defaultView.getComputedStyle(e).visibility!=='hidden';
+  const tank=Array.from(svg.querySelectorAll('.tank-domspirt,.tank-domspirt-3d')).find(visible);
+  const shadow=doc.getElementById('studioSceneGroundShadow');
+  const tm=tank?.getScreenCTM();
+  shadow.style.display=tm?'':'none';
+  if(tm){
+   const m=inv.multiply(tm);
+   const v=[m.a,m.b,m.c,m.d,m.e,m.f];if(v.every(Number.isFinite))shadow.setAttribute('transform','matrix('+v.join(' ')+')');
+  }
+ }
  function drawBadgeLeads(doc){
   if(!doc)return;
+  // This executes before the lead visibility check, so the background also
+  // follows the tank in the large SVG views where labels are intentionally hidden.
+  drawSceneBackground(doc);
   const svg=doc.getElementById('apparatusSvg'),overlay=doc.getElementById('badgeLeads');
   if(!svg||!overlay)return;
   const visible=e=>{if(!e)return false;const b=e.getBoundingClientRect(),cs=doc.defaultView.getComputedStyle(e);return b.width>0&&b.height>0&&cs.visibility!=='hidden'&&Number(cs.opacity)!==0;};

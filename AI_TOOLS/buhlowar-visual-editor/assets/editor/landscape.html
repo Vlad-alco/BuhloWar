@@ -389,6 +389,9 @@
             align-items: center;
             justify-content: center;
         }
+        /* Perspective is purely decorative, behind all hit targets and labels. */
+        #studioSceneBackground { position:absolute; inset:0; width:100%; height:100%; z-index:0; pointer-events:none; border-radius:12px; }
+        #gaugeWrapper[data-studio-scene="soft"] > #badgeScheme { z-index:1; }
         /* SVG-аппарат */
         #apparatusSvg {
             width: 100%;
@@ -1880,6 +1883,31 @@
                              В Сессии 36 слой лежал в badgeScheme — линии и точки съезжали
                              на ширину гаттера и теряли контроль (замечание автора). -->
                         <svg class="badge-leads" id="badgeLeads"></svg>
+                        <!-- Studio v9: decorative perspective layer only. Existing apparatus,
+                             badges and leads remain above it and retain their coordinate system. -->
+                        <svg id="studioSceneBackground" viewBox="0 0 400 720" preserveAspectRatio="none" role="img" aria-label="Фон SVG · мягкая студия">
+                          <defs>
+                            <linearGradient id="studioSceneBase" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#142d37"/><stop offset=".49" stop-color="#111b24"/><stop offset="1" stop-color="#211c24"/></linearGradient>
+                            <radialGradient id="studioSceneTeal" cx="30%" cy="5%" r="80%"><stop stop-color="#255664" stop-opacity=".46"/><stop offset=".8" stop-color="#13343b" stop-opacity=".1"/><stop offset="1" stop-color="#13343b" stop-opacity="0"/></radialGradient>
+                            <radialGradient id="studioSceneWarm" cx="50%" cy="93%" r="60%"><stop stop-color="#54403a" stop-opacity=".19"/><stop offset="1" stop-color="#4a322d" stop-opacity="0"/></radialGradient>
+                            <linearGradient id="studioSceneFloorGradient" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#111921" stop-opacity=".05"/><stop offset=".4" stop-color="#0b121a" stop-opacity=".28"/><stop offset="1" stop-color="#09131d" stop-opacity=".62"/></linearGradient>
+                            <linearGradient id="studioSceneHorizonGradient" x1="0%" y1="0%" x2="100%" y2="0%"><stop stop-color="#668e92" stop-opacity="0"/><stop offset=".48" stop-color="#6eacaf" stop-opacity=".22"/><stop offset="1" stop-color="#668e92" stop-opacity="0"/></linearGradient>
+                            <radialGradient id="studioSceneVignetteGradient"><stop offset=".25" stop-color="#02070c" stop-opacity="0"/><stop offset=".8" stop-color="#02070c" stop-opacity=".10"/><stop offset="1" stop-color="#02070c" stop-opacity=".36"/></radialGradient>
+                            <radialGradient id="studioSceneShadowGradient"><stop stop-color="#04070b" stop-opacity=".67"/><stop offset=".58" stop-color="#060b10" stop-opacity=".32"/><stop offset="1" stop-color="#04070b" stop-opacity="0"/></radialGradient>
+                            <radialGradient id="studioSceneReflectionGradient"><stop stop-color="#7ca7b1" stop-opacity=".21"/><stop offset=".50" stop-color="#376575" stop-opacity=".12"/><stop offset="1" stop-color="#1b3646" stop-opacity="0"/></radialGradient>
+                            <filter id="studioSceneHorizonBlur" x="-20%" y="-70%" width="140%" height="240%"><feGaussianBlur stdDeviation="10"/></filter>
+                          </defs>
+                          <rect id="studioSceneWall" aria-label="Стена · основной цвет" width="400" height="720" fill="url(#studioSceneBase)"/>
+                          <rect id="studioSceneLight" aria-label="Мягкий свет сверху" width="400" height="720" fill="url(#studioSceneTeal)"/>
+                          <rect id="studioSceneWarmLight" aria-label="Теплый оттенок фона" width="400" height="720" fill="url(#studioSceneWarm)"/>
+                          <path id="studioSceneFloor" aria-label="Плоскость пола" d="M0 567Q200 552 400 567V720H0Z" fill="url(#studioSceneFloorGradient)"/>
+                          <rect id="studioSceneHorizon" aria-label="Мягкий переход к полу" x="0" y="557" width="400" height="22" fill="url(#studioSceneHorizonGradient)" filter="url(#studioSceneHorizonBlur)" opacity=".8"/>
+                          <rect id="studioSceneVignette" aria-label="Затемнение краёв" width="400" height="720" fill="url(#studioSceneVignetteGradient)"/>
+                          <g id="studioSceneGroundShadow" aria-label="Объёмная тень под баком">
+                            <ellipse id="studioSceneReflection" aria-label="Мягкое отражение" cx="0" cy="148" rx="85" ry="24" fill="url(#studioSceneReflectionGradient)"/>
+                            <ellipse id="studioSceneShadow" aria-label="Тень основания" cx="0" cy="141" rx="73" ry="16" fill="url(#studioSceneShadowGradient)"/>
+                          </g>
+                        </svg>
                     </div>
                     <div class="stage-timeline" id="stageTimeline">
                         <div class="tl-left">

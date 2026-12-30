@@ -13,6 +13,7 @@ const allowed=new Set(Object.values(groups).flat().map(x=>x[0]).concat(['backgro
 const initial=()=>({landscape:{},portrait:{}});
 let demoKey='idle';
 let tankVariant='3d',pipeVariant='arc';
+let sceneVariant='soft';try{const v=localStorage.getItem('bw-studio-scene-variant');if(v==='soft'||v==='original')sceneVariant=v;}catch{}
 try{const p=localStorage.getItem('bw-studio-pipe-variant');if(p==='arc'||p==='original')pipeVariant=p;}catch{}
 try{const saved=localStorage.getItem('bw-studio-tank-variant');if(saved==='original'||saved==='3d')tankVariant=saved;}catch{}
 let project=initial(),undo=[],redo=[],page='landscape',screen='monitoring',tab='layout',selected=null,doc=null,patchStyle=null,stageStyle=null,scale=1,token=0,allLayers=[],dragState=null,ready=false;
@@ -52,7 +53,7 @@ function tankName(el){if(!el)return '';if(isTankRoot(el))return 'Бак / куб
 function selectorFor(el){if(!el||el===doc.documentElement)return 'html';let out=[];while(el&&el.nodeType===1){if(el.matches('.tank-domspirt')&&el.closest('#apparatusRect,#apparatusDist')){out.unshift('#'+el.closest('#apparatusRect,#apparatusDist').id+' > .tank-domspirt');break;}if(el.id&&doc.querySelectorAll('#'+CSSescape(el.id)).length===1){out.unshift('#'+CSSescape(el.id));break;}let tag=el.localName;const siblings=el.parentElement?[...el.parentElement.children].filter(x=>x.localName===tag):[el];out.unshift(tag+':nth-of-type('+(siblings.indexOf(el)+1)+')');if(el===doc.body)break;el=el.parentElement;}return out.join(' > ');}
 function labelFor(el){if(!el)return '';let label=(tankGroup(el)?tankName(el):'')||el.getAttribute('aria-label')||el.getAttribute('title')||el.id||el.getAttribute('data-lucide')||'';if(!label){const t=[...el.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent.trim()).join(' ').trim();label=t||[...el.classList].slice(0,2).join(' · ')||el.localName;}return label.slice(0,85);}
 function getTarget(sel){try{return doc?.querySelector(sel)||null;}catch{return null;}}
-function cssPatch(key){let result='/* BuhloWar • '+files[key]+' • база '+SOURCE+'\n   Только CSS. Новый рисунок 3D, дуга и волны тепла требуют отдельного переноса SVG (ID tankRect3D/tankDist3D/pipeDistArc/heatRectWaves/heatDistWaves). Стеклянный термометр studioTsar* также требует отдельного переноса в рабочий canvas; выноски studioBadgeLead* существуют только в Studio. Проверить макет и функциональность перед переносом в основной проект. */\n';for(const [sel,props] of Object.entries(project[key])){
+function cssPatch(key){let result='/* BuhloWar • '+files[key]+' • база '+SOURCE+'\n   Только CSS. Новый рисунок 3D, дуга и волны тепла требуют отдельного переноса SVG (ID tankRect3D/tankDist3D/pipeDistArc/heatRectWaves/heatDistWaves). Стеклянный термометр studioTsar* также требует отдельного переноса в рабочий canvas; выноски studioBadgeLead* и перспективный фон studioScene* существуют только в Studio. Проверить макет и функциональность перед переносом в основной проект. */\n';for(const [sel,props] of Object.entries(project[key])){
  let output={...props};const m=sel.match(/^#apparatus(Rect|Dist) > \.tank-domspirt$/)||sel.match(/^#tank(Rect|Dist)3D$/);const is3d=/^#tank(Rect|Dist)3D$/.test(sel);
  // Compose the original SVG translate/scale with the editor controls. Individual CSS
  // scale would scale the ORIGINAL translation and detach the tank from its pipe.
@@ -79,7 +80,7 @@ function selectLayer(){for(const b of $('layers').children)b.classList.toggle('a
 function choose(el,scroll=false){if(!el||!doc.body.contains(el))return;selected=el;if(scroll)el.scrollIntoView({block:'nearest',inline:'nearest'});renderInspector();selectLayer();requestAnimationFrame(mark);textStatus('Выбран: '+labelFor(el));}
 function mark(){if(!selected||!doc){$('selection').hidden=true;return;}const r=selected.getBoundingClientRect(),vw=$('preview').clientWidth,vh=$('preview').clientHeight;const box=$('selection');if(r.width<1||r.height<1||r.bottom<0||r.right<0||r.top>vh||r.left>vw){box.hidden=true;return;}box.hidden=false;box.style.left=r.left+'px';box.style.top=r.top+'px';box.style.width=Math.max(2,r.width)+'px';box.style.height=Math.max(2,r.height)+'px';$('selectedLabel').textContent=labelFor(selected);metric();}
 function layerList(){if(!doc)return;const visible=el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&doc.defaultView.getComputedStyle(el).visibility!=='hidden'&&!el.closest('defs');};
- if(isSvgScreen()){const svg=doc.getElementById('apparatusSvg');allLayers=svg?[svg,...svg.querySelectorAll('g,rect,path,ellipse,circle,line,polygon,polyline,text,use,image')].filter(visible):[];}
+ if(isSvgScreen()){const roots=['apparatusSvg','studioSceneBackground'].map(id=>doc.getElementById(id)).filter(Boolean);allLayers=roots.flatMap(svg=>[svg,...svg.querySelectorAll('g,rect,path,ellipse,circle,line,polygon,polyline,text,use,image')]).filter(visible);}
  else allLayers=[...doc.body.querySelectorAll('header,footer,main,section,nav,article,div,button,input,select,label,span,svg,canvas,h1,h2,h3,p,rect,path,g,text,img')].filter(el=>visible(el)&&(!el.closest('svg')||el.tagName.toLowerCase()==='svg'||el.id||tankGroup(el)||pipeGroup(el)));
  drawLayers();}
 
@@ -124,15 +125,30 @@ $('tankVariant').value=tankVariant;
 $('tankVariant').onchange=e=>{
  tankVariant=e.target.value;try{localStorage.setItem('bw-studio-tank-variant',tankVariant);}catch{}
  if(!doc||page!=='landscape')return;
- const wasTank=!!tankGroup(selected);applyTankVariant();applyPipeVariant();apply();BW_DEMO.drawBadgeLeads(doc);layerList();
+ const wasTank=!!tankGroup(selected);applyTankVariant();applyPipeVariant();applySceneVariant();apply();BW_DEMO.drawBadgeLeads(doc);layerList();
  if(wasTank){const t=currentTank();if(t)choose(t);}else if(selected&&!selected.getBoundingClientRect().width){selected=null;mark();renderInspector();}
  textStatus(tankVariant==='3d'?'Выбран объёмный бак':'Выбран исходный SVG бака');
 };
+function applySceneVariant(){
+ const enabled=page==='landscape';$('sceneVariant').disabled=!enabled;$('pickScene').disabled=!enabled||sceneVariant==='original';
+ const scene=doc?.getElementById('studioSceneBackground'),wrap=doc?.getElementById('gaugeWrapper');
+ if(!scene||!wrap)return;wrap.dataset.studioScene=sceneVariant;
+ if(sceneVariant==='soft')scene.style.removeProperty('display');else scene.style.setProperty('display','none','important');
+}
+$('sceneVariant').value=sceneVariant;
+$('sceneVariant').onchange=e=>{
+ sceneVariant=e.target.value;try{localStorage.setItem('bw-studio-scene-variant',sceneVariant);}catch{}
+ if(!doc||page!=='landscape')return;
+ applySceneVariant();apply();BW_DEMO.drawBadgeLeads(doc);layerList();
+ if(selected&&!selected.getBoundingClientRect().width){selected=null;mark();renderInspector();}
+ textStatus(sceneVariant==='soft'?'Выбран мягкий перспективный фон':'Выбран исходный фон');
+};
+$('pickScene').onclick=()=>{if(page!=='landscape'||sceneVariant==='original')return;if(screen!=='monitoring'&&!isSvgScreen())switchScreen('monitoring');const scene=doc?.getElementById('studioSceneBackground');if(scene)choose(scene,true);};
 function applyDemo(keep=true){
  if(!doc)return;const wasTank=!!tankGroup(selected);const sel=selected?selectorFor(selected):null;
  BW_DEMO.apply(doc,demoKey,page);
  if(isSvgScreen()){const rect=doc.getElementById('apparatusRect'),dist=doc.getElementById('apparatusDist');if(rect)rect.style.display=currentDiagram()==='RECT'?'':'none';if(dist)dist.style.display=currentDiagram()==='DIST'?'':'none';}
- $('pickTank').disabled=page!=='landscape';$('tankVariant').disabled=page!=='landscape';$('pipeVariant').disabled=page!=='landscape';$('pickPipe').disabled=page!=='landscape';applyTankVariant();applyPipeVariant();apply();BW_DEMO.drawBadgeLeads(doc);layerList();
+ $('pickTank').disabled=page!=='landscape';$('tankVariant').disabled=page!=='landscape';$('pipeVariant').disabled=page!=='landscape';$('pickPipe').disabled=page!=='landscape';applyTankVariant();applyPipeVariant();applySceneVariant();apply();BW_DEMO.drawBadgeLeads(doc);layerList();
  if(keep&&wasTank&&page==='landscape'){const tank=currentTank();if(tank)choose(tank);}
  else if(keep&&sel){const target=getTarget(sel);if(target&&target.getBoundingClientRect().width)choose(target);else{selected=null;mark();renderInspector();}}
  textStatus(isSvgScreen()?'Крупный план SVG · '+currentDiagram()+' · правки общие с мониторингом':'Демо: '+BW_DEMO.get(demoKey).name+' — условные показания');
