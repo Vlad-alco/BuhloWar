@@ -1364,7 +1364,7 @@
 </pattern>
 <clipPath id="dt3-body-clip"><path d="M-59 31V111C-59 127 59 132 59 111V31C31 42-31 42-59 31Z"/></clipPath>
 <clipPath id="dt3-lid-clip"><path d="M-62 30C-54 18-40 1-13-5C-3-7 11-7 22-4C42 1 57 16 63 30C55 42-52 43-62 30Z"/></clipPath>
-</defs>
+<clipPath id="studioPipeClip3d" clipPathUnits="userSpaceOnUse"><path d="M0 0H400V347H180V142H0Z"/></clipPath><clipPath id="studioPipeClipOriginal" clipPathUnits="userSpaceOnUse"><path d="M0 0H400V388H180V142H0Z"/></clipPath></defs>
 
                             <!-- =========================================================== -->
                             <!-- === РЕКТИФИКАЦИЯ: дефлегматор сверху, царга, бак снизу === -->
@@ -1628,11 +1628,11 @@
                             <!-- ================================================================== -->
                             <g id="apparatusDist" style="display:none">
                                 <!-- П-образная труба (24px, верх на y=66) — поднята в верхнюю зону (Сессия 13), входит по центру дефлегматора (x=100) -->
-                                <path d="M238 388 L238 80 Q238 66 224 66 L114 66 Q100 66 100 80 L100 142"
+                                <path d="M238 388 L238 80 Q238 66 224 66 L114 66 Q100 66 100 80 L100 142" data-studio-pipe-variant="original"
                                       fill="none" stroke="url(#pipeSteel)" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"></path>
-                                <path d="M238 388 L238 80 Q238 66 224 66 L114 66 Q100 66 100 80 L100 142"
+                                <path d="M238 388 L238 80 Q238 66 224 66 L114 66 Q100 66 100 80 L100 142" data-studio-pipe-variant="original"
                                       fill="none" stroke="#e8eef2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity=".55"></path>
-                                <path d="M238 388 L238 80 Q238 66 224 66 L114 66 Q100 66 100 80 L100 142"
+                                <path d="M238 388 L238 80 Q238 66 224 66 L114 66 Q100 66 100 80 L100 142" data-studio-pipe-variant="original"
                                       fill="none" stroke="#1a2028" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".4" transform="translate(3, 3)"></path>
                                 <!-- Феррул на стыке П-трубы с баком (верх бака y=400) -->
                                 <rect x="226" y="388" width="24" height="18" data-studio-tank-variant="original" fill="url(#tankLid)" stroke="#1a2028" stroke-width="1"></rect>
@@ -1832,7 +1832,15 @@
                                 <!-- TSA + лимит: правая колонка, напротив носика-капельника -->
                                 <text class="oldtemp" id="svg-dist-tsa" x="394" y="256" text-anchor="end" font-size="30" font-weight="660" fill="#ffb24d" font-family="system-ui" style="font-variant-numeric:tabular-nums;letter-spacing:-0.02em">--°</text>
                                 <text class="oldtemp" id="svg-dist-tsa-limit" x="394" y="273" text-anchor="end" font-size="14" fill="#6b7688" font-family="system-ui">Лимит 92°</text>
-                            </g>
+                            <g id="pipeDistArc" data-studio-pipe-variant="arc" aria-label="Плавная дуга DIST" clip-path="url(#studioPipeClip3d)" style="display:none">
+ <path id="pipeDistArcContour" data-studio-pipe-part="Contour" d="M238 388 L238 126 C238 30 100 30 100 126 L100 142" fill="none" stroke="#3b4c56" stroke-width="26.5" stroke-linecap="round" stroke-linejoin="round"/>
+ <path id="pipeDistArcSteel" data-studio-pipe-part="Steel" d="M238 388 L238 126 C238 30 100 30 100 126 L100 142" fill="none" stroke="#83949d" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+ <path id="pipeDistArcReflection" data-studio-pipe-part="Reflection" d="M238 388 L238 126 C238 30 100 30 100 126 L100 142" fill="none" stroke="#bbc7cb" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+ <path id="pipeDistArcSoftHighlight" data-studio-pipe-part="SoftHighlight" d="M238 388 L238 126 C238 30 100 30 100 126 L100 142" fill="none" stroke="#d7e1e3" stroke-width="10" stroke-linejoin="round" stroke-linecap="round" transform="translate(-2 -2)" opacity=".85"/>
+ <path id="pipeDistArcHighlight" data-studio-pipe-part="Highlight" d="M238 388 L238 126 C238 30 100 30 100 126 L100 142" fill="none" stroke="#eff4f1" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round" transform="translate(-5 -3)" opacity=".9"/>
+ <path id="pipeDistArcShadow" data-studio-pipe-part="Shadow" d="M238 388 L238 126 C238 30 100 30 100 126 L100 142" fill="none" stroke="#475c69" stroke-width="5.2" stroke-linejoin="round" stroke-linecap="round" transform="translate(7 3)" opacity=".65"/>
+ </g>
+</g>
                         </svg>
                         </div><!-- /badge-scheme -->
                         <div class="badge-gutter g-r" id="badgeGutterR"><div class="badge" id="badge-aqua" style="--c:#8fd4ff;top:6%" title="Макет показаний"><span class="nm">ВОДА</span><span class="vl">--°C</span><span class="lm" style="display:none"></span></div><div class="badge" id="badge-cube" style="--c:#4da3ff;top:76%" title="Макет показаний"><span class="nm">КУБ</span><span class="vl">--°C</span><span class="lm">Стоп —</span></div></div>
