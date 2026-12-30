@@ -1,0 +1,14 @@
+interface:
+  display_name: BuhloWar Studio
+  short_description: Редактор веб-интерфейсов DIST/RECT и SVG бака
+  default_prompt: Используй $buhlowar-visual-editor, чтобы продолжить визуальную настройку
+    BuhloWar Studio.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

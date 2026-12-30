@@ -1,0 +1,2286 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BuhloWar HUD</title>
+    
+    
+    <style>
+        /* === RESET & BASE === */
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            /* Glassmorphism background: grid + teal top-glow + base color */
+            background:
+                linear-gradient(transparent 96%, rgba(255,255,255,.03) 0) 0 0/100% 34px,
+                radial-gradient(circle at 50% 0, rgba(53,224,208,.06), transparent 55%),
+                #05070d;
+            color: var(--ink);
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            font-size: 13px;
+            font-synthesis: none;
+            -webkit-font-smoothing: antialiased;
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+            user-select: none;
+        }
+
+        /* === GLASSMORPHISM PALETTE (reference: rect.marz-ban.ru) === */
+        /* Оригинальные имена переменных сохранены — изменены только значения */
+        :root {
+            /* Базовые поверхности */
+            --bg:            #05070d;            /* page background */
+            --surface:       rgba(255,255,255,.045);  /* primary card bg */
+            --surface-2:     rgba(255,255,255,.03);   /* secondary card bg */
+            --border:        rgba(255,255,255,.09);   /* default 1px border */
+            --border-strong: rgba(255,255,255,.16);   /* hover border */
+            --panel-bg:      rgba(255,255,255,.045);  /* alias для существующих стилей */
+            --panel-border:  rgba(255,255,255,.09);   /* alias */
+            --grid-line:     rgba(255,255,255,.03);   /* alias */
+
+            /* Текст */
+            --ink:    #f4f7fb;   /* primary text */
+            --ink-2:  #aeb6c4;   /* secondary text */
+            --ink-3:  #6b7688;   /* muted text */
+
+            /* Акценты (сохранены оригинальные имена) */
+            --neon-blue:   #35e0d0;   /* cyan — primary accent (was #00f0ff) */
+            --neon-green:  #7ff0cf;   /* live/OK accent (was #00ff88) */
+            --neon-amber:  #ffb24d;   /* warm warning (was #ff8c00) */
+            --neon-red:    #e5484d;   /* critical (was #ff3355) */
+            --neon-purple: #9085e9;   /* violet (was #a855f7) */
+
+            /* Дополнительные акценты референса */
+            --cyan:      #35e0d0;
+            --cyan-soft: #7fe9df;
+            --blue:      #5aa6ff;
+            --heat:      #ff7a2f;
+            --reflux:    #8fd4ff;
+            --good:      #0ca30c;
+            --warning:   #fab219;
+            --critical:  #e5484d;
+
+            /* Dim-варианты для совместимости (rgba от новых цветов) */
+            --neon-dim-blue:   rgba(53,224,208,.15);
+            --neon-dim-green:  rgba(127,240,207,.15);
+            --neon-dim-amber:  rgba(255,178,77,.15);
+            --neon-dim-purple: rgba(144,133,233,.15);
+        }
+
+        /* === AURORA BACKGROUND === */
+        /* Два дрейфующих блоба — teal сверху-слева, indigo снизу-справа */
+        body::before {
+            content: '';
+            position: fixed;
+            top: -25vmax; left: -15vmax;
+            width: 70vmax; height: 70vmax;
+            border-radius: 50%;
+            background: radial-gradient(circle at 30% 30%, #0f5f6e, transparent 60%);
+            filter: blur(90px);
+            opacity: .5;
+            mix-blend-mode: screen;
+            pointer-events: none;
+            z-index: 0;
+            animation: drift1 26s ease-in-out infinite alternate;
+        }
+        body::after {
+            content: '';
+            position: fixed;
+            bottom: -25vmax; right: -15vmax;
+            width: 70vmax; height: 70vmax;
+            border-radius: 50%;
+            background: radial-gradient(circle at 70% 70%, #2a2a6e, transparent 60%);
+            filter: blur(90px);
+            opacity: .5;
+            mix-blend-mode: screen;
+            pointer-events: none;
+            z-index: 0;
+            animation: drift2 32s ease-in-out infinite alternate;
+        }
+        @keyframes drift1 { to { transform: translate(12vmax, 8vmax) scale(1.15); } }
+        @keyframes drift2 { to { transform: translate(-10vmax, -6vmax) scale(1.2); } }
+
+        /* === LAYOUT === */
+        .hud-container {
+            position: relative;
+            z-index: 1;
+            display: grid;
+            grid-template-rows: 44px auto auto;
+            grid-template-columns: 1fr;
+            width: 100%;
+            height: 100vh;
+            padding: 6px;
+            gap: 6px;
+        }
+
+        /* === HEADER === */
+        .hud-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: linear-gradient(180deg, var(--surface), var(--surface-2));
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            padding: 0 18px;
+            backdrop-filter: blur(16px);
+            position: relative;
+            overflow: hidden;
+        }
+        .hud-logo {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .hud-logo-icon {
+            width: 28px; height: 28px;
+            background: linear-gradient(135deg, var(--cyan), var(--neon-purple));
+            border-radius: 8px;
+            display: flex; align-items: center; justify-content: center;
+            box-shadow: 0 0 14px 2px rgba(53,224,208,.35);
+        }
+        .hud-logo-text {
+            font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+            font-size: 15px;
+            font-weight: 650;
+            color: var(--ink);
+            letter-spacing: 0.15em;
+        }
+        .hud-status-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        /* === Сессия 37: общее время процесса в шапке (перенесено с таймлайна) === */
+        .hud-proc-time {
+            font-size: 13px;
+            font-weight: 670;
+            color: var(--ink);
+            font-variant-numeric: tabular-nums;
+            letter-spacing: 0.02em;
+        }
+        .hud-indicator {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--ink-3);
+            letter-spacing: 0.03em;
+            text-transform: uppercase;
+            padding: 4px 10px;
+            border-radius: 999px;
+            border: 1px solid var(--border);
+            background: var(--surface);
+            backdrop-filter: blur(8px);
+            transition: all .3s;
+        }
+        .hud-indicator.active {
+            color: var(--neon-green);
+            border-color: rgba(12,163,12,.4);
+            background: rgba(12,163,12,.10);
+        }
+        .hud-indicator.active .ind-dot { background: var(--neon-green); box-shadow: 0 0 10px 2px rgba(127,240,207,.55); }
+        .ind-dot {
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            background: var(--ink-3);
+            transition: all 0.3s;
+        }
+        .ind-dot.pulse { animation: pulse 2.4s infinite; }
+
+        /* === SAVE TOAST === */
+        .save-toast {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(12,163,12,.12);
+            border: 1px solid rgba(12,163,12,.4);
+            color: var(--neon-green);
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.1em;
+            padding: 6px 16px;
+            border-radius: 999px;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s ease-in-out;
+            backdrop-filter: blur(10px);
+        }
+        .save-toast.show { opacity: 1; }
+        @keyframes pulse { 0%,100%{ opacity:1; } 50%{ opacity:.4; } }
+
+        .net-badge {
+            width: 24px; height: 24px;
+            border-radius: 6px;
+            font-size: 10px;
+            font-weight: 700;
+            display: flex; align-items: center; justify-content: center;
+            border: 1px solid;
+            backdrop-filter: blur(8px);
+        }
+        .net-badge.w { background: rgba(127,240,207,.10); color: var(--neon-green); border-color: rgba(12,163,12,.4); }
+        .net-badge.a { background: rgba(255,178,77,.10); color: var(--neon-amber); border-color: rgba(255,178,77,.4); }
+        .net-badge.c { background: rgba(53,224,208,.10); color: var(--neon-blue); border-color: rgba(53,224,208,.4); }
+        .net-badge.x { background: rgba(255,255,255,.045); color: var(--ink-3); border-color: var(--border); }
+
+        .bme-badge {
+            display: inline-block;
+            padding: 3px 8px;
+            border-radius: 999px;
+            font-size: 9px;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            border: 1px solid;
+            backdrop-filter: blur(8px);
+        }
+        .bme-badge.bme-ok { background: rgba(53,224,208,.10); color: var(--neon-blue); border-color: rgba(53,224,208,.4); }
+        .bme-badge.bme-err { background: rgba(229,72,77,.12); color: var(--neon-red); border-color: rgba(229,72,77,.45); }
+
+        .hud-header-btn {
+            width: 32px; height: 32px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            color: var(--ink-3);
+            display: flex; align-items: center; justify-content: center;
+            cursor: pointer;
+            transition: all 0.2s;
+            backdrop-filter: blur(8px);
+        }
+        .hud-header-btn:hover {
+            background: rgba(53,224,208,.10);
+            border-color: rgba(53,224,208,.4);
+            color: var(--neon-blue);
+        }
+
+        /* === MAIN AREA === */
+        .hud-main {
+            width: 100%;
+            min-width: 0;
+            min-height: 0;
+            overflow: auto;
+        }
+
+        /* === PANELS === */
+        .hud-panel {
+            background: linear-gradient(180deg, var(--surface), var(--surface-2));
+            border: 1px solid var(--border);
+            border-radius: 22px;
+            backdrop-filter: blur(16px);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+        .hud-panel-title {
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.15em;
+            text-transform: uppercase;
+            color: var(--ink-2);
+            padding: 10px 14px 6px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        /* === TEMPERATURES PANEL (left) === */
+        .temps-panel { min-width: 0; }
+        /* Сессия 36: ДАННЫЕ в нижнем ряду — горизонтальные ячейки */
+        .data-cells { flex: 1; display: flex; align-items: center; justify-content: space-evenly;
+                      gap: 8px; padding: 4px 10px; min-width: 0; flex-wrap: wrap; }
+        .data-cell { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
+        .data-cell .dc-label { font-size: 9.5px; color: var(--ink-3); letter-spacing: 0.08em; font-weight: 600; }
+        .data-cell .dc-val { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+        /* === LOG CONSOLE (Сессия 9: нижний ряд, панель ЛОГИ) === */
+        /* Консоль переехала из левой панели в нижний ряд (место блока Коррекция).
+           Высота фиксирована под высоту соседних панелей Головы/Тело,
+           внутри — скролл всей накопленной истории (буфер 50 строк). */
+        .log-console {
+            height: 116px;
+            overflow-y: auto;
+            padding: 4px 12px 8px;
+            font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+            font-size: 10px;
+            line-height: 1.6;
+            color: var(--ink-3);
+            min-height: 0;
+        }
+        /* Длинные строки переносятся на 2-ю строку (лимит 2 строки, дальше многоточие).
+           Раньше было nowrap+многоточие — строки лога обрезались и не читались. */
+        .log-line {
+            white-space: normal;
+            word-break: break-word;
+            padding: 1px 0;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+        .log-line:first-child { color: var(--ink); }
+        .log-empty {
+            color: var(--ink-3);
+            text-align: center;
+            padding: 20px 0;
+            font-style: italic;
+        }
+        .temp-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--border);
+            transition: background 0.2s;
+        }
+        .temp-item:hover { background: rgba(255,255,255,0.025); }
+        .temp-label {
+            font-size: 11px;
+            color: var(--ink-2);
+            letter-spacing: 0.08em;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+        .temp-value {
+            font-size: 22px;
+            font-weight: 660;
+            font-variant-numeric: tabular-nums;
+            letter-spacing: -0.02em;
+            transition: color .5s;
+        }
+        .temp-unit { font-size: 12px; color: var(--ink-3); margin-left: 3px; font-weight: 600; }
+        .temp-tsa   { color: var(--neon-amber); }
+        .temp-tsar  { color: var(--cyan); }
+        .temp-tank  { color: var(--heat); }
+        .temp-aqua  { color: var(--reflux); }
+        .temp-limit {
+            font-size: 10px;
+            color: var(--ink-3);
+            margin-top: 2px;
+            letter-spacing: 0.04em;
+        }
+        .temp-alarm {
+            color: var(--neon-red) !important;
+            animation: alarm-pulse 1.2s infinite;
+        }
+        @keyframes alarm-pulse { 0%,100%{opacity:1;} 50%{opacity:.55;} }
+
+        /* === APPARATUS CENTER (was gauge) === */
+        .gauge-panel {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+            position: relative;
+            grid-row: 1 / 3;
+            min-width: 0;
+            padding: 6px 6px 4px;
+            /* Тепловые акценты в фоне панели — как в референсе */
+            background:
+                radial-gradient(circle at 50% 10%, rgba(53,224,208,.10), transparent 55%),
+                radial-gradient(circle at 50% 90%, rgba(255,122,47,.10), transparent 55%),
+                linear-gradient(180deg, var(--surface), var(--surface-2));
+        }
+        .gauge-wrapper {
+            position: relative;
+            width: 100%;
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        /* SVG-аппарат */
+        #apparatusSvg {
+            width: 100%;
+            height: 100%;
+            max-height: 100%;
+            display: block;
+        }
+        /* Центральный overlay больше не нужен — информация перемещена в статус-бар */
+        .gauge-center-info { display: none; }
+        .gauge-time {
+            font-size: 26px;
+            font-weight: 670;
+            color: var(--ink);
+            font-variant-numeric: tabular-nums;
+            letter-spacing: -0.02em;
+        }
+        .gauge-stage {
+            font-size: 11px;
+            color: var(--cyan);
+            letter-spacing: 0.12em;
+            margin-top: 2px;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+        .gauge-process {
+            font-size: 10px;
+            letter-spacing: 0.1em;
+            margin-top: 4px;
+            padding: 3px 12px;
+            border-radius: 999px;
+            font-weight: 600;
+            border: 1px solid;
+        }
+        .gauge-process.dist { background: rgba(255,178,77,.10); color: var(--neon-amber); border-color: rgba(255,178,77,.4); }
+        .gauge-process.rect { background: rgba(53,224,208,.10); color: var(--neon-blue); border-color: rgba(53,224,208,.4); }
+        .gauge-process.idle { background: rgba(255,255,255,.045); color: var(--ink-3); border-color: var(--border); }
+
+        /* Статус-бар под SVG (был absolute — теперь в потоке) */
+        .gauge-status-bar {
+            position: relative;
+            bottom: auto;
+            left: auto;
+            transform: none;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            gap: 10px 14px;
+            font-size: 11px;
+            padding: 10px 8px 6px;
+            margin-top: 6px;
+            border-top: 1px solid var(--border);
+        }
+        .status-tag {
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-weight: 600;
+            font-size: 11px;
+            border: 1px solid;
+            backdrop-filter: blur(8px);
+        }
+        .status-tag.normal { background: rgba(12,163,12,.10); color: var(--neon-green); border-color: rgba(12,163,12,.4); }
+        .status-tag.warn   { background: rgba(255,178,77,.10); color: var(--neon-amber); border-color: rgba(255,178,77,.4); }
+        .status-tag.alarm  { background: rgba(229,72,77,.12); color: var(--neon-red); border-color: rgba(229,72,77,.45); animation: alarm-pulse 1.2s infinite; }
+        .status-counter {
+            color: var(--ink-2);
+            font-variant-numeric: tabular-nums;
+            font-weight: 600;
+        }
+
+        /* === RIGHT COLUMN WRAPPER === */
+        .monitor-right-col {
+            grid-row: 1 / 3;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            min-width: 0;
+            overflow: hidden;
+        }
+        /* === BAROMETER (right) === */
+        .baro-panel { flex: 1; min-width: 0; }
+        .baro-body {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            padding: 10px;
+        }
+        .baro-tube-wrap {
+            width: 22px;
+            height: 100%;
+            max-height: 200px;
+            background: rgba(5,7,13,.6);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            position: relative;
+            overflow: hidden;
+        }
+        .baro-mercury {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            background: linear-gradient(to top, #1baf7a, var(--cyan), var(--cyan-soft));
+            transition: height 1.2s ease-out;
+            box-shadow: 0 0 12px 2px rgba(53,224,208,.35);
+            height: 0%;
+        }
+        .baro-tube-marks {
+            position: absolute;
+            top: 0; bottom: 0; right: 2px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 2px 0;
+            pointer-events: none;
+        }
+        .baro-mark { width: 4px; height: 1px; background: rgba(255,255,255,.12); }
+        .baro-mark.major { width: 8px; background: rgba(255,255,255,.22); }
+        .baro-values {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+        }
+        .baro-val {
+            font-size: 22px;
+            font-weight: 670;
+            color: var(--cyan);
+            font-variant-numeric: tabular-nums;
+            letter-spacing: -0.02em;
+        }
+        .baro-unit { font-size: 9px; color: var(--ink-3); letter-spacing: 0.1em; text-transform: uppercase; }
+        .baro-range { font-size: 10px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+        .baro-corr {
+            font-size: 13px;
+            color: var(--neon-amber);
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* === TSAR BAR INDICATOR (center-right) === */
+        .tsar-bar-panel {
+            grid-row: 1 / 3;
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            overflow: hidden;
+        }
+        .tsar-bar-body {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 6px;
+            min-height: 0;
+        }
+        .tsar-bar-canvas-wrap {
+            width: 100%;
+            height: 100%;
+            min-height: 0;
+            position: relative;
+            overflow: hidden;
+        }
+        .tsar-bar-canvas-wrap canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+        .tsar-bar-values {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 2px;
+            padding: 6px 4px;
+            border-top: 1px solid rgba(255,255,255,0.03);
+        }
+        .tsar-bar-cur-val {
+            font-size: 28px;
+            font-weight: 670;
+            color: var(--cyan);
+            font-variant-numeric: tabular-nums;
+            letter-spacing: -0.02em;
+            transition: color .4s;
+        }
+        .tsar-bar-cur-val.warn   { color: var(--neon-amber); }
+        .tsar-bar-cur-val.danger { color: var(--neon-red); }
+        .tsar-bar-cur-label {
+            font-size: 9px;
+            color: var(--ink-3);
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            margin-top: 2px;
+        }
+        .tsar-bar-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            justify-content: center;
+            padding: 4px 6px;
+        }
+        .tsar-bar-legend-item {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 9px;
+            color: var(--ink-3);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+        .tsar-bar-legend-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+        }
+
+        /* === SYSTEM INFO (right bottom) === */
+        .sys-panel { flex: 0 0 auto; min-width: 0; }
+        .sys-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1px;
+            flex: 1;
+        }
+        .sys-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 8px 6px;
+            background: rgba(255,255,255,0.012);
+        }
+        .sys-label {
+            font-size: 9px;
+            color: var(--ink-3);
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            font-weight: 600;
+        }
+        .sys-val {
+            font-size: 18px;
+            font-weight: 670;
+            font-variant-numeric: tabular-nums;
+            color: var(--ink-2);
+            letter-spacing: -0.01em;
+        }
+        .sys-val.on { color: var(--neon-green); }
+
+        /* === BOTTOM CALCULATIONS ROW === */
+        .calc-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 8px;
+        }
+        .calc-panel {
+            background: linear-gradient(180deg, var(--surface), var(--surface-2));
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            padding: 12px 16px;
+            backdrop-filter: blur(12px);
+        }
+        .calc-title {
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.16em;
+            text-transform: uppercase;
+            color: var(--ink-2);
+            margin-bottom: 10px;
+            padding-bottom: 6px;
+            border-bottom: 1px solid var(--border);
+        }
+        .calc-title.heads { color: var(--neon-amber); }
+        .calc-title.body  { color: var(--cyan); }
+        .calc-title.refs  { color: var(--neon-purple); }
+
+        .calc-row-data {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 12px;
+            padding: 3px 0;
+        }
+        .calc-row-data .label { color: var(--ink-3); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+        .calc-row-data .value { font-weight: 660; font-variant-numeric: tabular-nums; color: var(--ink); }
+        .calc-row-data .value.amber  { color: var(--neon-amber); }
+        .calc-row-data .value.green  { color: var(--cyan); }
+        .calc-row-data .value.blue   { color: var(--neon-blue); }
+        .calc-row-data .value.purple { color: var(--neon-purple); }
+
+        .corr-btns {
+            display: flex;
+            align-items: center;
+            gap: 3px;
+        }
+        .corr-btn {
+            width: 22px; height: 22px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            color: var(--cyan);
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+            transition: all 0.15s;
+        }
+        .corr-btn:hover { background: rgba(53,224,208,.10); border-color: rgba(53,224,208,.4); }
+
+        /* === BOTTOM NAV === */
+        .hud-nav {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+        }
+        .nav-btn {
+            padding: 8px 20px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            color: var(--ink-3);
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            cursor: pointer;
+            transition: all 0.2s;
+            font-family: inherit;
+            backdrop-filter: blur(10px);
+        }
+        .nav-btn:hover {
+            background: rgba(53,224,208,.08);
+            border-color: rgba(53,224,208,.4);
+            color: var(--cyan);
+        }
+        .nav-btn.active {
+            background: rgba(53,224,208,.10);
+            border-color: rgba(53,224,208,.4);
+            color: var(--cyan);
+        }
+        .nav-btn.start {
+            background: rgba(12,163,12,.10);
+            border-color: rgba(12,163,12,.4);
+            color: var(--neon-green);
+        }
+        .nav-btn.start:hover {
+            background: rgba(12,163,12,.20);
+            border-color: rgba(12,163,12,.5);
+        }
+        .nav-btn.stop {
+            background: rgba(229,72,77,.12);
+            border-color: rgba(229,72,77,.45);
+            color: var(--neon-red);
+        }
+        .nav-btn.stop:hover {
+            background: rgba(229,72,77,.22);
+            border-color: rgba(229,72,77,.55);
+        }
+
+        /* === SECONDARY PAGES === */
+        .page-secondary {
+            display: none;
+            height: 100%;
+            overflow-y: auto;
+            width: 100%;
+            min-width: 540px;
+        }
+        .page-secondary.active { display: block; }
+        .page-monitoring {
+            display: grid;
+            grid-template-columns: minmax(220px, 2.6fr) minmax(150px, 1.3fr) minmax(130px, 1fr);
+            grid-template-rows: 1fr 1fr auto;
+            gap: 6px;
+            width: 100%;
+            min-width: 680px;
+            max-height: calc(100vh - 96px);
+            overflow: hidden;
+            min-height: 0;
+        }
+        /* Bottom calc row spans full width in row 3 */
+        /* Сессия 9: Головы и Тело сужены, ЛОГИ (3-я панель) — максимум ширины,
+           чтобы строки логов читались полностью. minmax(0,…) запрещает контенту
+           раздувать колонки шире расчётной. */
+        .monitor-bottom-row {
+            grid-column: 1 / -1;
+            grid-row: 3;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2.2fr);
+            gap: 6px;
+            min-width: 400px;
+        }
+        /* Строка заголовка calc-панели с перенесёнными переключателями Коррекция % */
+        .calc-title-flex {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+        .calc-title-corr {
+            margin-left: auto;
+            font-size: 9.5px;
+            font-weight: 600;
+            letter-spacing: 0.08em;
+            color: var(--neon-purple);
+            white-space: nowrap;
+        }
+
+        .page-inner {
+            padding: 16px;
+        }
+        .page-title {
+            font-size: 15px;
+            font-weight: 650;
+            color: var(--ink);
+            letter-spacing: 0.12em;
+            margin-bottom: 14px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid var(--border);
+            text-transform: uppercase;
+        }
+
+        /* Settings rows for secondary pages */
+        .s-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 0;
+            border-bottom: 1px solid var(--border);
+        }
+        .s-row label {
+            font-size: 10.5px;
+            color: var(--ink-2);
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            font-weight: 600;
+        }
+        .s-inputs {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .s-inputs button {
+            width: 24px; height: 24px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            color: var(--cyan);
+            font-weight: bold;
+            cursor: pointer;
+            font-size: 13px;
+            transition: all .15s;
+        }
+        .s-inputs button:hover { background: rgba(53,224,208,.10); border-color: rgba(53,224,208,.4); }
+        .s-inputs span {
+            min-width: 44px;
+            text-align: center;
+            color: var(--cyan);
+            font-weight: 660;
+            font-size: 13px;
+            font-variant-numeric: tabular-nums;
+        }
+        .bool-toggle {
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-size: 10px;
+            font-weight: 600;
+            cursor: pointer;
+            border: 1px solid;
+            letter-spacing: 0.06em;
+            transition: all .2s;
+        }
+        .bool-toggle.on  { background: rgba(12,163,12,.10); border-color: rgba(12,163,12,.4); color: var(--neon-green); }
+        .bool-toggle.off { background: var(--surface); border-color: var(--border); color: var(--ink-3); }
+
+        .save-btn {
+            width: 100%;
+            padding: 12px;
+            margin-top: 14px;
+            background: rgba(53,224,208,.10);
+            border: 1px solid rgba(53,224,208,.4);
+            border-radius: 12px;
+            color: var(--cyan);
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 0.12em;
+            cursor: pointer;
+            font-family: inherit;
+            text-transform: uppercase;
+            transition: all .2s;
+        }
+        .save-btn:hover { background: rgba(53,224,208,.20); }
+
+        /* === ACTION BUTTONS === */
+        .action-btn {
+            padding: 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 0.12em;
+            cursor: pointer;
+            font-family: inherit;
+            border: 1px solid;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-decoration: none;
+            text-transform: uppercase;
+            transition: all .2s;
+        }
+        .action-btn.amber  { background: rgba(255,178,77,.10);  border-color: rgba(255,178,77,.4);  color: var(--neon-amber); }
+        .action-btn.amber:hover  { background: rgba(255,178,77,.20); }
+        .action-btn.green  { background: rgba(12,163,12,.10);   border-color: rgba(12,163,12,.4);   color: var(--neon-green); }
+        .action-btn.green:hover  { background: rgba(12,163,12,.20); }
+        .action-btn.blue   { background: rgba(53,224,208,.10);  border-color: rgba(53,224,208,.4);  color: var(--cyan); }
+        .action-btn.blue:hover   { background: rgba(53,224,208,.20); }
+        .action-btn.purple { background: rgba(144,133,233,.10); border-color: rgba(144,133,233,.4); color: var(--neon-purple); }
+        .action-btn.purple:hover { background: rgba(144,133,233,.20); }
+
+        .action-btn-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+
+        /* === ENGINEERING MENU === */
+        .eng-section { margin-top:12px; padding-top:10px; border-top:1px solid rgba(255,178,77,.15); }
+        .eng-section:first-child { margin-top:10px; border-top:none; }
+        .eng-section-title { font-size:10px; color:var(--neon-amber); letter-spacing:0.16em; margin-bottom:8px; text-transform:uppercase; font-weight:600; }
+        .eng-unit { font-size:9px; color:var(--ink-3); letter-spacing:0.05em; }
+        #eng-menu-panel .s-row label { font-size:10.5px; color:var(--ink-2); }
+        #eng-menu-panel .s-inputs span { font-size:14px; color:var(--neon-amber); font-weight:660; min-width:54px; font-variant-numeric: tabular-nums; }
+        #eng-menu-panel .s-inputs button { font-size:14px; color:var(--ink-3); background:var(--surface); border:1px solid var(--border); width:30px; height:30px; border-radius:6px; cursor:pointer; font-family:inherit; transition:all .15s; }
+        #eng-menu-panel .s-inputs button:hover { border-color:rgba(255,178,77,.4); color:var(--neon-amber); background:rgba(255,178,77,.10); }
+
+        /* === SCROLLBAR === */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(53,224,208,.15); border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(53,224,208,.3); }
+
+        /* === SCANLINE (toned down to fit glassmorphism) === */
+        .scanline {
+            position: fixed;
+            top: 0; left: 0; right: 0;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, rgba(53,224,208,.04), transparent);
+            animation: scanline 12s linear infinite;
+            pointer-events: none;
+            z-index: 9998;
+        }
+        @keyframes scanline { 0%{top:0;} 100%{top:100vh;} }
+
+        /* === DIALOG PANELS === */
+        .dialog-panel { position:fixed;top:0;left:0;right:0;bottom:0;z-index:1000;display:none;align-items:center;justify-content:center; }
+        .dialog-backdrop { position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(5,7,13,.78);backdrop-filter:blur(8px); }
+        .dialog-content { position:relative;z-index:1;background:linear-gradient(180deg,var(--surface),var(--surface-2));border:1px solid rgba(255,178,77,.4);padding:26px;border-radius:18px;width:90%;max-width:420px;box-shadow:0 0 40px rgba(255,178,77,.08);text-align:center;backdrop-filter:blur(16px); }
+        .dialog-content h3 { font-size:16px;font-weight:650;color:var(--ink);margin-bottom:10px;letter-spacing:0.1em; text-transform:uppercase; }
+        .dialog-content p { font-size:12.5px;color:var(--ink-2);margin-bottom:16px;line-height:1.55; }
+        .dialog-content input[type="text"],.dialog-content input[type="number"] { width:100%;background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:10px;color:var(--cyan);font-size:14px;padding:10px;text-align:center;font-family:inherit;margin-bottom:12px; }
+        .dialog-content input:focus { outline:none;border-color:rgba(53,224,208,.4); }
+        .dialog-btn { padding:10px 24px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid;font-family:inherit;letter-spacing:0.08em;transition:all 0.2s; }
+        .dialog-btn:hover { filter:brightness(1.15); }
+        .dialog-btn-green { background:rgba(12,163,12,.12);border-color:rgba(12,163,12,.4);color:var(--neon-green); }
+        .dialog-btn-red   { background:rgba(229,72,77,.12);border-color:rgba(229,72,77,.45);color:var(--neon-red); }
+        .dialog-btn-gray  { background:var(--surface);border-color:var(--border);color:var(--ink-3); }
+        .dialog-btn-blue  { background:rgba(53,224,208,.12);border-color:rgba(53,224,208,.4);color:var(--cyan); }
+        .dialog-btn-purple{ background:rgba(144,133,233,.12);border-color:rgba(144,133,233,.4);color:var(--neon-purple); }
+        .dialog-close { position:absolute;top:12px;right:16px;color:var(--ink-3);cursor:pointer;font-size:18px;transition:color 0.2s; }
+        .dialog-close:hover { color:var(--ink); }
+
+        /* === APPARATUS SVG ANIMATIONS ===
+           (анимации частиц внутри SVG — пар, капли, пузырьки, нагрев) === */
+        .coilflow { stroke-dasharray: 5 9; animation: coilflow 1.1s linear infinite; }
+        @keyframes coilflow { to { stroke-dashoffset: -14; } }
+        .vapor { animation: vapor-rise var(--vdur, 5s) linear infinite; transform-origin: center; }
+        @keyframes vapor-rise {
+            0%   { transform: translateY(0) scale(.6); opacity: 0; }
+            15%  { opacity: .9; }
+            100% { transform: translateY(-320px) translateX(var(--vx, 0)) scale(1.5); opacity: 0; }
+        }
+        .bubble { animation: bubble-up var(--bdur, 2.5s) ease-in infinite; transform-origin: center; }
+        @keyframes bubble-up {
+            0%   { transform: translateY(0) scale(.5); opacity: 0; }
+            20%  { opacity: .8; }
+            100% { transform: translateY(-42px) scale(1); opacity: 0; }
+        }
+        .drip { animation: drip-down var(--ddur, 3.2s) ease-in infinite; transform-origin: center; }
+        @keyframes drip-down {
+            0%   { transform: translateY(0); opacity: 0; }
+            10%  { opacity: .8; }
+            100% { transform: translateY(300px); opacity: 0; }
+        }
+        .product { animation: product-fall var(--pdur, 1.8s) ease-in infinite; transform-origin: center; }
+        @keyframes product-fall {
+            0%   { transform: translateY(0); opacity: 0; }
+            15%  { opacity: 1; }
+            100% { transform: translateY(195px); opacity: 0; }
+        }
+        .heatglow { animation: heatglow-pulse 2.8s ease-in-out infinite; transform-origin: center; }
+        @keyframes heatglow-pulse {
+            0%, 100% { opacity: .55; transform: scaleX(1); }
+            50%      { opacity: .85; transform: scaleX(1.08); }
+        }
+        .glass-shine { animation: glass-shine 7s ease-in-out infinite; }
+        @keyframes glass-shine {
+            0%, 100% { opacity: .25; }
+            50%      { opacity: .6; }
+        }
+
+        /* Пар в П-трубе (режим дистилляции) — движется по пути бак→дефлегматор */
+        .pipe-vapor {
+            animation: pipe-vapor-move var(--pdur, 2.4s) linear infinite;
+            transform-origin: center;
+        }
+        @keyframes pipe-vapor-move {
+            0%   { offset-distance: 0%;   opacity: 0; }
+            10%  { opacity: .9; }
+            90%  { opacity: .9; }
+            100% { offset-distance: 100%; opacity: 0; }
+        }
+
+
+        /* === Сессия 36: плашки температур + выноски (референс distilla-1-pro) === */
+        .badge-gutter { position: relative; width: 118px; flex: none; height: 100%; min-width: 0; }
+        .badge-scheme { position: relative; flex: 1 1 auto; min-width: 0; height: 100%; }
+        /* Сессия 37: слой выносок — ребёнок #gaugeWrapper (его координатную
+           систему использует drawBadges), а НЕ badgeScheme: иначе вся графика
+           смещается на ширину левого гаттера и точки теряют контроль. */
+        .badge-leads { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; }
+        .badge {
+            position: absolute; z-index: 4; min-width: 88px;
+            display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+            padding: 4px 10px 5px; border-radius: 12px;
+            background: rgba(7,11,18,.85); border: 2px solid var(--c,#3a5674);
+            backdrop-filter: blur(4px); box-shadow: 0 3px 14px rgba(0,0,0,.5);
+        }
+        .g-l .badge { right: 5px; }
+        .g-r .badge { left: 5px; }
+        .badge .nm { font-size: 9.5px; font-weight: 600; color: #cdd6e2; letter-spacing: .02em; white-space: nowrap; }
+        .badge .vl { font-size: 17px; font-weight: 700; line-height: 1.05; color: #ffffff;
+                     font-family: ui-monospace, "JetBrains Mono", Consolas, monospace;
+                     font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .badge .lm { font-size: 9px; color: #5f7089; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .badge.warn  { border-color: var(--neon-amber); }
+        .badge.warn .lm { color: var(--neon-amber); }
+        .badge.alarm { border-color: var(--neon-red); animation: bpulse 1.15s infinite; }
+        .badge.alarm .vl, .badge.alarm .lm { color: var(--neon-red); }
+        @keyframes bpulse {
+            0%,100% { box-shadow: 0 3px 14px rgba(0,0,0,.5); }
+            50%     { box-shadow: 0 3px 14px rgba(0,0,0,.5), 0 0 14px 2px rgba(229,72,77,.35); }
+        }
+        /* старые плавающие показания на схеме скрыты — заменены плашками */
+        .oldtemp { display: none !important; }
+
+        /* === Сессия 36: этапный таймлайн (замена статус-бара под схемой).
+           Сессия 37: общее время и статус перенесены в шапку (перед НАГРЕВ);
+           ячейки этапов заняли всю ширину полосы, шрифт названий 8.5->10px
+           (названия этапов были нечитабельны — замечание автора). === */
+        .stage-timeline { display: flex; align-items: center; gap: 8px; padding: 7px 8px 5px;
+                          margin-top: 6px; border-top: 1px solid var(--border); min-width: 0;
+                          align-self: stretch; } /* Сессия 37: панель — flex-column center, полоса сжалась по контенту; растягиваем на всю ширину */
+        .tl-left { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; flex: none;
+                   min-width: 0; overflow: hidden; }
+        .tl-method { font-size: 9.5px; color: var(--neon-purple); font-weight: 600; letter-spacing: .04em; }
+        .tl-cells { flex: 1; display: flex; gap: 5px; min-width: 0; }
+        .tl-cell { flex: 1; min-width: 0; padding: 5px 6px 6px; border: 1px solid var(--border);
+                   border-radius: 9px; background: rgba(255,255,255,.03); text-align: center;
+                   display: flex; flex-direction: column; gap: 1px; }
+        .tl-cell .tl-nm { font-size: 10px; letter-spacing: .04em; color: #71819a; font-weight: 600;
+                          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .tl-cell .tl-tm { font-size: 11.5px; font-weight: 620; color: #4a5568; font-variant-numeric: tabular-nums; }
+        .tl-cell.done { border-color: rgba(12,163,12,.3); }
+        .tl-cell.done .tl-nm { color: #7a8ba0; }
+        .tl-cell.done .tl-tm { color: var(--neon-green); }
+        .tl-cell.active { border-color: rgba(53,224,208,.55); background: rgba(53,224,208,.08); }
+        .tl-cell.active .tl-nm { color: var(--ink); }
+        .tl-cell.active .tl-tm { color: var(--cyan); }
+        .tl-idle { flex: 1; text-align: center; font-size: 10px; color: var(--ink-3); letter-spacing: .1em; }
+        .status-tag .status-counter { margin-left: 6px; }
+        .status-tag.normal .status-counter { display: none; }
+
+        /* === Сессия 36: панель ЛОГИ — выезжающий оверлей справа (вариант А) === */
+        .logs-toggle { margin-left: 10px; background: var(--surface); border: 1px solid var(--border);
+                       color: var(--ink-2); border-radius: 9px; padding: 5px 13px; font: inherit;
+                       font-size: 10.5px; font-weight: 700; letter-spacing: .08em; cursor: pointer; transition: all .15s; }
+        .logs-toggle:hover, .logs-toggle.on { border-color: rgba(255,178,77,.5); color: var(--neon-amber); background: rgba(255,178,77,.08); }
+        .logs-overlay { position: fixed; top: 0; right: 0; bottom: 0; width: min(430px, 38vw); min-width: 300px;
+                        z-index: 950; display: flex; flex-direction: column;
+                        background: linear-gradient(180deg, rgba(9,14,22,.97), rgba(5,7,13,.97));
+                        border-left: 1px solid rgba(255,178,77,.35); box-shadow: -18px 0 50px rgba(0,0,0,.55);
+                        transform: translateX(106%); transition: transform .28s ease; }
+        .logs-overlay.open { transform: translateX(0); }
+        .logs-overlay-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+                             border-bottom: 1px solid var(--border); flex: none; }
+        .logs-overlay-title { font-size: 12px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; color: var(--neon-amber); }
+        .logs-full-btn { background: var(--surface); border: 1px solid var(--border); color: var(--ink-2);
+                         border-radius: 8px; padding: 4px 10px; font: inherit; font-size: 9.5px;
+                         font-weight: 600; letter-spacing: .06em; cursor: pointer; }
+        .logs-full-btn:hover { color: var(--cyan); border-color: rgba(53,224,208,.4); }
+        .logs-overlay-close { background: none; border: 1px solid var(--border); color: var(--ink-3);
+                              border-radius: 8px; width: 26px; height: 26px; cursor: pointer; font-size: 12px; line-height: 1; }
+        .logs-overlay-close:hover { color: var(--ink); }
+        .logs-console-full { flex: 1; height: auto; min-height: 0; overflow-y: auto; padding: 10px 14px; }
+        .log-line.lg-stage { color: var(--neon-amber); }
+        .log-line.lg-cmd   { color: var(--cyan); }
+        .log-line.lg-alarm { color: var(--neon-red); }
+        .log-line.lg-water { color: #8fd4ff; }
+        .log-line.lg-info  { color: var(--ink-2); }
+
+        /* === REDUCED MOTION === */
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; }
+        }
+    </style>
+    <style>
+        #loss-panel { margin:auto; padding:1rem; width:min(94vw,30rem); max-height:94dvh; overflow:auto;
+            box-sizing:border-box; color:#f1f5f9; background:#111c2b; border:1px solid #df9e40;
+            border-radius:14px; font:16px/1.35 system-ui,sans-serif; text-align:left; }
+        #loss-panel::backdrop { background:rgba(3,8,17,.78); }
+        #loss-panel h2 { font-size:1.2rem; margin:0 0 .55rem; font-weight:700; }
+        #loss-panel p { margin:.45rem 0; }
+        #loss-panel [hidden] { display:none; }
+        #loss-alarm { background:#991b1b; color:white; padding:.45rem; margin-bottom:.6rem; font-weight:bold; }
+        #loss-missing, #loss-note { color:#ffcc82; }
+        #loss-back { color:#8be3cb; }
+        #loss-panel .loss-actions { display:flex; gap:.38rem; flex-wrap:wrap; position:sticky; bottom:0;
+            background:#111c2b; padding-top:.6rem; }
+        #loss-panel button { flex:1; min-height:44px; border:1px solid #64748b; padding:.35rem .45rem;
+            color:white; background:#244565; font:bold 14px system-ui,sans-serif; border-radius:8px; }
+        #loss-panel #loss-stop { background:#b91c1c; border-color:#f87171; }
+        #loss-panel button:disabled { opacity:.55; }
+        @media(max-height:420px) { #loss-panel { padding:.6rem; font-size:14px; } #loss-panel p {margin:.2rem 0;} }
+    </style>
+</head>
+<body>
+    <!-- А06. Вопрос принадлежит движку. Закрываем его только по следующему снимку. -->
+    <dialog id="loss-panel" aria-labelledby="loss-heading">
+        <div id="loss-alarm" role="alert" hidden></div>
+        <h2 id="loss-heading">Потеря показаний</h2>
+        <p id="loss-missing"></p>
+        <p id="loss-back"></p>
+        <p id="loss-bme">Нет контроля температуры корпуса и свежего измерения давления.</p>
+        <p id="loss-aqua">Наличие охлаждения по AQUA не подтверждено.</p>
+        <p>Ожидание ответа не ставит процесс на паузу. «Продолжить» сохраняет текущий этап.</p>
+        <div id="loss-note" role="status"></div>
+        <div class="loss-actions">
+            <button type="button" id="loss-continue">Продолжить</button>
+            <button type="button" id="loss-finish">Завершить</button>
+            <button type="button" id="loss-stop">СТОП</button>
+        </div>
+    </dialog>
+    <div class="scanline"></div>
+    <div class="hud-container">
+
+        <!-- ===== HEADER ===== -->
+        <header class="hud-header">
+            <div class="hud-logo">
+                <div class="hud-logo-icon">
+                    <svg  data-lucide="cpu" style="width:16px;height:16px;color:#fff;" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v2"/><path d="M12 2v2"/><path d="M17 20v2"/><path d="M17 2v2"/><path d="M2 12h2"/><path d="M2 17h2"/><path d="M2 7h2"/><path d="M20 12h2"/><path d="M20 17h2"/><path d="M20 7h2"/><path d="M7 20v2"/><path d="M7 2v2"/><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>
+                </div>
+                <span class="hud-logo-text">BUHLOWAR</span>
+                <div style="display:flex;align-items:center;gap:3px;">
+                    <div class="ind-dot pulse" id="esp32-status" style="background:var(--neon-green);box-shadow:0 0 6px var(--neon-green);"></div>
+                            <span id="wdt-state" role="status" style="font-size:10px;white-space:nowrap"></span>
+                    <span style="font-size:7px;color:#5a6577;letter-spacing:0.05em;">API</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:3px;">
+                    <div id="internet-dot" class="ind-dot" style="background:var(--neon-red);box-shadow:0 0 6px var(--neon-red);"></div>
+                    <span style="font-size:7px;color:#5a6577;letter-spacing:0.05em;">INET</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:3px;">
+                    <div id="network-mode-badge" class="net-badge w">W</div>
+                    <span id="conn-mode-label" style="font-size:7px;color:#5a6577;letter-spacing:0.05em;">LOK</span>
+                    <span id="cloud-data-age" style="font-size:7px;color:#5a6577;letter-spacing:0.05em;display:none;">Данные: <span id="cloud-age-val">?</span> сек</span>
+                </div>
+                <span id="save-toast" class="save-toast">СОХРАНЕНО</span>
+            </div>
+            <div class="hud-status-group">
+                <!-- Сессия 37: общее время процесса и статус (НОРМА/ВНИМАНИЕ/АВАРИЯ)
+                     перенесены из полосы этапов в шапку, перед индикатором НАГРЕВ -->
+                <span class="hud-proc-time" id="center-time-val">00:00</span>
+                <div class="status-tag normal" id="mon-sys-status">НОРМА<span class="status-counter" id="mon-counter">00:00</span></div>
+                <div class="hud-indicator" id="ind-heater"><div class="ind-dot" id="dot-heater"></div><span>НАГРЕВ</span></div>
+                <div class="hud-indicator" id="ind-mixer"><div class="ind-dot" id="dot-mixer"></div><span>МЕШАЛКА</span></div>
+                <div class="hud-indicator" id="ind-water"><div class="ind-dot" id="dot-water"></div><span>ВОДА</span></div>
+                <button id="logs-toggle-btn" class="logs-toggle">ЛОГИ</button>
+            </div>
+        </header>
+
+        <!-- ===== MAIN CONTENT ===== -->
+        <main class="hud-main" id="hud-main">
+
+            <!-- PAGE: MONITORING (default) -->
+            <div class="page-monitoring" id="page-monitoring">
+
+                <!-- CENTER: APPARATUS SVG (был gauge canvas) -->
+                <div class="hud-panel gauge-panel">
+                    <div class="gauge-wrapper" id="gaugeWrapper">
+                        <div class="badge-gutter g-l" id="badgeGutterL"><div class="badge" id="badge-tsa" style="--c:#ffb24d;top:6%" title="Макет показаний"><span class="nm">TSA</span><span class="vl">--°C</span><span class="lm">Лимит —</span></div><div class="badge" id="badge-tsar" style="--c:#35e0d0;top:43%" title="Макет показаний"><span class="nm">ЦАРГА</span><span class="vl">--°C</span><span class="lm" style="display:none"></span></div></div>
+                        <div class="badge-scheme" id="badgeScheme">
+                        <!-- Анимированная SVG-схема аппарата. Две компоновки:
+                             • apparatusRect — ректификация (дефлегматор сверху, колонна с тарелками)
+                             • apparatusDist — дистилляция (перевёрнутый дефлегматор слева, П-труба из нержавейки) -->
+                        <svg id="apparatusSvg" viewBox="0 0 400 720" role="img" aria-label="Схема аппарата">
+                            <defs>
+                                <!-- === Стекло и жидкости (из референса) === -->
+                                <linearGradient id="glass" x1="0" y1="0" x2="1" y2="0">
+                                    <stop offset="0" stop-color="#0a1017"></stop>
+                                    <stop offset=".08" stop-color="#243a52"></stop>
+                                    <stop offset=".2" stop-color="#8fb6d6"></stop>
+                                    <stop offset=".3" stop-color="#263c53"></stop>
+                                    <stop offset=".52" stop-color="#0b141d"></stop>
+                                    <stop offset=".72" stop-color="#16283b"></stop>
+                                    <stop offset=".88" stop-color="#31506e"></stop>
+                                    <stop offset="1" stop-color="#0a1017"></stop>
+                                </linearGradient>
+                                <linearGradient id="liquid" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0" stop-color="#ffcf94"></stop>
+                                    <stop offset="1" stop-color="#c85a1e"></stop>
+                                </linearGradient>
+                                <linearGradient id="heatg" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0" stop-color="#ffcf6b"></stop>
+                                    <stop offset="1" stop-color="#ff4d1a"></stop>
+                                </linearGradient>
+                                <radialGradient id="vaporg" cx="50%" cy="50%" r="50%">
+                                    <stop offset="0" stop-color="#dffbff" stop-opacity=".9"></stop>
+                                    <stop offset="1" stop-color="#8fe9df" stop-opacity="0"></stop>
+                                </radialGradient>
+                                <linearGradient id="tubeHi" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0" stop-color="#ffffff" stop-opacity=".55"></stop>
+                                    <stop offset="1" stop-color="#ffffff" stop-opacity="0"></stop>
+                                </linearGradient>
+                                <linearGradient id="clearLiq" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0" stop-color="#eaf7ff" stop-opacity=".34"></stop>
+                                    <stop offset="1" stop-color="#cfe6f2" stop-opacity=".18"></stop>
+                                </linearGradient>
+
+                                <!-- === Сталь и медь (из референса) === -->
+                                <linearGradient id="steel" x1="0" y1="0" x2="1" y2="0">
+                                    <stop offset="0" stop-color="#2b3138"></stop>
+                                    <stop offset=".12" stop-color="#7c8791"></stop>
+                                    <stop offset=".26" stop-color="#ced6dc"></stop>
+                                    <stop offset=".4" stop-color="#727d86"></stop>
+                                    <stop offset=".58" stop-color="#aab4bb"></stop>
+                                    <stop offset=".76" stop-color="#5a636b"></stop>
+                                    <stop offset=".9" stop-color="#828d96"></stop>
+                                    <stop offset="1" stop-color="#262b31"></stop>
+                                </linearGradient>
+                                <linearGradient id="steelV" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0" stop-color="#e2e8ec"></stop>
+                                    <stop offset=".5" stop-color="#9aa4ac"></stop>
+                                    <stop offset="1" stop-color="#4a525a"></stop>
+                                </linearGradient>
+                                <linearGradient id="copper" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0" stop-color="#ffd9a8"></stop>
+                                    <stop offset=".35" stop-color="#d98b4a"></stop>
+                                    <stop offset=".7" stop-color="#a55f26"></stop>
+                                    <stop offset="1" stop-color="#6e3d12"></stop>
+                                </linearGradient>
+                                <radialGradient id="copperCap" cx="38%" cy="30%" r="75%">
+                                    <stop offset="0" stop-color="#ffe6c4"></stop>
+                                    <stop offset=".45" stop-color="#d3853f"></stop>
+                                    <stop offset="1" stop-color="#7c4315"></stop>
+                                </radialGradient>
+                                <linearGradient id="coolFlow" gradientUnits="userSpaceOnUse" x1="100" y1="0" x2="300" y2="0">
+                                    <stop offset="0" stop-color="#bfe6ff"></stop>
+                                    <stop offset=".18" stop-color="#4aa0dd"></stop>
+                                    <stop offset=".46" stop-color="#9fb3c4"></stop>
+                                    <stop offset=".68" stop-color="#f2b56a"></stop>
+                                    <stop offset=".86" stop-color="#ff7a3a"></stop>
+                                    <stop offset="1" stop-color="#ff3d12"></stop>
+                                </linearGradient>
+                                <!-- Сессия 36: вертикальный градиент зоны ДИСТ (вода холодная снизу,
+                                     нагретая сверху). Старый coolFlow (x=100..300) покрывает только
+                                     РЕКТ — патрубки ДИСТ (x=18..64) попадали в pad-зону и теряли
+                                     окрас выхода воды. -->
+                                <linearGradient id="coolFlowDist" gradientUnits="userSpaceOnUse" x1="100" y1="236" x2="100" y2="152">
+                                    <stop offset="0" stop-color="#bfe6ff"></stop>
+                                    <stop offset=".18" stop-color="#4aa0dd"></stop>
+                                    <stop offset=".46" stop-color="#9fb3c4"></stop>
+                                    <stop offset=".68" stop-color="#f2b56a"></stop>
+                                    <stop offset=".86" stop-color="#ff7a3a"></stop>
+                                    <stop offset="1" stop-color="#ff3d12"></stop>
+                                </linearGradient>
+
+                                <!-- === Градиенты для бака Domspirt (браш-сталь) === -->
+                                <linearGradient id="tankBody" x1="0" y1="0" x2="1" y2="0">
+                                    <stop offset="0" stop-color="#2a3038"></stop>
+                                    <stop offset=".15" stop-color="#5a6470"></stop>
+                                    <stop offset=".35" stop-color="#8a96a4"></stop>
+                                    <stop offset=".5" stop-color="#a8b4c0"></stop>
+                                    <stop offset=".65" stop-color="#8a96a4"></stop>
+                                    <stop offset=".85" stop-color="#4a5460"></stop>
+                                    <stop offset="1" stop-color="#1a2028"></stop>
+                                </linearGradient>
+                                <linearGradient id="tankLid" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0" stop-color="#d8e0e8"></stop>
+                                    <stop offset=".3" stop-color="#a8b4c0"></stop>
+                                    <stop offset=".7" stop-color="#6a7480"></stop>
+                                    <stop offset="1" stop-color="#3a4248"></stop>
+                                </linearGradient>
+                                <linearGradient id="tankBase" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0" stop-color="#4a5460"></stop>
+                                    <stop offset="1" stop-color="#1a2028"></stop>
+                                </linearGradient>
+                                <linearGradient id="pipeSteel" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0" stop-color="#d8e0e8"></stop>
+                                    <stop offset=".4" stop-color="#9aa4ac"></stop>
+                                    <stop offset=".6" stop-color="#7a848c"></stop>
+                                    <stop offset="1" stop-color="#3a4248"></stop>
+                                </linearGradient>
+
+                                <filter id="soft" x="-60%" y="-60%" width="220%" height="220%">
+                                    <feGaussianBlur stdDeviation="3.4"></feGaussianBlur>
+                                </filter>
+                                <filter id="softlg" x="-80%" y="-80%" width="260%" height="260%">
+                                    <feGaussianBlur stdDeviation="9"></feGaussianBlur>
+                                </filter>
+                                <clipPath id="tubeClip"><rect x="168" y="150" width="64" height="322" rx="14"></rect></clipPath>
+                                <clipPath id="coilClip"><rect x="164" y="46" width="72" height="104" rx="18"></rect></clipPath>
+<clipPath id="coilClipDist"><rect x="64" y="142" width="72" height="104" rx="18"></rect></clipPath>
+
+                                <!-- Path для движения пара по П-трубе (dist-режим) -->
+                                <path id="pipePath" d="M238 388 L238 80 Q238 66 224 66 L114 66 Q100 66 100 80 L100 142" fill="none"></path>
+                            </defs>
+
+                            <!-- =========================================================== -->
+                            <!-- === РЕКТИФИКАЦИЯ: дефлегматор сверху, царга, бак снизу === -->
+                            <!-- =========================================================== -->
+                            <g id="apparatusRect">
+
+                                <!-- ===== ДЕФЛЕГМАТОР ДИМРОТА (стеклянный) ===== -->
+                                <g>
+                                    <g stroke-linecap="round" fill="none">
+                                        <path d="M104 46 C 130 46 154 52 176 60" stroke="#22415a" stroke-width="10"></path>
+                                        <path d="M104 46 C 130 46 154 52 176 60" stroke="url(#coolFlow)" stroke-width="6" class="coilflow"></path>
+                                        <path d="M224 60 C 246 52 270 46 296 46" stroke="#4a2a1e" stroke-width="10"></path>
+                                        <path d="M224 60 C 246 52 270 46 296 46" stroke="url(#coolFlow)" stroke-width="6" class="coilflow" style="animation-delay:.55s"></path>
+                                    </g>
+                                    <rect x="93" y="41" width="14" height="10" rx="3" fill="#7db4d8" stroke="#22415a" stroke-width="1"></rect>
+                                    <rect x="293" y="41" width="14" height="10" rx="3" fill="#e08a5a" stroke="#4a2a1e" stroke-width="1"></rect>
+                                    <rect x="164" y="46" width="72" height="104" rx="18" fill="url(#glass)" stroke="#3a5674" stroke-width="1.6"></rect>
+                                    <g clip-path="url(#coilClip)" fill="none" stroke-linecap="round">
+                                        <path d="M172 62 a28 7 0 0 0 56 0" stroke="#1c4361" stroke-width="7"></path>
+                                        <path d="M172 78 a28 7 0 0 0 56 0" stroke="#1c4361" stroke-width="7"></path>
+                                        <path d="M172 94 a28 7 0 0 0 56 0" stroke="#1c4361" stroke-width="7"></path>
+                                        <path d="M172 110 a28 7 0 0 0 56 0" stroke="#1c4361" stroke-width="7"></path>
+                                        <path d="M172 126 a28 7 0 0 0 56 0" stroke="#1c4361" stroke-width="7"></path>
+                                        <path d="M172 140 a28 7 0 0 0 56 0" stroke="#1c4361" stroke-width="7"></path>
+                                        <path class="coilflow" d="M172 62 a28 9 0 0 1 56 0" stroke="url(#coolFlow)" stroke-width="6"></path>
+                                        <path class="coilflow" d="M172 78 a28 9 0 0 1 56 0" stroke="url(#coolFlow)" stroke-width="6" style="animation-delay:-0.12s"></path>
+                                        <path class="coilflow" d="M172 94 a28 9 0 0 1 56 0" stroke="url(#coolFlow)" stroke-width="6" style="animation-delay:-0.24s"></path>
+                                        <path class="coilflow" d="M172 110 a28 9 0 0 1 56 0" stroke="url(#coolFlow)" stroke-width="6" style="animation-delay:-0.36s"></path>
+                                        <path class="coilflow" d="M172 126 a28 9 0 0 1 56 0" stroke="url(#coolFlow)" stroke-width="6" style="animation-delay:-0.48s"></path>
+                                        <path class="coilflow" d="M172 140 a28 9 0 0 1 56 0" stroke="url(#coolFlow)" stroke-width="6" style="animation-delay:-0.60s"></path>
+                                    </g>
+                                    <rect x="172" y="52" width="7" height="92" rx="3.5" fill="url(#tubeHi)"></rect>
+                                </g>
+
+                                <!-- ===== СТЕКЛЯННАЯ ЦАРГА С МЕДНЫМИ ТАРЕЛКАМИ ===== -->
+                                <!-- Переходник дефлегматор→царга (clamped) -->
+                                <rect x="164" y="145" width="72" height="9" rx="3" fill="#243a52" stroke="#46648a" stroke-width="1" opacity=".7"></rect>
+                                <!-- Стеклянная труба царги -->
+                                <rect x="168" y="150" width="64" height="322" rx="16" fill="url(#glass)" stroke="rgba(143,212,255,0.55)" stroke-width="1.4"></rect>
+                                <g clip-path="url(#tubeClip)" class="plates-layer"></g>
+                                <g clip-path="url(#tubeClip)">
+                                    <g class="vapor-layer" filter="url(#soft)"></g>
+                                    <g class="reflux-layer"></g>
+                                </g>
+                                <!-- Голубая тонировка стекла (как у Domspirt) -->
+                                <rect x="168" y="150" width="64" height="322" rx="16" fill="rgba(143,212,255,0.04)" pointer-events="none"></rect>
+                                <!-- Вертикальный блик на стекле (анимированный) -->
+                                <rect class="glass-shine" x="176" y="156" width="8" height="308" rx="4" fill="url(#tubeHi)"></rect>
+                                <!-- Тонкий правый блик -->
+                                <rect x="223" y="160" width="3" height="300" rx="1.5" fill="rgba(143,212,255,0.18)"></rect>
+
+                                <!-- ===== ГОЛОВЫ: отвод от стыка дефлегматора и царги ===== -->
+                                <g id="headBranch" transform="translate(-176 -47)" style="display:none">
+                                    <path d="M340 196 H300 a12 12 0 0 0 -12 12" fill="none" stroke="#33506e" stroke-width="12" stroke-linecap="round"></path>
+                                    <path d="M340 196 H300 a12 12 0 0 0 -12 12" fill="none" stroke="url(#glass)" stroke-width="7.5" stroke-linecap="round"></path>
+                                    <ellipse cx="288" cy="208" rx="16" ry="6" fill="url(#steelV)" stroke="#2c3238" stroke-width="1"></ellipse>
+                                    <circle id="headSymbol" cx="288" cy="208" r="13" fill="#16222f" stroke="#4a6785" stroke-width="2"></circle>
+                                    <path id="headMark" d="M282 208 h12" stroke="#5a6b7a" stroke-width="3" stroke-linecap="round" transform="rotate(0 288 208)"></path>
+                                    <text id="headLabel" x="288" y="181" text-anchor="middle" fill="#7fb0e6" font-size="15" font-weight="600" font-family="system-ui">Головы</text>
+                                    <path d="M283 221 h10 l-2 13 h-6 z" fill="#33506e"></path>
+                                    <use href="#rectBottle" y="47"></use>
+                                    <g id="headDrops" class="product-layer"></g>
+                                </g>
+
+                                <!-- ===== УЗЕЛ ОТБОРА + игольчатый клапан (только в ректификации) ===== -->
+                                <g id="bodyBranch">
+                                    <path d="M232 196 h34 a12 12 0 0 1 12 12 v14" fill="none" stroke="#33506e" stroke-width="12" stroke-linecap="round"></path>
+                                    <path d="M232 196 h34 a12 12 0 0 1 12 12 v14" fill="none" stroke="url(#glass)" stroke-width="7.5" stroke-linecap="round"></path>
+                                    <ellipse cx="288" cy="208" rx="16" ry="6" fill="url(#steelV)" stroke="#2c3238" stroke-width="1"></ellipse>
+                                    <circle id="valveBody" cx="288" cy="208" r="13" fill="#16222f" stroke="#4a6785" stroke-width="2"></circle>
+                                    <path id="valveMark" d="M282 208 h12" stroke="#5a6b7a" stroke-width="3" stroke-linecap="round" transform="rotate(0 288 208)"></path>
+                                    <text id="bodyLabel" x="288" y="181" text-anchor="middle" fill="#7fb0e6" font-size="15" font-weight="600" font-family="system-ui">Отбор</text>
+                                    <path d="M283 221 h10 l-2 13 h-6 z" fill="#33506e"></path>
+                                    <g id="rectBottle">
+                                    <clipPath id="bottleClip"><path d="M281 378 q-17 6 -17 28 v46 a24 12 0 0 0 48 0 v-46 q0 -22 -17 -28 z"></path></clipPath>
+                                    <rect x="279" y="356" width="18" height="7" rx="3" fill="#33506e"></rect>
+                                    <rect x="281" y="360" width="14" height="20" rx="3" fill="url(#glass)" stroke="#3a5674" stroke-width="1.4"></rect>
+                                    <path d="M281 378 q-17 6 -17 28 v46 a24 12 0 0 0 48 0 v-46 q0 -22 -17 -28 z" fill="url(#glass)" stroke="#3a5674" stroke-width="1.6"></path>
+                                    <g clip-path="url(#bottleClip)">
+                                        <rect x="262" y="430" width="52" height="62" fill="url(#clearLiq)"></rect>
+                                        <ellipse cx="288" cy="430" rx="26" ry="4" fill="#eaf7ff" opacity=".5"></ellipse>
+                                        <ellipse cx="288" cy="430" rx="24" ry="2.2" fill="#ffffff" opacity=".7"></ellipse>
+                                    </g>
+                                    <rect x="270" y="388" width="6" height="66" rx="3" fill="url(#tubeHi)"></rect>
+                                    </g>
+                                    <g id="bodyDrops" class="product-layer"></g>
+                                </g>
+
+                                <!-- ===== ПЕРЕХОД ЦАРГА→КУБ (кламп) ===== -->
+                                <path d="M176 472 h48 l-7 15 h-34 z" fill="url(#steel)" stroke="#2c3238" stroke-width="1"></path>
+                                <rect x="168" y="486" width="64" height="10" rx="3" fill="url(#steelV)" stroke="#2c3238" stroke-width="1"></rect>
+                                <rect x="176" y="497" width="48" height="6" rx="2" fill="#3a424a"></rect>
+                                <path d="M156 528 q6 -33 44 -33 q38 0 44 33 z" fill="url(#steel)" stroke="#2c3238" stroke-width="1.4"></path>
+
+                                <!-- ===== КУБ (Domspirt 37L — перерисован по образцу domspirt.ru) ===== -->
+                                <!-- Центр x=200, верх y=510, низ y=640 -->
+                                <g class="tank-domspirt" transform="translate(200, 510)">
+                                    <!-- Основание (трапеция, толще по низу) -->
+                                    <path d="M-62 115 L62 115 L70 130 L-70 130 Z" fill="url(#tankBase)" stroke="#1a2028" stroke-width="1"></path>
+                                    <!-- Корпус: браш-сталь, вертикальные блики -->
+                                    <rect x="-62" y="25" width="124" height="90" fill="url(#tankBody)" stroke="#1a2028" stroke-width="1"></rect>
+                                    <!-- Вертикальные блики браш-стали -->
+                                    <rect x="-50" y="25" width="3" height="90" fill="#ffffff" opacity=".08"></rect>
+                                    <rect x="-20" y="25" width="2" height="90" fill="#ffffff" opacity=".12"></rect>
+                                    <rect x="10" y="25" width="2" height="90" fill="#000000" opacity=".15"></rect>
+                                    <rect x="35" y="25" width="3" height="90" fill="#ffffff" opacity=".06"></rect>
+                                    <!-- Стальные кольца-усиления (верхнее и нижнее) -->
+                                    <rect x="-62" y="28" width="124" height="5" fill="url(#steelV)" opacity=".6"></rect>
+                                    <rect x="-62" y="108" width="124" height="5" fill="url(#steelV)" opacity=".6"></rect>
+
+                                    <!-- Крышка-купол -->
+                                    <path d="M-62 25 Q-58 5 -40 0 L40 0 Q58 5 62 25 Z" fill="url(#tankLid)" stroke="#1a2028" stroke-width="1"></path>
+                                    <!-- Центральный 2" три-кламп феррул (вертикальный патрубок наверх) -->
+                                    <rect x="-10" y="-12" width="20" height="14" fill="url(#tankLid)" stroke="#1a2028" stroke-width="1"></rect>
+                                    <ellipse cx="0" cy="-12" rx="10" ry="3" fill="#d8e0e8" stroke="#1a2028" stroke-width="1"></ellipse>
+
+                                    <!-- 2 три-клампа по бокам от феррула (с красными болтами) -->
+                                    <g>
+                                        <ellipse cx="-30" cy="18" rx="6" ry="3" fill="url(#steelV)" stroke="#1a2028" stroke-width=".8"></ellipse>
+                                        <rect x="-32" y="14" width="4" height="3" fill="#c93030"></rect>
+                                        <ellipse cx="30" cy="18" rx="6" ry="3" fill="url(#steelV)" stroke="#1a2028" stroke-width=".8"></ellipse>
+                                        <rect x="28" y="14" width="4" height="3" fill="#c93030"></rect>
+                                    </g>
+
+                                    <!-- Клапан безопасности (красный, слева на куполе) -->
+                                    <circle cx="-44" cy="12" r="3" fill="#c93030" stroke="#1a2028" stroke-width=".6"></circle>
+                                    <rect x="-46" y="8" width="4" height="3" fill="#c93030"></rect>
+
+                                    <!-- Левая U-образная ручка с чёрным грипом -->
+                                    <path d="M-62 50 Q-72 50 -72 55 L-72 75 Q-72 80 -62 80" fill="none" stroke="url(#steelV)" stroke-width="4" stroke-linecap="round"></path>
+                                    <rect x="-74" y="58" width="8" height="14" rx="2" fill="#1a1a1a"></rect>
+
+                                    <!-- Правая U-образная ручка с чёрным грипом -->
+                                    <path d="M62 50 Q72 50 72 55 L72 75 Q72 80 62 80" fill="none" stroke="url(#steelV)" stroke-width="4" stroke-linecap="round"></path>
+                                    <rect x="66" y="58" width="8" height="14" rx="2" fill="#1a1a1a"></rect>
+
+                                    <!-- Цифровой термометр (слева на корпусе) -->
+                                    <rect x="-50" y="55" width="10" height="20" rx="2" fill="#e8e8e8" stroke="#1a2028" stroke-width=".6"></rect>
+                                    <rect x="-48" y="58" width="6" height="8" rx="1" fill="#3a5a8a"></rect>
+                                    <rect x="-47" y="60" width="4" height="1" fill="#7ff0cf"></rect>
+                                    <rect x="-47" y="62" width="2" height="1" fill="#7ff0cf"></rect>
+
+                                    <!-- Сливной кран с синей ручкой (справа внизу) -->
+                                    <rect x="62" y="92" width="8" height="6" fill="url(#steelV)" stroke="#1a2028" stroke-width=".6"></rect>
+                                    <rect x="68" y="91" width="6" height="8" rx="1" fill="#2a6fc9"></rect>
+                                    <path d="M70 95 L78 95" stroke="#2a6fc9" stroke-width="3" stroke-linecap="round"></path>
+                                </g>
+
+                                <!-- ===== НАГРЕВ (под баком) — оранжевый (on) / серый (off) ===== -->
+                                <ellipse class="heatglow heat-on" cx="200" cy="640" rx="66" ry="15" fill="url(#heatg)" filter="url(#softlg)" opacity=".7"></ellipse>
+                                <ellipse class="heatglow heat-off" cx="200" cy="640" rx="66" ry="15" fill="#3a4248" filter="url(#softlg)" opacity=".3" style="display:none;"></ellipse>
+                                <rect class="heat-bar heat-on" x="150" y="632" width="100" height="9" rx="4.5" fill="url(#heatg)"></rect>
+                                <rect class="heat-bar heat-off" x="150" y="632" width="100" height="9" rx="4.5" fill="#3a4248" style="display:none;"></rect>
+
+                                <!-- ===== ТЕМПЕРАТУРЫ НА SVG (ректификация) — шрифты увеличены (Сессия 13) ===== -->
+                                <!-- TSA + лимит: над дефлегматором, по центру -->
+                                <text class="oldtemp" id="svg-rect-tsa" x="200" y="28" text-anchor="middle" font-size="28" font-weight="660" fill="#ffb24d" font-family="system-ui" style="font-variant-numeric:tabular-nums;letter-spacing:-0.02em">--°</text>
+                                <text class="oldtemp" id="svg-rect-tsa-limit" x="200" y="42" text-anchor="middle" font-size="13" fill="#6b7688" font-family="system-ui">Лимит 92°</text>
+                                <!-- ВОДА: правый верхний угол у патрубка воды дефлегматора; якорь по правому краю, чтобы "99.99°" не вышло за viewBox -->
+                                <text class="oldtemp" id="svg-rect-aqua" x="398" y="36" text-anchor="end" font-size="28" font-weight="660" fill="#8fd4ff" font-family="system-ui" style="font-variant-numeric:tabular-nums;letter-spacing:-0.02em">--°</text>
+                                <text class="oldtemp" x="398" y="52" text-anchor="end" font-size="13" fill="#6b7688" font-family="system-ui">ВОДА</text>
+                                <!-- ЦАРГА: слева от колонны, по середине -->
+                                <text class="oldtemp" id="svg-rect-tsar" x="162" y="310" text-anchor="end" font-size="28" font-weight="660" fill="#35e0d0" font-family="system-ui" style="font-variant-numeric:tabular-nums;letter-spacing:-0.02em">--°</text>
+                                <text class="oldtemp" x="162" y="326" text-anchor="end" font-size="13" fill="#6b7688" font-family="system-ui">ЦАРГА</text>
+                                <!-- БАК + стоп: на баке; T куба — контрастный синий с тёмной обводкой (читаемо на светлой браш-стали); x=212 — правее цифрового термометра на корпусе (150..160) -->
+                                <text class="oldtemp" id="svg-rect-tank" x="212" y="577" text-anchor="middle" font-size="28" font-weight="660" fill="#4da3ff" stroke="#0d1420" stroke-width="3" paint-order="stroke" stroke-linejoin="round" font-family="system-ui" style="font-variant-numeric:tabular-nums;letter-spacing:-0.02em">--°</text>
+                                <text class="oldtemp" id="svg-rect-tank-stop" x="212" y="593" text-anchor="middle" font-size="13" fill="#b9c6d2" stroke="#0d1420" stroke-width="2" paint-order="stroke" stroke-linejoin="round" font-family="system-ui">Стоп 99°</text>
+                            </g>
+
+                            <!-- ================================================================== -->
+                            <!-- === ДИСТИЛЛЯЦИЯ: перевёрнутый дефлегматор слева, П-труба, бак === -->
+                            <!-- ================================================================== -->
+                            <g id="apparatusDist" style="display:none">
+                                <!-- П-образная труба (24px, верх на y=66) — поднята в верхнюю зону (Сессия 13), входит по центру дефлегматора (x=100) -->
+                                <path d="M238 388 L238 80 Q238 66 224 66 L114 66 Q100 66 100 80 L100 142"
+                                      fill="none" stroke="url(#pipeSteel)" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"></path>
+                                <path d="M238 388 L238 80 Q238 66 224 66 L114 66 Q100 66 100 80 L100 142"
+                                      fill="none" stroke="#e8eef2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity=".55"></path>
+                                <path d="M238 388 L238 80 Q238 66 224 66 L114 66 Q100 66 100 80 L100 142"
+                                      fill="none" stroke="#1a2028" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".4" transform="translate(3, 3)"></path>
+                                <!-- Феррул на стыке П-трубы с баком (верх бака y=400) -->
+                                <rect x="226" y="388" width="24" height="18" fill="url(#tankLid)" stroke="#1a2028" stroke-width="1"></rect>
+                                <ellipse cx="238" cy="388" rx="12" ry="4" fill="#d8e0e8" stroke="#1a2028" stroke-width=".8"></ellipse>
+                                <g class="pipe-vapor-layer"></g>
+
+                                <!-- Дефлегматор (центр x=100, верх y=142, низ y=246) — поднят под верхнюю П-трубу (Сессия 13)
+                                     Вода: синий ввод слева снизу (y=232), оранжевый вывод слева сверху (y=152) -->
+                                <g>
+                                    <g stroke-linecap="round" fill="none">
+                                        <!-- Синий ввод воды (нижний патрубок слева) — путь от порта к дефлегматору (вода течёт В дефлегматор) -->
+                                        <path d="M28 218 C 40 226 50 232 64 232" stroke="#22415a" stroke-width="10"></path>
+                                        <path d="M28 218 C 40 226 50 232 64 232" stroke="url(#coolFlowDist)" stroke-width="6" class="coilflow"></path>
+                                        <!-- Оранжевый вывод воды (верхний патрубок слева) -->
+                                        <path d="M64 152 C 50 152 40 158 28 166" stroke="#4a2a1e" stroke-width="10"></path>
+                                        <path d="M64 152 C 50 152 40 158 28 166" stroke="url(#coolFlowDist)" stroke-width="6" class="coilflow" style="animation-delay:.55s"></path>
+                                    </g>
+                                    <!-- Штуцеры на концах патрубков -->
+                                    <rect x="18" y="213" width="14" height="10" rx="3" fill="#7db4d8" stroke="#22415a" stroke-width="1"></rect>
+                                    <rect x="18" y="161" width="14" height="10" rx="3" fill="#e08a5a" stroke="#4a2a1e" stroke-width="1"></rect>
+                                    <!-- Корпус дефлегматора (стеклянный) -->
+                                    <rect x="64" y="142" width="72" height="104" rx="18" fill="url(#glass)" stroke="#3a5674" stroke-width="1.6"></rect>
+                                    <!-- Змеевик Dimroth (6 дуг) — clip по корпусу -->
+                                    <g clip-path="url(#coilClipDist)" fill="none" stroke-linecap="round">
+                                        <path d="M72 158 a28 7 0 0 0 56 0" stroke="#1c4361" stroke-width="7"></path>
+                                        <path d="M72 174 a28 7 0 0 0 56 0" stroke="#1c4361" stroke-width="7"></path>
+                                        <path d="M72 190 a28 7 0 0 0 56 0" stroke="#1c4361" stroke-width="7"></path>
+                                        <path d="M72 206 a28 7 0 0 0 56 0" stroke="#1c4361" stroke-width="7"></path>
+                                        <path d="M72 222 a28 7 0 0 0 56 0" stroke="#1c4361" stroke-width="7"></path>
+                                        <path d="M72 236 a28 7 0 0 0 56 0" stroke="#1c4361" stroke-width="7"></path>
+                                        <path class="coilflow" d="M72 158 a28 9 0 0 1 56 0" stroke="url(#coolFlowDist)" stroke-width="6"></path>
+                                        <path class="coilflow" d="M72 174 a28 9 0 0 1 56 0" stroke="url(#coolFlowDist)" stroke-width="6" style="animation-delay:-0.12s"></path>
+                                        <path class="coilflow" d="M72 190 a28 9 0 0 1 56 0" stroke="url(#coolFlowDist)" stroke-width="6" style="animation-delay:-0.24s"></path>
+                                        <path class="coilflow" d="M72 206 a28 9 0 0 1 56 0" stroke="url(#coolFlowDist)" stroke-width="6" style="animation-delay:-0.36s"></path>
+                                        <path class="coilflow" d="M72 222 a28 9 0 0 1 56 0" stroke="url(#coolFlowDist)" stroke-width="6" style="animation-delay:-0.48s"></path>
+                                        <path class="coilflow" d="M72 236 a28 9 0 0 1 56 0" stroke="url(#coolFlowDist)" stroke-width="6" style="animation-delay:-0.60s"></path>
+                                    </g>
+                                    <rect x="72" y="148" width="7" height="92" rx="3.5" fill="url(#tubeHi)"></rect>
+                                    <!-- Носик-капельник по центру дефлегматора (x=100, соосен горлу бутыли) -->
+                                    <path d="M94 246 h12 l-3 14 h-6 z" fill="#33506e"></path>
+                                </g>
+
+                                <!-- Бутыль под дефлегматором (центр x=100, выровнена под носиком-капельником; поднята вместе с дефлегматором, Сессия 13) -->
+                                <g transform="translate(-188, -86)">
+                                    <clipPath id="bottleClipDist"><path d="M281 378 q-17 6 -17 28 v46 a24 12 0 0 0 48 0 v-46 q0 -22 -17 -28 z"></path></clipPath>
+                                    <rect x="279" y="356" width="18" height="7" rx="3" fill="#33506e"></rect>
+                                    <rect x="281" y="360" width="14" height="20" rx="3" fill="url(#glass)" stroke="#3a5674" stroke-width="1.4"></rect>
+                                    <path d="M281 378 q-17 6 -17 28 v46 a24 12 0 0 0 48 0 v-46 q0 -22 -17 -28 z" fill="url(#glass)" stroke="#3a5674" stroke-width="1.6"></path>
+                                    <g clip-path="url(#bottleClipDist)">
+                                        <rect x="262" y="430" width="52" height="62" fill="url(#clearLiq)"></rect>
+                                        <ellipse cx="288" cy="430" rx="26" ry="4" fill="#eaf7ff" opacity=".5"></ellipse>
+                                        <ellipse cx="288" cy="430" rx="24" ry="2.2" fill="#ffffff" opacity=".7"></ellipse>
+                                    </g>
+                                    <rect x="270" y="388" width="6" height="66" rx="3" fill="url(#tubeHi)"></rect>
+                                    <g class="product-layer-dist"></g>
+                                </g>
+
+                                <!-- Бак Domspirt ×2.0 (центр x=238, верх y=400) — увеличен по запросу (Сессия 13): труба/дефлегматор/бутыль подняты вверх, баку освобождена вся ширина; правый край с краном 394 < 400, низ 660 -->
+                                <g class="tank-domspirt" transform="translate(238, 400) scale(2)">
+                                    <path d="M-62 115 L62 115 L70 130 L-70 130 Z" fill="url(#tankBase)" stroke="#1a2028" stroke-width="1"></path>
+                                    <rect x="-62" y="25" width="124" height="90" fill="url(#tankBody)" stroke="#1a2028" stroke-width="1"></rect>
+                                    <rect x="-50" y="25" width="3" height="90" fill="#ffffff" opacity=".08"></rect>
+                                    <rect x="-20" y="25" width="2" height="90" fill="#ffffff" opacity=".12"></rect>
+                                    <rect x="10" y="25" width="2" height="90" fill="#000000" opacity=".15"></rect>
+                                    <rect x="35" y="25" width="3" height="90" fill="#ffffff" opacity=".06"></rect>
+                                    <rect x="-62" y="28" width="124" height="5" fill="url(#steelV)" opacity=".6"></rect>
+                                    <rect x="-62" y="108" width="124" height="5" fill="url(#steelV)" opacity=".6"></rect>
+                                    <path d="M-62 25 Q-58 5 -40 0 L40 0 Q58 5 62 25 Z" fill="url(#tankLid)" stroke="#1a2028" stroke-width="1"></path>
+                                    <ellipse cx="-30" cy="18" rx="6" ry="3" fill="url(#steelV)" stroke="#1a2028" stroke-width=".8"></ellipse>
+                                    <rect x="-32" y="14" width="4" height="3" fill="#c93030"></rect>
+                                    <ellipse cx="30" cy="18" rx="6" ry="3" fill="url(#steelV)" stroke="#1a2028" stroke-width=".8"></ellipse>
+                                    <rect x="28" y="14" width="4" height="3" fill="#c93030"></rect>
+                                    <circle cx="-44" cy="12" r="3" fill="#c93030" stroke="#1a2028" stroke-width=".6"></circle>
+                                    <rect x="-46" y="8" width="4" height="3" fill="#c93030"></rect>
+                                    <path d="M-62 50 Q-72 50 -72 55 L-72 75 Q-72 80 -62 80" fill="none" stroke="url(#steelV)" stroke-width="4" stroke-linecap="round"></path>
+                                    <rect x="-74" y="58" width="8" height="14" rx="2" fill="#1a1a1a"></rect>
+                                    <path d="M62 50 Q72 50 72 55 L72 75 Q72 80 62 80" fill="none" stroke="url(#steelV)" stroke-width="4" stroke-linecap="round"></path>
+                                    <rect x="66" y="58" width="8" height="14" rx="2" fill="#1a1a1a"></rect>
+                                    <rect x="-50" y="55" width="10" height="20" rx="2" fill="#e8e8e8" stroke="#1a2028" stroke-width=".6"></rect>
+                                    <rect x="-48" y="58" width="6" height="8" rx="1" fill="#3a5a8a"></rect>
+                                    <rect x="-47" y="60" width="4" height="1" fill="#7ff0cf"></rect>
+                                    <rect x="-47" y="62" width="2" height="1" fill="#7ff0cf"></rect>
+                                    <rect x="62" y="92" width="8" height="6" fill="url(#steelV)" stroke="#1a2028" stroke-width=".6"></rect>
+                                    <rect x="68" y="91" width="6" height="8" rx="1" fill="#2a6fc9"></rect>
+                                    <path d="M70 95 L78 95" stroke="#2a6fc9" stroke-width="3" stroke-linecap="round"></path>
+                                </g>
+                                <!-- Нагрев: оранжевый (виден при heaterOn) + серый (виден при !heaterOn) — расширен под бак ×2.0 (низ бака y=660, центр 238) -->
+                                <ellipse class="heatglow heat-on" cx="238" cy="678" rx="125" ry="13" fill="url(#heatg)" filter="url(#softlg)" opacity=".7"></ellipse>
+                                <ellipse class="heatglow heat-off" cx="238" cy="678" rx="125" ry="13" fill="#3a4248" filter="url(#softlg)" opacity=".3" style="display:none;"></ellipse>
+                                <rect class="heat-bar heat-on" x="118" y="666" width="240" height="12" rx="6" fill="url(#heatg)"></rect>
+                                <rect class="heat-bar heat-off" x="118" y="666" width="240" height="12" rx="6" fill="#3a4248" style="display:none;"></rect>
+
+                                <!-- ===== ЗАГОЛОВОК: СМЕНА ТАРЫ (верхние строки, только дистилляция) ===== -->
+                                <!-- Значения обновляются в updateApparatusSVG() из cfg.midterm_abv (крепость отбора) и cfg.midterm (T куба, приведённая к 760 мм рт.ст.). Скрывается, если уставка не задана (midterm=0).
+                                     Две строки: в одну крупный шрифт не помещается (ширина холста 400) -->
+                                <text id="svg-dist-midterm" x="200" y="22" text-anchor="middle" font-family="system-ui" style="display:none;font-variant-numeric:tabular-nums"><tspan fill="#98a2b3" font-size="18" font-weight="700" letter-spacing=".08em">СМЕНА ТАРЫ</tspan><tspan x="200" y="45" fill="#8b95a5" font-size="15" font-weight="600">ОТБОР </tspan><tspan id="svg-dist-midterm-abv" fill="#facc15" font-size="21" font-weight="700">--%</tspan><tspan fill="#4a5568" font-size="15"> · </tspan><tspan fill="#8b95a5" font-size="15" font-weight="600">КУБ </tspan><tspan id="svg-dist-midterm-temp" fill="#4da3ff" font-size="21" font-weight="700">--°</tspan><tspan fill="#5a6675" font-size="12.5"> (прив. 760)</tspan></text>
+
+                                <!-- ===== ТЕМПЕРАТУРЫ НА SVG (дистилляция) — шрифты увеличены (Сессия 13) ===== -->
+                                <!-- T куба: крупно на баке; контрастный синий с тёмной обводкой (читаемо на светлой браш-стали) -->
+                                <text class="oldtemp" id="svg-dist-tank" x="238" y="542" text-anchor="middle" font-size="42" font-weight="660" fill="#4da3ff" stroke="#0d1420" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round" font-family="system-ui" style="font-variant-numeric:tabular-nums;letter-spacing:-0.02em">--°</text>
+                                <text class="oldtemp" id="svg-dist-tank-stop" x="238" y="568" text-anchor="middle" font-size="15" fill="#b9c6d2" stroke="#0d1420" stroke-width="2.5" paint-order="stroke" stroke-linejoin="round" font-family="system-ui">Стоп 99°</text>
+                                <!-- ЦАРГА (пар в П-трубе): правая колонка показаний, у горизонтальной трубы -->
+                                <text class="oldtemp" id="svg-dist-tsar" x="394" y="104" text-anchor="end" font-size="30" font-weight="660" fill="#35e0d0" font-family="system-ui" style="font-variant-numeric:tabular-nums;letter-spacing:-0.02em">--°</text>
+                                <text class="oldtemp" x="394" y="121" text-anchor="end" font-size="14" fill="#6b7688" font-family="system-ui">ЦАРГА</text>
+                                <!-- ВОДА: правая колонка, напротив патрубков воды дефлегматора -->
+                                <text class="oldtemp" id="svg-dist-aqua" x="394" y="180" text-anchor="end" font-size="30" font-weight="660" fill="#8fd4ff" font-family="system-ui" style="font-variant-numeric:tabular-nums;letter-spacing:-0.02em">--°</text>
+                                <text class="oldtemp" x="394" y="197" text-anchor="end" font-size="14" fill="#6b7688" font-family="system-ui">ВОДА</text>
+                                <!-- TSA + лимит: правая колонка, напротив носика-капельника -->
+                                <text class="oldtemp" id="svg-dist-tsa" x="394" y="256" text-anchor="end" font-size="30" font-weight="660" fill="#ffb24d" font-family="system-ui" style="font-variant-numeric:tabular-nums;letter-spacing:-0.02em">--°</text>
+                                <text class="oldtemp" id="svg-dist-tsa-limit" x="394" y="273" text-anchor="end" font-size="14" fill="#6b7688" font-family="system-ui">Лимит 92°</text>
+                            </g>
+                        </svg>
+                        </div><!-- /badge-scheme -->
+                        <div class="badge-gutter g-r" id="badgeGutterR"><div class="badge" id="badge-aqua" style="--c:#8fd4ff;top:6%" title="Макет показаний"><span class="nm">ВОДА</span><span class="vl">--°C</span><span class="lm" style="display:none"></span></div><div class="badge" id="badge-cube" style="--c:#4da3ff;top:76%" title="Макет показаний"><span class="nm">КУБ</span><span class="vl">--°C</span><span class="lm">Стоп —</span></div></div>
+                        <!-- Сессия 37: слой выносок — ребёнок gaugeWrapper, как в одобренном
+                             превью v4: drawBadges считает координаты в системе wrapper
+                             (гаттеры+схема), поэтому слой обязан накрывать всю сцену.
+                             В Сессии 36 слой лежал в badgeScheme — линии и точки съезжали
+                             на ширину гаттера и теряли контроль (замечание автора). -->
+                        <svg class="badge-leads" id="badgeLeads"></svg>
+                    </div>
+                    <div class="stage-timeline" id="stageTimeline">
+                        <div class="tl-left">
+                            <span class="gauge-process idle" id="mon-proc-badge">ОЖИДАНИЕ</span>
+                            <span class="tl-method" id="mon-method"></span>
+                        </div>
+                        <!-- Сессия 37: общее время и статус перенесены в шапку (перед НАГРЕВ),
+                             ячейки этапов растянуты на всю ширину полосы -->
+                        <div class="tl-cells" id="tl-cells"><span class="tl-idle">ОЖИДАНИЕ</span></div>
+                    </div>
+                </div>
+
+                <!-- CENTER-RIGHT: TSAR BAR INDICATOR -->
+                <div class="hud-panel tsar-bar-panel">
+                    <div class="hud-panel-title" style="color:var(--neon-green);">Контроль ЦАРГИ</div>
+                    <div class="tsar-bar-body">
+                        <div class="tsar-bar-canvas-wrap">
+                            <canvas id="tsarBarCanvas" width="280" height="500"></canvas>
+                        </div>
+                    </div>
+                    <div class="tsar-bar-values">
+                        <div class="tsar-bar-cur-val" id="tsar-bar-cur">--</div>
+                        <div class="tsar-bar-cur-label">ТЕКУЩАЯ °C</div>
+                    </div>
+                    <div class="tsar-bar-legend">
+                        <div class="tsar-bar-legend-item"><div class="tsar-bar-legend-dot" style="background:#35e0d0;"></div>BASE</div>
+                        <div class="tsar-bar-legend-item"><div class="tsar-bar-legend-dot" style="background:#ffb24d;"></div>DELTA</div>
+                        <div class="tsar-bar-legend-item"><div class="tsar-bar-legend-dot" style="background:#e5484d;"></div>HYST</div>
+                    </div>
+                </div>
+
+                <!-- RIGHT COLUMN: BAROMETER + SYSTEM -->
+                <div class="monitor-right-col">
+                <!-- RIGHT TOP: BAROMETER -->
+                <div class="hud-panel baro-panel">
+                    <div class="hud-panel-title" style="color:var(--neon-blue);">Атмосфера</div>
+                    <div class="baro-body">
+                        <div style="text-align:center;">
+                            <div class="baro-range">790</div>
+                            <div class="baro-tube-wrap" style="height:160px;">
+                                <div class="baro-mercury" id="baro-mercury"></div>
+                                <div class="baro-tube-marks">
+                                    <div class="baro-mark major"></div><div class="baro-mark"></div><div class="baro-mark"></div>
+                                    <div class="baro-mark major"></div><div class="baro-mark"></div><div class="baro-mark"></div>
+                                    <div class="baro-mark major"></div><div class="baro-mark"></div><div class="baro-mark"></div>
+                                    <div class="baro-mark major"></div><div class="baro-mark"></div>
+                                </div>
+                            </div>
+                            <div class="baro-range">720</div>
+                        </div>
+                        <div class="baro-values">
+                            <div class="baro-val" id="press-val-hud">760</div>
+                            <div class="baro-unit">мм.рт.ст</div>
+                            <div class="baro-corr" id="press-corr-hud">+0.00°</div>
+                            <div id="bme-status-badge" class="bme-badge bme-ok" style="margin-top:6px;">BME +</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- RIGHT BOTTOM: SYSTEM -->
+                <div class="hud-panel sys-panel">
+                    <div class="hud-panel-title" style="color:var(--neon-green);">Система</div>
+                    <div class="sys-grid">
+                        <div class="sys-item">
+                            <span class="sys-label">КРЕП.КУБ</span>
+                            <span class="sys-val" id="mon-abv-tank">--%</span>
+                        </div>
+                        <div class="sys-item">
+                            <span class="sys-label">ОТБОР</span>
+                            <span class="sys-val" id="mon-abv-out">--%</span>
+                        </div>
+                        <div class="sys-item">
+                            <span class="sys-label">REF TSAR</span>
+                            <span class="sys-val" id="mon-ref-tsar" style="color:var(--neon-amber);">--</span>
+                        </div>
+                        <div class="sys-item">
+                            <span class="sys-label">REF АД</span>
+                            <span class="sys-val" id="mon-ref-press" style="color:var(--neon-blue);">--</span>
+                        </div>
+                    </div>
+                    <!-- Сессия 37: строка «СИГНАЛ» (счётчики гардов датчиков) удалена
+                         по решению автора — счётчики остались только в логах. -->
+                </div>
+                </div><!-- /monitor-right-col -->
+
+                <!-- BOTTOM: CALCULATIONS (3 columns spanning full width) -->
+                <div class="monitor-bottom-row">
+                    <!-- HEADS (Сессия 9: Коррекция % перенесена в строку заголовка) -->
+                    <div class="calc-panel">
+                        <div class="calc-title heads calc-title-flex">
+                            <span>Головы</span>
+                            <span class="calc-title-corr">Коррекция %</span>
+                            <div class="corr-btns">
+                                <button class="corr-btn">-</button>
+                                <span class="value blue" id="cfg-speedHeadCorr">100</span>
+                                <button class="corr-btn">+</button>
+                            </div>
+                        </div>
+                        <div class="calc-row-data">
+                            <span class="label">ОБЪЁМ</span>
+                            <span class="value amber"><span id="mon-head-total">--</span>/<span id="mon-head-done" class="green">--</span> мл</span>
+                        </div>
+                        <div class="calc-row-data">
+                            <span class="label">СКОРОСТЬ</span>
+                            <span class="value green"><span id="mon-head-speed-calc">--</span>/<span id="mon-head-speed-real">--</span> мл/ч</span>
+                        </div>
+                        <div class="calc-row-data">
+                            <span class="label">МЕТОД / ПОДЭТ</span>
+                            <span class="value amber"><span id="mon-head-method">--</span> / <span id="mon-head-substage">--</span></span>
+                        </div>
+                        <div class="calc-row-data">
+                            <span class="label">ПОДЭТ. ОБЪЁМ</span>
+                            <span class="value blue"><span id="mon-head-vol-target">--</span>/<span id="mon-head-vol" class="green">--</span> мл</span>
+                        </div>
+                        <div class="calc-row-data">
+                            <span class="label">ОСТАТОК</span>
+                            <span class="value blue"><span id="mon-head-remain">--:--</span></span>
+                        </div>
+                    </div>
+                    <!-- BODY (Сессия 9: Коррекция % перенесена в строку заголовка) -->
+                    <div class="calc-panel">
+                        <div class="calc-title body calc-title-flex">
+                            <span>Тело</span>
+                            <span class="calc-title-corr">Коррекция %</span>
+                            <div class="corr-btns">
+                                <button class="corr-btn">-</button>
+                                <span class="value green" id="cfg-speedBodyCorr">100</span>
+                                <button class="corr-btn">+</button>
+                            </div>
+                        </div>
+                        <div class="calc-row-data">
+                            <span class="label">ОБЪЁМ</span>
+                            <span class="value amber"><span id="mon-body-total">--</span>/<span id="mon-body-done" class="green">--</span> мл</span>
+                        </div>
+                        <div class="calc-row-data">
+                            <span class="label">СКОРОСТЬ</span>
+                            <span class="value green"><span id="mon-body-speed-calc">--</span>/<span id="mon-body-speed-real">--</span> мл/ч</span>
+                        </div>
+                        <div class="calc-row-data">
+                            <span class="label">МЕТОД / ЦИКЛ</span>
+                            <span class="value green"><span id="mon-body-method">--</span> / <span id="mon-body-cycle">--</span></span>
+                        </div>
+                        <div class="calc-row-data">
+                            <span class="label">ОСТАТОК</span>
+                            <span class="value blue"><span id="mon-body-remain">--:--</span></span>
+                        </div>
+                    </div>
+                    <!-- ДАННЫЕ (Сессия 36: переехал на место ЛОГОВ; логи — выезжающая панель справа) -->
+                    <div class="hud-panel temps-panel">
+                        <div class="hud-panel-title" style="color:var(--neon-amber);">Данные</div>
+                        <span id="val-tsa-hud" style="display:none"></span>
+                        <span id="val-tsar-hud" style="display:none"></span>
+                        <span id="val-tank-hud" style="display:none"></span>
+                        <span id="val-aqua-hud" style="display:none"></span>
+                        <span id="tsa-limit-val" style="display:none">92</span>
+                        <span id="bak-stop-val" style="display:none">99</span>
+                        <span id="desc-tsa-hud" style="display:none"></span>
+                        <span id="desc-tank-hud" style="display:none"></span>
+                        <div class="data-cells">
+                            <div class="data-cell"><span class="dc-label">МОЩН</span><span class="dc-val" style="color:var(--neon-green);" id="power-val-hud">3000W</span></div>
+                            <div class="data-cell"><span class="dc-label">BOX C</span><span class="dc-val" style="color:var(--neon-amber);"><span id="box-temp-hud">--</span>/<span id="box-max-hud">60</span>&deg;</span></div>
+                            <div class="data-cell"><span class="dc-label">ВЛАЖН</span><span class="dc-val" style="color:var(--neon-blue);" id="humidity-hud">--%</span></div>
+                            <div class="data-cell"><span class="dc-label">ВОДА</span><span style="display:flex;align-items:center;gap:6px;"><span id="water-state-hud" style="color:var(--neon-blue);font-weight:600;font-size:12px;">--</span><button id="water-toggle-btn" style="background:rgba(143,212,255,0.12);border:1px solid rgba(143,212,255,0.4);color:#8fd4ff;border-radius:6px;padding:2px 9px;font-size:10px;font-weight:700;cursor:pointer;font-family:inherit;">ОТКРЫТЬ</button></span></div>
+                        </div>
+                        <div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px;min-height:15px"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- PAGE: DISTILLATION -->
+            <div class="page-secondary" id="page-distillation">
+                <div class="page-inner">
+                    <div class="page-title">Дистилляция</div>
+                    <div class="hud-panel" style="padding:14px;margin-bottom:10px;">
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                            <div>
+                                <div class="calc-row-data"><span class="label">ТСА</span><span class="value" style="color:var(--neon-amber);" id="dist-tsa">--</span></div>
+                                <div class="calc-row-data"><span class="label">ВОДА</span><span class="value" style="color:var(--neon-blue);" id="dist-aqua">--</span></div>
+                                <div class="calc-row-data"><span class="label">ЦАРГ</span><span class="value" style="color:var(--neon-green);" id="dist-tsar">--</span></div>
+                                <div class="calc-row-data"><span class="label">БАК</span><span class="value" style="color:var(--neon-purple);" id="dist-tank">--</span></div>
+                            </div>
+                            <div>
+                                <div class="calc-row-data"><span class="label">ЭТАП</span><span class="value amber" id="dist-stage">--</span></div>
+                                <div class="calc-row-data"><span class="label">КУБ %</span><span class="value green" id="dist-str-bak">--</span></div>
+                                <div class="calc-row-data"><span class="label">ОТБОР %</span><span class="value green" id="dist-str-out">--</span></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="hud-panel" style="padding:14px;">
+                        <div class="calc-title" style="color:var(--neon-blue);">Настройки</div>
+                        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 16px;">
+                            <div>
+                                <div class="s-row"><label>РАЗГОН ДО</label><div class="s-inputs"><button>-</button><span id="cfg-razgonTemp">78</span><button>+</button></div></div>
+                                <div class="s-row"><label>БАКСТОП</label><div class="s-inputs"><button>-</button><span id="cfg-bakStopTemp">99</span><button>+</button></div></div>
+                                <div class="s-row"><label title="Уставка — температура куба, приведённая к 760 мм рт.ст. Триггер учитывает текущее атмосферное давление">СМЕНА ТАРЫ КУБ (прив. 760)</label><div class="s-inputs"><button>-</button><span id="cfg-midterm">0</span><button>+</button></div></div>
+                            </div>
+                            <div>
+                                <div class="s-row"><label>СМЕНА ТАРЫ ОТБОР</label><div class="s-inputs"><button>-</button><span id="cfg-midterm_abv">0</span><button>+</button></div></div>
+                                <div class="s-row"><label>ТИП НАГРЕВА</label><button id="btn-heaterType" class="bool-toggle off">TEN</button></div>
+                                <div class="s-row"><label>РАЗГОН НА ВСЮ</label><button id="btn-fullPwr" class="bool-toggle off">NO</button></div>
+                            </div>
+                            <div>
+                                <div class="s-row"><label>ИСП.КЛ.ОТБОРА</label><button id="btn-valveuse" class="bool-toggle off">NO</button></div>
+                                <div class="s-row"><label>МЕШАЛКА</label><button id="btn-mixerEnabled" class="bool-toggle off">NO</button></div>
+                                <div class="s-row"><label>МЕШАЛКА ВКЛ (s)</label><div class="s-inputs"><button>-</button><span id="cfg-mixerOnTime">30</span><button>+</button></div></div>
+                                <div class="s-row"><label>МЕШАЛКА ВЫКЛ (s)</label><div class="s-inputs"><button>-</button><span id="cfg-mixerOffTime">1</span><button>+</button></div></div>
+                            </div>
+                        <button class="save-btn">СОХРАНИТЬ</button>
+                    </div>
+                </div>
+            </div>
+            </div><!-- /page-distillation -->
+
+            <!-- PAGE: RECTIFICATION -->
+            <div class="page-secondary" id="page-rectification">
+                <div class="page-inner">
+                    <div class="page-title">Ректификация</div>
+                    <div class="hud-panel" style="padding:14px;margin-bottom:10px;">
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                            <div>
+                                <div class="calc-row-data"><span class="label">ТСА</span><span class="value" style="color:var(--neon-amber);" id="rect-tsa">--</span></div>
+                                <div class="calc-row-data"><span class="label">ВОДА</span><span class="value" style="color:var(--neon-blue);" id="rect-aqua">--</span></div>
+                                <div class="calc-row-data"><span class="label">ЦАРГ</span><span class="value" style="color:var(--neon-green);" id="rect-tsar">--</span></div>
+                                <div class="calc-row-data"><span class="label">БАК</span><span class="value" style="color:var(--neon-purple);" id="rect-tank">--</span></div>
+                            </div>
+                            <div>
+                                <div class="calc-row-data"><span class="label">ЭТАП</span><span class="value amber" id="rect-stage">--</span></div>
+                                <div id="rect-golovy-info" style="display:none;">
+                                    <div class="calc-row-data"><span class="label">МЕТОД</span><span class="value purple" id="rect-method">--</span></div>
+                                    <div class="calc-row-data"><span class="label">СТАДИЯ</span><span class="value" id="rect-substage" style="color:#8a95a8;">--</span></div>
+                                    <div class="calc-row-data"><span class="label">ОСТАТОК</span><span class="value green" id="rect-remain">--</span></div>
+                                    <div class="calc-row-data"><span class="label">ОБЪЁМ</span><span class="value blue" id="rect-vol">--</span></div>
+                                </div>
+                                <div id="rect-telo-info" style="display:none;">
+                                    <div class="calc-row-data"><span class="label">МЕТОД</span><span class="value purple" id="body-method">--</span></div>
+                                    <div class="calc-row-data"><span class="label">СКОРОСТЬ</span><span class="value green" id="body-speed">--</span></div>
+                                    <div class="calc-row-data"><span class="label">ЦИКЛ</span><span class="value" id="body-cycle" style="color:#8a95a8;">--</span></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="hud-panel" style="padding:14px;">
+                        <div class="calc-title" style="color:var(--neon-blue);">Настройки</div>
+                        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 16px;">
+                            <div>
+                                <div class="s-row"><label>TSA ЛИМИТ</label><div class="s-inputs"><button>-</button><span id="cfg-tsaLimit">92</span><button>+</button></div></div>
+                                <div class="s-row"><label>РАЗГОН ДО</label><div class="s-inputs"><button>-</button><span id="cfg-razgonTemp_rect">78</span><button>+</button></div></div>
+                                <div class="s-row"><label>ЦИКЛЫ</label><div class="s-inputs"><button>-</button><span id="cfg-cycleLim">1</span><button>+</button></div></div>
+                                <div class="s-row"><label>ГИСТЕРЕЗИС</label><div class="s-inputs"><button>-</button><span id="cfg-histeresis">0.24</span><button>+</button></div></div>
+                            </div>
+                            <div>
+                                <div class="s-row"><label>ДЕЛЬТА</label><div class="s-inputs"><button>-</button><span id="cfg-delta">0.12</span><button>+</button></div></div>
+                                <div class="s-row"><label>ТИП НАГРЕВА</label><button id="btn-heaterType_rect" class="bool-toggle off">TEN</button></div>
+                                <div class="s-row"><label>ИСП.КЛ.ГОЛОВ</label><button id="btn-useHeadValve" class="bool-toggle off">NO</button></div>
+                                <div class="s-row"><label>ТИП.КЛ.ТЕЛО</label><button id="btn-bodyValveNC" class="bool-toggle off">NO</button></div>
+                            </div>
+                            <div>
+                                <div class="s-row"><label>МЕТОД ГОЛОВ</label><button id="btn-headsTypeKSS" class="bool-toggle off">ST</button></div>
+                                <div class="s-row"><label>КАЛИБРОВКА</label><button id="btn-calibration" class="bool-toggle off">NO</button></div>
+                            </div>
+                        </div>
+                        <button class="save-btn">СОХРАНИТЬ</button>
+                    </div>
+
+                    <!-- VALVE CALIBRATION BLOCK -->
+                    <div class="hud-panel" style="padding:14px;margin-top:10px;">
+                        <div class="calc-title" style="color:var(--neon-green);">Калибровка клапанов</div>
+                        <div class="s-row"><label>minOpenTime (мс)</label><div class="s-inputs"><button>-</button><span id="cfg-minOpenTime">100</span><button>+</button></div></div>
+                        <p style="font-size:10px;color:#3a4a60;margin:4px 0 10px;">Минимальное время открытия клапана (для всех). По умолчанию: 100 мс</p>
+
+                        <!-- Valve HEADS -->
+                        <div style="background:rgba(0,240,255,0.04);border:1px solid rgba(0,240,255,0.1);border-radius:4px;padding:10px;margin-bottom:8px;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                                <span style="font-weight:700;color:var(--neon-blue);font-size:12px;">ГОЛОВЫ</span>
+                                <span id="valve-head-date" style="font-size:10px;color:#4a5568;">не калибровался</span>
+                            </div>
+                            <div style="display:flex;justify-content:space-between;align-items:center;">
+                                <div>
+                                    <span style="font-size:10px;color:#4a5568;">Capacity:</span>
+                                    <span id="cfg-valve_head_capacity" style="color:#fff;font-weight:700;margin-left:4px;">--</span>
+                                    <span style="font-size:10px;color:#4a5568;margin-left:4px;">мл/мин</span>
+                                </div>
+                                <button disabled data-valve-wizard style="padding:4px 12px;border-radius:3px;font-size:10px;font-weight:700;cursor:pointer;background:rgba(0,240,255,0.1);border:1px solid rgba(0,240,255,0.3);color:var(--neon-blue);font-family:inherit;">Калибровать</button>
+                            </div>
+                        </div>
+
+                        <!-- Valve BODY NC -->
+                        <div style="background:rgba(0,255,136,0.04);border:1px solid rgba(0,255,136,0.1);border-radius:4px;padding:10px;margin-bottom:8px;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                                <span style="font-weight:700;color:var(--neon-green);font-size:12px;">ТЕЛО NC (НЗ)</span>
+                                <span id="valve-body-nc-date" style="font-size:10px;color:#4a5568;">не калибровался</span>
+                            </div>
+                            <div style="display:flex;justify-content:space-between;align-items:center;">
+                                <div>
+                                    <span style="font-size:10px;color:#4a5568;">Capacity:</span>
+                                    <span id="cfg-valve_body_capacity" style="color:#fff;font-weight:700;margin-left:4px;">--</span>
+                                    <span style="font-size:10px;color:#4a5568;margin-left:4px;">мл/мин</span>
+                                </div>
+                                <button disabled data-valve-wizard style="padding:4px 12px;border-radius:3px;font-size:10px;font-weight:700;cursor:pointer;background:rgba(0,255,136,0.1);border:1px solid rgba(0,255,136,0.3);color:var(--neon-green);font-family:inherit;">Калибровать</button>
+                            </div>
+                        </div>
+
+                        <!-- Valve BODY NO -->
+                        <div style="background:rgba(168,85,247,0.04);border:1px solid rgba(168,85,247,0.1);border-radius:4px;padding:10px;margin-bottom:8px;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                                <span style="font-weight:700;color:var(--neon-purple);font-size:12px;">ТЕЛО NO (НО)</span>
+                                <span id="valve-body-no-date" style="font-size:10px;color:#4a5568;">не калибровался</span>
+                            </div>
+                            <div style="display:flex;justify-content:space-between;align-items:center;">
+                                <div>
+                                    <span style="font-size:10px;color:#4a5568;">Capacity:</span>
+                                    <span id="cfg-valve0_body_capacity" style="color:#fff;font-weight:700;margin-left:4px;">--</span>
+                                    <span style="font-size:10px;color:#4a5568;margin-left:4px;">мл/мин</span>
+                                </div>
+                                <button disabled data-valve-wizard style="padding:4px 12px;border-radius:3px;font-size:10px;font-weight:700;cursor:pointer;background:rgba(168,85,247,0.1);border:1px solid rgba(168,85,247,0.3);color:var(--neon-purple);font-family:inherit;">Калибровать</button>
+                            </div>
+                        </div>
+
+                        <!-- VALVE_CAL indicator -->
+                        <div id="process-indicator" style="background:rgba(0,240,255,0.06);border:1px solid rgba(0,240,255,0.2);border-radius:4px;padding:10px;display:none;margin-top:10px;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;">
+                                <span style="color:var(--neon-blue);font-size:12px;">Этап калибровки:</span>
+                                <span style="color:#fff;font-weight:700;">VALVE CAL</span>
+                            </div>
+                            <p style="font-size:10px;color:#4a5568;margin-top:4px;">После калибровки нажмите "ЗАВЕРШИТЬ"</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- PAGE: SENSORS -->
+            <div class="page-secondary" id="page-sensors">
+                <div class="page-inner">
+                    <div class="page-title">Датчики</div>
+                    <p id="sensor-search-note" style="font-size:11px;color:#4a5568;margin-bottom:12px;">Ожидание состояния контроллера…</p>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;">
+                        <button disabled data-sensor-search class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;">
+                            <div style="font-weight:700;color:var(--neon-amber);font-size:13px;">TSA</div>
+                            <div style="color:var(--neon-amber);font-size:16px;font-weight:700;margin:6px 0;" id="sensor-tsa-temp">--°C</div>
+                            <div style="font-size:10px;color:#4a5568;" id="sensor-tsa-status">--</div>
+                        </button>
+                        <button disabled data-sensor-search class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;">
+                            <div style="font-weight:700;color:var(--neon-blue);font-size:13px;">AQUA</div>
+                            <div style="color:var(--neon-blue);font-size:16px;font-weight:700;margin:6px 0;" id="sensor-aqua-temp">--°C</div>
+                            <div style="font-size:10px;color:#4a5568;" id="sensor-aqua-status">--</div>
+                        </button>
+                        <button disabled data-sensor-search class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;">
+                            <div style="font-weight:700;color:var(--neon-green);font-size:13px;">TSAR</div>
+                            <div style="color:var(--neon-green);font-size:16px;font-weight:700;margin:6px 0;" id="sensor-tsar-temp">--°C</div>
+                            <div style="font-size:10px;color:#4a5568;" id="sensor-tsar-status">--</div>
+                        </button>
+                        <button disabled data-sensor-search class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;">
+                            <div style="font-weight:700;color:var(--neon-purple);font-size:13px;">TANK</div>
+                            <div style="color:var(--neon-purple);font-size:16px;font-weight:700;margin:6px 0;" id="sensor-tank-temp">--°C</div>
+                            <div style="font-size:10px;color:#4a5568;" id="sensor-tank-status">--</div>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- PAGE: SETTINGS -->
+            <div class="page-secondary" id="page-settings">
+                <div class="page-inner">
+                    <div class="page-title" style="display:flex;align-items:center;justify-content:space-between;">Настройки<button style="background:none;border:1px solid rgba(255,140,0,0.25);border-radius:4px;color:rgba(255,140,0,0.5);cursor:pointer;padding:3px 10px;font-size:13px;font-family:inherit;line-height:1;" title="Инженерное меню">&#9881;</button></div>
+                    <div class="hud-panel" style="padding:14px;">
+                        <div class="calc-title" style="color:var(--neon-blue);">Настройки</div>
+                        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 16px;">
+                            <div>
+                                <div class="s-row"><label>АВАРИЯ (min)</label><div class="s-inputs"><button>-</button><span id="cfg-emergencyTime">3</span><button>+</button></div></div>
+                                <div class="s-row"><label>НАСЕБЯ (min)</label><div class="s-inputs"><button>-</button><span id="cfg-nasebTime">10</span><button>+</button></div></div>
+                                <div class="s-row"><label>ПОВТ.НАСЕБЯ (min)</label><div class="s-inputs"><button>-</button><span id="cfg-reklapTime">10</span><button>+</button></div></div>
+                            </div>
+                            <div>
+                                <div class="s-row"><label>МАХ Т.СИСТ (C)</label><div class="s-inputs"><button>-</button><span id="cfg-boxMaxTemp">60</span><button>+</button></div></div>
+                                <div class="s-row"><label>МОЩНОСТЬ (W)</label><div class="s-inputs"><button>-</button><span id="cfg-power">3000</span><button>+</button></div></div>
+                                <div class="s-row"><label>КОЛ-ВО АС (ml)</label><div class="s-inputs"><button>-</button><span id="cfg-asVolume">1000</span><button>+</button></div></div>
+                                <!-- Сессия 14: явный объём голов (0 = авто — расчёт от АС, только метод ST) -->
+                                <div class="s-row"><label>ГОЛОВЫ (ml)</label><div class="s-inputs"><button>-</button><span id="cfg-headsManualMl">0</span><button>+</button></div></div>
+                                <div style="font-size:9px;color:#4a5568;margin:-2px 0 6px;">0 = авто (10% от АС); ручной объём действует только в методе ST</div>
+                            </div>
+                            <div>
+                                <div class="s-row"><label>WIFI ЧЕК (min)</label><div class="s-inputs"><button>-</button><span id="cfg-chekwifi">5</span><button>+</button></div></div>
+                            </div>
+                        </div>
+                        <!-- СОХРАНИТЬ + ТЕСТ ЗВУКА -->
+                        <div class="action-btn-grid" style="margin-top:12px;">
+                            <button class="action-btn blue">СОХРАНИТЬ</button>
+                            <button class="action-btn amber">🔊 ТЕСТ ЗВУКА</button>
+                        </div>
+
+
+                        <!-- Cloud Mode Section -->
+                        <div style="margin-top:14px;padding-top:10px;border-top:1px solid rgba(0,240,255,0.12);">
+                            <div class="calc-title" style="color:var(--neon-blue);">Облачный режим</div>
+                            <div class="s-row"><label>РЕЖИМ</label><button id="btn-cloudMode" class="bool-toggle off">ВЫКЛ</button></div>
+                            <div class="s-row"><label>CLOUD URL</label><input id="cfg-cloudUrl" type="text" style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:3px;color:var(--neon-blue);font-size:11px;padding:4px 8px;width:200px;font-family:inherit;" placeholder="https://..." /></div>
+                            <div class="s-row"><label>CLOUD KEY</label><input id="cfg-cloudApiKey" type="text" style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:3px;color:var(--neon-blue);font-size:11px;padding:4px 8px;width:200px;font-family:inherit;" placeholder="BUHLO_SECRET_KEY" /></div>
+                            <p id="cloud-status" style="font-size:10px;color:#4a5568;margin-top:4px;"></p>
+                        </div>
+
+                        <!-- СОХР. ПРОФИЛЬ + ЗАГР. ПРОФИЛЬ -->
+                        <div class="action-btn-grid" style="margin-top:10px;">
+                            <button class="action-btn amber">СОХР. ПРОФИЛЬ</button>
+                            <button class="action-btn green">ЗАГР. ПРОФИЛЬ</button>
+                        </div>
+
+                        <!-- ИНСТРУКЦИЯ + ЛОГИ -->
+                        <div class="action-btn-grid" style="margin-top:6px;">
+                            <a href="/help.html" target="_blank" class="action-btn blue">ИНСТРУКЦИЯ</a>
+                            <button class="action-btn purple">ЛОГИ</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </main>
+
+        <!-- ===== BOTTOM NAV ===== -->
+        <nav class="hud-nav">
+            <button class="nav-btn" id="nav-monitoring">Мониторинг</button>
+            <button class="nav-btn" id="nav-distillation">Дистилляция</button>
+            <button class="nav-btn" id="nav-rectification">Ректификация</button>
+            <button class="nav-btn" id="nav-sensors">Датчики</button>
+            <button class="nav-btn" id="nav-settings">Настройки</button>
+            <!-- Сессия 20: ручной переход на следующий этап. Виден только при запущенном
+                 процессе на пропускаемом этапе (см. updateData). С подтверждением. -->
+            <button class="nav-btn stop" id="next-stage-btn" style="display:none">ДАЛЕЕ</button>
+            <button class="nav-btn start" id="main-action-btn">СТАРТ</button>
+            <button hidden class="pending-stop" style="background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-weight:bold">СТОП</button><div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px"></div>
+        </nav>
+    </div>
+
+    <!-- === DIALOG PANELS === -->
+
+    <!-- Dialog Panel - universal -->
+    <!-- ЛОГИ: выезжающая панель во всю высоту страницы, вариант А — оверлей (Сессия 36) -->
+    <div id="logs-overlay" class="logs-overlay">
+        <div class="logs-overlay-head">
+            <span class="logs-overlay-title">Логи</span>
+            <span style="flex:1;"></span>
+            <!-- С45-2 (Этап 6 шаг 6.3): отчёты о перегонках — список в этой же панели -->
+            <button class="logs-full-btn">ОТЧЁТ</button>
+            <button class="logs-full-btn">ПОЛНЫЙ ЛОГ</button>
+            <!-- С49-2 (Л-3а): полный экспорт журнала файлом (весь /system.log, не окно 16 КБ) -->
+            <button class="logs-full-btn">СКАЧАТЬ ЛОГ</button>
+            <button class="logs-overlay-close">&#x2715;</button>
+        </div>
+        <div id="log-console" class="log-console logs-console-full">
+            <div class="log-empty">Ожидание логов...</div>
+        </div>
+        <!-- С45-2: панель списка отчётов — в том же оверлее, показывается вместо логов -->
+        <div id="reports-panel" class="log-console logs-console-full" style="display:none;overflow-y:auto;"></div>
+    </div>
+
+    <div id="dialog-panel" class="dialog-panel">
+        <div class="dialog-backdrop"></div>
+        <div class="dialog-content">
+            <h3 id="dialog-title"></h3>
+            <button hidden class="dialog-stop" style="background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-weight:bold">СТОП</button><div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px"></div>
+            <p id="dialog-text"></p>
+            <div id="dialog-buttons" style="display:flex;justify-content:center;gap:12px;"></div>
+        </div>
+    </div>
+
+    <!-- Alert Panel - alarm -->
+    <div id="alert-panel" class="dialog-panel">
+        <div class="dialog-backdrop"></div>
+        <div class="dialog-content" style="border-color:var(--neon-amber);">
+            <button hidden class="dialog-stop" style="background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-weight:bold">СТОП</button><div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px"></div>
+            <h3 id="alert-title" style="color:var(--neon-amber);"></h3>
+            <p id="alert-text"></p>
+            <div style="display:flex;flex-direction:column;gap:8px;align-items:center;">
+                <button class="dialog-btn dialog-btn-green" style="width:100%;">ДАЛЕЕ</button>
+                <button class="dialog-btn dialog-btn-gray" style="width:100%;">Закрыть</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Save Profile Panel -->
+    <div id="save-profile-panel" class="dialog-panel">
+        <div class="dialog-backdrop"></div>
+        <div class="dialog-content">
+            <h3>СОЗДАТЬ ПРОФИЛЬ</h3>
+            <p>Введите имя профиля:</p>
+            <input id="profile-name-input" type="text" maxlength="30" placeholder="Например: Дист Яблоко" />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <button class="dialog-btn dialog-btn-gray">ОТМЕНА</button>
+                <button class="dialog-btn dialog-btn-purple">СОХРАНИТЬ</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Load Profile Panel -->
+    <div id="load-profile-panel" class="dialog-panel">
+        <div class="dialog-backdrop"></div>
+        <div class="dialog-content">
+            <h3>ЗАГРУЗИТЬ ПРОФИЛЬ</h3>
+            <div id="profile-list" style="max-height:240px;overflow-y:auto;margin-bottom:12px;"></div>
+            <p id="profile-list-empty" style="display:none;color:#4a5568;font-size:11px;margin-bottom:12px;">Профили не найдены</p>
+            <button class="dialog-btn dialog-btn-gray" style="width:100%;">ЗАКРЫТЬ</button>
+        </div>
+    </div>
+
+    <!-- Calibration Wizard Panel -->
+    <div id="calib-wizard-panel" class="dialog-panel">
+        <div class="dialog-backdrop"></div>
+        <div class="dialog-content" style="max-width:460px;">
+            <h3 id="calib-wizard-title">Калибровка клапана</h3>
+            <button hidden class="dialog-stop" style="background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-weight:bold">СТОП</button><div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px"></div>
+            <span class="dialog-close">&#x2715;</span>
+
+            <!-- Step 1: Dry Run -->
+            <div id="calib-step-1" class="calib-step" style="display:none;">
+                <p style="color:#8a95a8;font-size:12px;margin-bottom:12px;" id="calib-step1-label">Шаг 1/3: Пролив системы</p>
+                <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:12px;margin-bottom:12px;">
+                    <p style="color:#8a95a8;">Подставьте ёмкость для слива и нажмите СТАРТ</p>
+                    <p style="color:#4a5568;font-size:10px;margin-top:4px;">Клапан откроется на 100%</p>
+                </div>
+                <div id="calib-dry-progress" style="display:none;margin-bottom:12px;">
+                    <div style="display:flex;justify-content:space-between;font-size:10px;color:#8a95a8;margin-bottom:4px;">
+                        <span>Клапан открыт 100%</span>
+                        <span id="calib-dry-time">0 / 10 с</span>
+                    </div>
+                    <div style="width:100%;background:rgba(255,255,255,0.04);border-radius:4px;height:10px;">
+                        <div id="calib-dry-bar" style="background:var(--neon-blue);height:100%;border-radius:4px;transition:width 0.3s;width:0%;"></div>
+                    </div>
+                </div>
+                <button id="btn-calib-dry-start" class="dialog-btn dialog-btn-blue" style="width:100%;">СТАРТ</button>
+            </div>
+
+            <!-- Step 2: Слив линии (Этап 2.2) -->
+            <div id="calib-step-2" class="calib-step" style="display:none;">
+                <p style="color:#8a95a8;font-size:12px;margin-bottom:12px;" id="calib-step2-label">Шаг 2/3: Слив линии</p>
+                <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:12px;margin-bottom:12px;">
+                    <p style="color:#8a95a8;">Жидкость из линии уходит в приёмник — НЕ в мерную ёмкость</p>
+                    <p style="color:#4a5568;font-size:10px;margin-top:4px;">Клапан циклится 1с/1с, как при работе — сливаем накопленное в узле отбора</p>
+                </div>
+                <div id="calib-flush-progress" style="display:none;margin-bottom:12px;">
+                    <div style="display:flex;justify-content:space-between;font-size:10px;color:#8a95a8;margin-bottom:4px;">
+                        <span>Слив линии</span>
+                        <span id="calib-flush-time">0 / 15 с</span>
+                    </div>
+                    <div style="width:100%;background:rgba(255,255,255,0.04);border-radius:4px;height:10px;">
+                        <div id="calib-flush-bar" style="background:var(--neon-amber);height:100%;border-radius:4px;transition:width 0.3s;width:0%;"></div>
+                    </div>
+                </div>
+                <button id="btn-calib-flush-start" class="dialog-btn dialog-btn-blue" style="width:100%;">СТАРТ</button>
+            </div>
+
+            <!-- Step 3: Capacity (пауза «подставь мерную ёмкость» перед стартом) -->
+            <div id="calib-step-3" class="calib-step" style="display:none;">
+                <p style="color:#8a95a8;font-size:12px;margin-bottom:12px;" id="calib-step3-label">Шаг 3/3: Измерение capacity</p>
+                <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:12px;margin-bottom:12px;">
+                    <p style="color:#8a95a8;font-weight:700;" id="calib-step3-desc">ПОДСТАВЬТЕ МЕРНУЮ ЁМКОСТЬ и нажмите СТАРТ</p>
+                    <p style="color:#4a5568;font-size:10px;margin-top:4px;" id="calib-step3-hint">Клапан: 1с открыт / 1с закрыт (30 импульсов за 60 сек)</p>
+                </div>
+                <div id="calib-cap-progress" style="display:none;margin-bottom:12px;">
+                    <div style="display:flex;justify-content:space-between;font-size:10px;color:#8a95a8;margin-bottom:4px;">
+                        <span id="calib-cap-mode-label">Цикл 1с/1с</span>
+                        <span id="calib-cap-time">0 / 60 с</span>
+                    </div>
+                    <div style="width:100%;background:rgba(255,255,255,0.04);border-radius:4px;height:10px;">
+                        <div id="calib-cap-bar" style="background:var(--neon-green);height:100%;border-radius:4px;transition:width 0.3s;width:0%;"></div>
+                    </div>
+                </div>
+                <button id="btn-calib-cap-start" class="dialog-btn dialog-btn-green" style="width:100%;">СТАРТ</button>
+            </div>
+
+            <!-- Step 4: Volume Input -->
+            <div id="calib-step-4" class="calib-step" style="display:none;">
+                <p style="color:#8a95a8;font-size:12px;margin-bottom:12px;" id="calib-step4-label">Введите измеренный объём:</p>
+                <p style="color:#4a5568;font-size:10px;text-align:center;margin-bottom:12px;">capacity = объём × 2 (мл/мин)</p>
+                <div style="display:flex;align-items:center;justify-content:center;gap:16px;margin-bottom:12px;">
+                    <button class="corr-btn" style="width:40px;height:40px;font-size:18px;">-</button>
+                    <div style="text-align:center;">
+                        <span id="calib-volume" style="font-size:28px;font-weight:700;color:#fff;">0</span>
+                        <span style="color:#4a5568;margin-left:4px;">мл</span>
+                    </div>
+                    <button class="corr-btn" style="width:40px;height:40px;font-size:18px;">+</button>
+                </div>
+                <p style="color:#4a5568;font-size:10px;text-align:center;margin-bottom:12px;">Шаг: 1 мл</p>
+                <button class="dialog-btn dialog-btn-blue" style="width:100%;" id="btn-calib-submit">РАССЧИТАТЬ И СОХРАНИТЬ</button>
+            </div>
+
+            <!-- Step 5: Result -->
+            <div id="calib-step-5" class="calib-step" style="display:none;">
+                <div style="background:rgba(0,255,136,0.04);border:1px solid rgba(0,255,136,0.15);border-radius:6px;padding:16px;margin-bottom:12px;text-align:center;">
+                    <p style="color:#8a95a8;font-size:12px;" id="calib-result-label">Capacity:</p>
+                    <p style="font-size:28px;font-weight:700;color:var(--neon-green);" id="calib-result-single"><span id="calib-result-cap">--</span> <span style="font-size:14px;">мл/мин</span></p>
+                </div>
+                <p style="color:var(--neon-green);font-size:12px;text-align:center;margin-bottom:12px;">Сохранено!</p>
+                <button class="dialog-btn dialog-btn-gray" style="width:100%;">ЗАКРЫТЬ</button>
+            </div>
+
+            <!-- Step Warn: sanity-предупреждение (Этап 2.2) -->
+            <div id="calib-step-warn" class="calib-step" style="display:none;">
+                <div style="background:rgba(255,80,80,0.06);border:1px solid rgba(255,80,80,0.35);border-radius:6px;padding:14px;margin-bottom:12px;text-align:center;">
+                    <p style="color:var(--neon-red);font-weight:700;font-size:13px;margin-bottom:6px;">ЗАМЕР НЕДОСТОВЕРЕН — ПОВТОРИ</p>
+                    <p style="color:#8a95a8;font-size:11px;">Capacity: <span id="calib-warn-cap">--</span> мл/мин</p>
+                    <p style="color:#4a5568;font-size:10px;margin-top:6px;">Объём менее 5 мл или capacity менее 20 мл/мин: линия не заполнилась, клапан не открылся или мерили не то.</p>
+                </div>
+                <button id="btn-calib-save-anyway" class="dialog-btn dialog-btn-blue" style="width:100%;margin-bottom:8px;">СОХРАНИТЬ ВСЁ РАВНО</button>
+                <button id="btn-calib-redo" class="dialog-btn dialog-btn-gray" style="width:100%;">ПОВТОРИТЬ ЗАМЕР</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- === ENGINEERING MENU PANEL === -->
+    <div id="eng-menu-panel" class="dialog-panel">
+        <div class="dialog-backdrop"></div>
+        <div class="dialog-content" style="max-width:440px;max-height:85vh;overflow-y:auto;border-color:rgba(255,140,0,0.4);">
+            <h3 style="color:var(--neon-amber);">&#9881; ИНЖЕНЕРНОЕ МЕНЮ</h3>
+            <span class="dialog-close">&#x2715;</span>
+
+            <!-- Confirmation message -->
+            <p id="eng-confirm-msg" style="color:var(--neon-amber);font-size:11px;margin-bottom:12px;display:none;">Вы уверены? Эти параметры влияют на процесс.</p>
+
+            <!-- Section 1: Базовые скорости -->
+            <div class="eng-section">
+                <div class="eng-section-title">СКОРОСТИ ОТБОРА</div>
+                <div class="s-row"><label>ГОЛОВЫ <span class="eng-unit">мл/ч/кВт</span></label><div class="s-inputs"><button>-</button><span id="eng-speedGolovyBase">50</span><button>+</button></div></div>
+                <div class="s-row"><label>ТЕЛО <span class="eng-unit">мл/ч/кВт</span></label><div class="s-inputs"><button>-</button><span id="eng-speedTeloBase">500</span><button>+</button></div></div>
+                <div class="s-row"><label>ДООТБОР ГОЛОВЫ <span class="eng-unit">мл/ч</span></label><div class="s-inputs"><button>-</button><span id="eng-distHeadsSpeed">50</span><button>+</button></div></div>
+            </div>
+
+            <!-- Section 2: Шпора -->
+            <div class="eng-section">
+                <div class="eng-section-title">ПАРАМЕТРЫ ШПОРЫ</div>
+                <div class="s-row"><label>КОЭФФ.СНИЖЕНИЯ ОТБОРА <span class="eng-unit">x.xx</span></label><div class="s-inputs"><button>-</button><span id="eng-shporaCorr">1.13</span><button>+</button></div></div>
+                <div class="s-row"><label>СТАБИЛИЗАЦИЯ (до след.снижения) <span class="eng-unit">сек</span></label><div class="s-inputs"><button>-</button><span id="eng-shporaStabMs">60</span><button>+</button></div></div>
+                <div class="s-row"><label>МИН.СКОРОСТЬ ТЕЛО <span class="eng-unit">мл/ч</span></label><div class="s-inputs"><button>-</button><span id="eng-minBodySpeed">300</span><button>+</button></div></div>
+            </div>
+
+            <!-- Section 3: Доли отбора -->
+            <div class="eng-section">
+                <div class="eng-section-title">ДОЛИ ОТБОРА ГОЛОВ</div>
+                <div class="s-row"><label>СТАНДАРТ <span class="eng-unit">%</span></label><div class="s-inputs"><button>-</button><span id="eng-headsShareStd">10</span><button>+</button></div></div>
+                <div class="s-row"><label>КСС СПИТ <span class="eng-unit">%</span></label><div class="s-inputs"><button>-</button><span id="eng-headsShareKssSpit">2</span><button>+</button></div></div>
+                <div class="s-row"><label>КСС СТАНД. <span class="eng-unit">%</span></label><div class="s-inputs"><button>-</button><span id="eng-headsShareKssStd">3</span><button>+</button></div></div>
+                <div class="s-row"><label>КСС АКАТЕЛО <span class="eng-unit">%</span></label><div class="s-inputs"><button>-</button><span id="eng-headsShareKssAkatelo">15</span><button>+</button></div></div>
+            </div>
+
+            <!-- Section 4: Давление -->
+            <div class="eng-section">
+                <div class="eng-section-title">ДАВЛЕНИЕ</div>
+                <div class="s-row"><label>КОЭФФ.КОРРЕКЦИИ ПО АД <span class="eng-unit">°C/hPa</span></label><div class="s-inputs"><button>-</button><span id="eng-pressureCoeff">0.028</span><button>+</button></div></div>
+            </div>
+
+            <!-- Section 5: Времена -->
+            <div class="eng-section">
+                <div class="eng-section-title">ВРЕМЯ ЭТАПОВ</div>
+                <div class="s-row"><label>ОСТАНОВ ОХЛАЖДЕНИЯ <span class="eng-unit">сек</span></label><div class="s-inputs"><button>-</button><span id="eng-coolingDurationSec">300</span><button>+</button></div></div>
+                <div class="s-row"><label>БАКСТОП <span class="eng-unit">сек</span></label><div class="s-inputs"><button>-</button><span id="eng-bakstopDelaySec">5</span><button>+</button></div></div>
+                <div class="s-row"><label>ПРОЛИВ <span class="eng-unit">сек</span></label><div class="s-inputs"><button>-</button><span id="eng-calibDrySec">10</span><button>+</button></div></div>
+                <div class="s-row"><label>КАЛИБР. CAPACITY <span class="eng-unit">сек</span></label><div class="s-inputs"><button>-</button><span id="eng-calibCapacitySec">60</span><button>+</button></div></div>
+                <div class="s-row"><label>КАЛИБР. СЛИВ <span class="eng-unit">сек</span></label><div class="s-inputs"><button>-</button><span id="eng-calibFlushSec">15</span><button>+</button></div></div>
+                <div class="s-row"><label>ЗАДЕРЖКА T ТЕЛА <span class="eng-unit">мин</span></label><div class="s-inputs"><button>-</button><span id="eng-teloRefDelayMin">5</span><button>+</button></div></div>
+            </div>
+
+            <!-- Save -->
+            <div style="margin-top:16px;display:flex;gap:8px;">
+                <button class="dialog-btn dialog-btn-green" style="flex:1;">СОХРАНИТЬ</button>
+                <button class="dialog-btn dialog-btn-gray" style="flex:1;">ЗАКРЫТЬ</button>
+            </div>
+        </div>
+    </div>
+
+    
+    
+</body>
+</html>
