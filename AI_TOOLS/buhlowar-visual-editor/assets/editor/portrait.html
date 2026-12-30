@@ -248,6 +248,33 @@
         #loss-panel button:disabled { opacity:.55; }
         @media(max-height:420px) { #loss-panel { padding:.6rem; font-size:14px; } #loss-panel p {margin:.2rem 0;} }
     </style>
+
+<style id="studio-portrait-fit">
+    /* Version 8: the logo remains; the textual brand no longer takes a flex slot.
+       Keep the hidden node so previously saved nth-of-type selectors do not shift. */
+    #app [data-studio-portrait-title] { display: none; }
+    @media (max-width: 480px) {
+        /* Bound the common column to the real available screen, including padding. */
+        #app > .max-w-3xl { width: 100%; min-width: 0; }
+        #main-content, #main-content > .page-content { min-width: 0; max-width: 100%; }
+        #app > .max-w-3xl > header > div > div {
+            width: 100%; min-width: 0; gap: clamp(4px, 2vw, 12px);
+            flex-wrap: wrap; justify-content: space-between;
+        }
+        /* Fixed-size icons remain readable; wrap complete groups rather than clip. */
+        #app > .max-w-3xl > header > div > div > * { min-width: 0; }
+    }
+    @media (max-width: 350px) {
+        #app > .max-w-3xl > header { padding: 8px; }
+        #app > .max-w-3xl > header > div > div { gap: 5px; }
+        #app > .max-w-3xl > header > div > div .ml-1 { margin-left: 0; }
+        #app > .max-w-3xl > header > div > div > .gap-2 { gap: 5px; }
+        /* The second status row also has fixed-size groups; allow them to wrap as needed. */
+        #app > .max-w-3xl > .bg-gray-800 > .justify-between { flex-wrap: wrap; gap: 4px; }
+        #page-main > .grid > button { padding: 12px; min-width: 0; overflow-wrap: anywhere; }
+        #page-main > .grid { gap: 8px; }
+    }
+</style>
 </head>
 <body class="min-h-screen bg-gray-900 text-gray-200">
     <!-- А06. Вопрос принадлежит движку. Закрываем его только по следующему снимку. -->
@@ -276,7 +303,7 @@
                         <div class="w-10 h-10 bg-gradient-to-r from-blue-500 to-purple-600 rounded-lg flex items-center justify-center flex-shrink-0">
                             <svg  data-lucide="cpu" class="w-5 h-5 text-white" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v2"/><path d="M12 2v2"/><path d="M17 20v2"/><path d="M17 2v2"/><path d="M2 12h2"/><path d="M2 17h2"/><path d="M2 7h2"/><path d="M20 12h2"/><path d="M20 17h2"/><path d="M20 7h2"/><path d="M7 20v2"/><path d="M7 2v2"/><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>
                         </div>
-                        <div><h1 class="text-lg font-bold text-white">BuhloWar</h1></div>
+                        <div data-studio-portrait-title=""><h1 class="text-lg font-bold text-white">BuhloWar</h1></div>
                         <div class="flex flex-col items-center">
                             <div id="esp32-status" class="w-2 h-2 bg-green-500 rounded-full status-online"></div>
                             <span id="wdt-state" role="status" style="font-size:10px;white-space:nowrap"></span>
