@@ -170,5 +170,58 @@ const BW_DEMO = (() => {
   const current=doc.getElementById('tsar-bar-cur');
   if(current){current.textContent=val.toFixed(2)+'°';current.classList.toggle('warn',tone==='amber');current.classList.toggle('danger',tone==='red');}
  }
- return {stages,get,apply,drawTsar};
+ // In the safe preview the production drawBadges() is not executed. Restore
+ // only its colored visual leaders and original control-point coordinates.
+ // No readings, alarms, process-state or apparatus commands are generated here.
+ const leadPoints={
+  RECT:{tsa:[200,46,'L','#ffb24d'],tsar:[168,310,'L','#35e0d0'],aqua:[300,46,'R','#8fd4ff'],cube:[256,560,'R','#4da3ff']},
+  DIST:{tsa:[100,253,'L','#ffb24d'],tsar:[196,62,'R','#35e0d0'],aqua:[25,166,'L','#8fd4ff'],cube:[170,530,'L','#4da3ff']}
+ };
+ function drawBadgeLeads(doc){
+  if(!doc)return;
+  const svg=doc.getElementById('apparatusSvg'),overlay=doc.getElementById('badgeLeads');
+  if(!svg||!overlay)return;
+  const visible=e=>{if(!e)return false;const b=e.getBoundingClientRect(),cs=doc.defaultView.getComputedStyle(e);return b.width>0&&b.height>0&&cs.visibility!=='hidden'&&Number(cs.opacity)!==0;};
+  if(!visible(svg)||!visible(overlay))return; // e.g. hidden in the isolated SVG screen
+  const dist=doc.getElementById('apparatusDist'),rect=doc.getElementById('apparatusRect');
+  const mode=visible(dist)?'DIST':visible(rect)?'RECT':null;if(!mode)return;
+  const apparatus=mode==='DIST'?dist:rect;
+  const w=overlay.clientWidth,h=overlay.clientHeight;if(!w||!h)return;
+  overlay.setAttribute('viewBox','0 0 '+w+' '+h);
+  const inverse=overlay.getScreenCTM()?.inverse();if(!inverse)return;
+  const Point=doc.defaultView.DOMPoint,NS='http://www.w3.org/2000/svg';
+  const point=(x,y,matrix)=>new Point(x,y).matrixTransform(matrix);
+  const node=(parent,tag,id,attrs)=>{
+   let e=doc.getElementById(id);
+   if(!e){e=doc.createElementNS(NS,tag);e.id=id;parent.append(e);}
+   for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));return e;
+  };
+  for(const [key,[x,y,side,color]] of Object.entries(leadPoints[mode])){
+   const badge=doc.getElementById('badge-'+key);
+   const id='studioBadgeLead'+key[0].toUpperCase()+key.slice(1);
+   const names={tsa:'TSA',tsar:'ЦАРГА',aqua:'ВОДА',cube:'КУБ'};
+   const g=node(overlay,'g',id,{'aria-label':'Выноска '+names[key]});
+   g.style.display=visible(badge)?'':'none';if(!visible(badge))continue;
+   // For the 3D and original tank, use the same local sensor coordinates.
+   // Their actual transformation also includes the user's CSS resizing/position.
+   let anchor=apparatus,ax=x,ay=y;
+   if(key==='cube'){
+    const tank=Array.from(apparatus.querySelectorAll(':scope > .tank-domspirt, :scope > .tank-domspirt-3d')).find(visible);
+    if(tank){anchor=tank;const base=mode==='DIST'?[238,400,2]:[200,510,1];ax=(x-base[0])/base[2];ay=(y-base[1])/base[2];}
+   }else if(key==='tsar'&&mode==='DIST'){
+    const arc=doc.getElementById('pipeDistArc');if(visible(arc))anchor=arc;
+   }
+   const m=anchor.getScreenCTM();if(!m){g.style.display='none';continue;}
+   const b=badge.getBoundingClientRect(),direction=side==='L'?1:-1;
+   const startX=side==='L'?b.right+3:b.left-3,startY=b.top+6;
+   const a=point(startX,startY,inverse),elbow=point(startX+direction*14,startY,inverse);
+   const target=point(ax,ay,m).matrixTransform(inverse);
+   if(![a.x,a.y,elbow.x,elbow.y,target.x,target.y].every(Number.isFinite)){g.style.display='none';continue;}
+   const f=n=>n.toFixed(1);
+   node(g,'polyline',id+'Line',{points:`${f(a.x)},${f(a.y)} ${f(elbow.x)},${f(elbow.y)} ${f(target.x)},${f(target.y)}`,fill:'none',stroke:color,'stroke-width':1.6,'stroke-dasharray':'6 4',opacity:.75});
+   node(g,'circle',id+'Ring',{cx:f(a.x),cy:f(a.y),r:4,fill:'none',stroke:color,'stroke-width':1.6,opacity:.8});
+   node(g,'circle',id+'Point',{cx:f(target.x),cy:f(target.y),r:3.6,fill:color});
+  }
+ }
+ return {stages,get,apply,drawTsar,drawBadgeLeads};
 })();
