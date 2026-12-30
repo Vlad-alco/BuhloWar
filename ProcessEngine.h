@@ -11,6 +11,7 @@
 #include "ReportGenerator.h"   // Этап 6 (С44-2): генератор HTML-отчёта из CSV
 // Копия одного такта. В JSON передаются только публичные параметры конфигурации.
 struct ProcessFrame {
+    bool boxValid = false; // А10. В этом снимке есть показание для контроля BOX.
     SystemStatus status;
     SensorData sensors;
     SystemConfig config;

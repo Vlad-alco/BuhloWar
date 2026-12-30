@@ -2599,6 +2599,52 @@ int main(int argc, char** argv) {
     engine.update();
     assert(engine.currentStage == Stage::RAZGON && outputs.isHeaterOn() && powered());
 
+    if (test == "alarmFrames") {
+        // Реальные снимки модели и тот же JSON, который уходит в оба канала.
+        auto capture = [&] {
+            ProcessFrame frame;
+            assert(engine.getFrame(frame));
+            String json = "{";
+            appendSafety(json, frame);
+            out << json << "\"tsa\":" << frame.sensors.tsa.value << ",\"box_temp\":"
+                << frame.sensors.boxTemp << "}\n";
+        };
+        capture();
+        boxReading = 70;
+        tick(4000);
+        capture();
+        temp[0] = 95;
+        tick(6000);
+        capture();
+        const auto since = engine.alarmStartTime;
+        temp[0] = -127;
+        boxReading = NAN;
+        bmeAddress = -1;
+        tick(7000);
+        capture();
+        temp[0] = 20;
+        tick(4000);
+        assert(!data.isTsaValid());
+        capture();
+        tick(2200);
+        capture();
+        // А12 проверяет автоматическое подключение отдельно.
+        bmeAddress = 0x76;
+        sensors.bmeInitialized = true;
+        boxReading = 25;
+        tick(3000);
+        capture();
+        temp[0] = 95;
+        tick(6000);
+        assert(engine.alarmStartTime != since);
+        capture();
+        clockms = engine.alarmStartTime + 180000;
+        engine.update();
+        assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+        capture();
+        return 0;
+    }
+
     if (test.rfind("safety.", 0) == 0) {
         const string mode = test.substr(7);
         const auto tsa = AlarmType::ALARM_TSA, box = AlarmType::ATTENTION_BOX;

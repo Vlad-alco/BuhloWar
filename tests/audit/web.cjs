@@ -22,14 +22,14 @@ async function probe(file, landscape) {
     const html = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
     // Синтаксис проверяем для целых встроенных скриптов, затем исполняем выбранные функции.
     for (const script of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)) new vm.Script(script[1]);
-    const functions = ['updateSensorSearch','startSensorCalib','sensorPanel','acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'checkSafetyAlarm', 'formatTime'];
+    const functions = ['updateSensorSearch','startSensorCalib','sensorPanel','acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'applySafety', 'checkSafetyAlarm', 'formatTime'];
     if (landscape) functions.push('rectOutlets','drawRectOutlets');
     const monitor = source(html, landscape ? 'updateMonitoringHUD' : 'updateMonitoringPage');
     const controls = landscape
         ? one(monitor, /const stage=currentData\.stage[^\n]*\n[^\n]*const cfg=[^\n]*\n[^\n]*const tsaLimit=[^\n]*\n[^\n]*const boxMax=[^\n]*/g)
           + '\n' + one(monitor, /let statusText=[\s\S]*?getElementById\('mon-counter'\).*?formatTime\(mainTime\);/g)
-        : one(monitor, /const statusEl = document\.getElementById\('mon-sys-status'\)[\s\S]*?counterEl\.textContent = formatTime\(counterVal\);/g);
-    const nodes = {'mon-sys-status': {firstChild: {}}, 'mon-counter': {}, 'tl-cells': {querySelector:()=>null}};
+        : one(monitor, /const statusEl = document\.getElementById\('mon-sys-status'\)[\s\S]*?counterEl\.textContent = [^\n]*formatTime\(counterVal\);/g);
+    const nodes = {'mon-cause': {}, 'mon-sys-status': {firstChild: {}}, 'mon-counter': {}, 'tl-cells': {querySelector:()=>null}};
     const timeline = landscape
         ? one(html, /const TL_SEQ = \{[\s\S]*?let tlPrevStage=null,tlStageStart=0,tlElapsed=\{\};/g)
           + '\n' + source(html, 'updateStageTimeline')
@@ -75,6 +75,56 @@ async function probe(file, landscape) {
         const tag = nodes['mon-sys-status'];
         const label = landscape ? tag.firstChild.nodeValue : tag.textContent;
         return [label, nodes['mon-counter'].textContent, calls].join('/');
+    }
+
+    if (process.argv[2] === 'alarms') {
+        const samples = JSON.parse(process.argv[3]), result = {};
+        const data = ctx.currentData, cause = nodes['mon-cause'];
+        for (const [mode,series] of Object.entries(samples)) {
+            for (const cloud of [false,true]) {
+                for (const [i,sample] of series.entries()) {
+                    const line = await read(cloud,0,20,25,0,{...sample,process:mode==='RECT'?2:1});
+                    assert.equal(data.safety_code,sample.safety_code);
+                    const [label,time,sound] = line.split('/');
+                    assert.equal(label,['НОРМА','ВНИМАНИЕ','АВАРИЯ','АВАРИЯ'][sample.safety_code]);
+                    assert.equal(sound,i===2||i===7?'1':'0');
+                    assert.equal(cause.textContent,['','BOX','TSA','VREAC'][sample.safety_code] +
+                        ([3,4,5].includes(i)?' —':''));
+                    if (sample.safety_code===2) assert.equal(time,ctx.formatTime(sample.alarmTimerSec));
+                    if (!sample.sensorValid.tsa) assert.equal(data.tsa,undefined);
+                    if (!sample.sensorValid.box) assert.equal(data.box_temp,undefined);
+                }
+            }
+            result[mode]='ok';
+        }
+        // Старый формат без safety_code и переход на локальный ответ.
+        await read(true,0,25,25,0);
+        assert.equal(await read(true,2,-127,70,123),'АВАРИЯ/02:03/1');
+        assert.equal(await read(true,1,95,25,0),'ВНИМАНИЕ/06:57/0');
+        result.legacy='ok';
+        assert.equal(await read(false,2,20,20,100,{safety:2,safety_detail:'Локальный ответ'}),'АВАРИЯ/01:40/1');
+        assert.equal(data.safety_detail,'Локальный ответ');
+        assert.equal(await read(true,1,99,21,98,{safety_code:2}),'АВАРИЯ/01:38/0');
+        assert.equal(data.safety_detail,'');
+        assert.equal(cause.textContent,'TSA');
+        result.switch='ok';
+        for(const raw of [null,9,-1,1.5,'1',false,undefined]){
+            const value=await read(false,0,98,90,0,{safety_code:raw,safety_text:'НОРМА',safety_detail:'старые данные'});
+            assert.equal(value,'Статус неизвестен/06:57/0');
+            assert.equal(data.safety_code,null);
+            assert.equal(data.safety_detail,'');
+            assert.equal(cause.textContent,'');
+        }
+        assert.equal(await read(true,0,95,90,2,{safety_code:null,safety:0}),'Статус неизвестен/06:57/0');
+        assert.equal(await read(true,0,95,90,2,{safety:17}),'Статус неизвестен/06:57/0');
+        result.unknown='ok';
+        assert.equal(await read(false,2,95,60,90),'АВАРИЯ/01:30/0');
+        assert.equal(await read(false,2,95,60,89),'АВАРИЯ/01:29/0');
+        assert.equal(await read(true,2,-127,60,null),'АВАРИЯ/--:--/0');
+        assert.equal(await read(false,0,95,70,0),'НОРМА/06:57/0');
+        assert.equal(await read(false,2,95,70,88),'АВАРИЯ/01:28/1');
+        result.repeat='ok';
+        return result;
     }
 
     if (process.argv[2] === 'bind') {

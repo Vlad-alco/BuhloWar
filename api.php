@@ -194,7 +194,7 @@ if (isset($_GET['telemetry']) && $method === 'POST') {
     if ($data) {
         $telemetry = readJson($config['db_file']);
         $telemetry['last_update'] = time();
-        $telemetry['data'] = $data;
+        $telemetry['data'] = normalizeSafety($data);
         writeJson($config['db_file'], $telemetry);
         
         // === СОХРАНЕНИЕ ЛОГОВ ===
@@ -214,9 +214,6 @@ if (isset($_GET['telemetry']) && $method === 'POST') {
             }
         }
         // ==========================
-        
-        // Check for alerts and send push
-        checkAndSendAlerts($data);
         
         echo json_encode(['success' => true, 'timestamp' => time()]);
     } else {
@@ -290,7 +287,7 @@ if (isset($_GET['status'])) {
         'connected' => $connected,
         'last_update' => $telemetry['last_update'] ?? 0,
         'age' => $connected ? time() - $telemetry['last_update'] : null,
-        'data' => $telemetry['data'] ?? null
+        'data' => normalizeSafety($telemetry['data'] ?? null)
     ]);
     exit;
 }
@@ -312,54 +309,26 @@ if (isset($_GET['cmd']) && $method === 'POST') {
     exit;
 }
 
-// ========== CHECK FOR ALERTS ==========
-function checkAndSendAlerts($data) {
-    // Поддержка обоих вариантов ключа: safety_code (веб) и safety (телеметрия)
-    $safety = $data['safety_code'] ?? $data['safety'] ?? 0;
-    $stage = $data['stage'] ?? '';
-    $tsa = $data['tsa'] ?? 0;
-    $tsar = $data['tsar'] ?? 0;
-    
-    // === Этап 5 (C4): ДЕБАУНС ПУШ-УВЕДОМЛЕНИЙ ===
-    // Как было: телеметрия приходит каждые 2 секунды, и при активной аварии
-    // пуш уходил на КАЖДЫЙ пакет — десятки уведомлений в минуту: спам,
-    // разрядка телефона, упор в лимиты FCM. Теперь: при ПЕРЕХОДЕ на новый
-    // уровень — пуш немедленно; повторные — не чаще раза в 60 с (авария)
-    // или 300 с (внимание). Возврат в норму просто очищает состояние.
-    $stateFile = dirname(__FILE__) . '/buhlo_alert_state.json';
-    $state = readJson($stateFile);
-    $now = time();
-    
-    // safety-уровень => минимальный интервал между повторами, сек
-    $minInterval = [2 => 60, 1 => 300];
-    $sentNow = false;
-    $prev = isset($state['last_safety']) ? (int)$state['last_safety'] : -1;
-    
-    if (isset($minInterval[$safety])) {
-        $key = 'alert' . $safety;
-        $lastSent = isset($state[$key]) ? (int)$state[$key] : 0;
-        $levelChanged = ($prev !== (int)$safety);
-        
-        if ($levelChanged || ($now - $lastSent) >= $minInterval[$safety]) {
-            if ($safety >= 2) {
-                $title = '🚨 АВАРИЯ!';
-                $body = "TSA: {$tsa}°C | ДТ: {$tsar}°C";
-                broadcastNotification($title, $body, 'emergency');
-            } else {
-                $title = '⚠️ ВНИМАНИЕ';
-                $body = "TSA: {$tsa}°C";
-                broadcastNotification($title, $body, 'warning');
-            }
-            $state[$key] = $now;
-            $sentNow = true;
-        }
+// А10. Старые контроллеры передавали только safety с обратным порядком TSA и BOX.
+// Неизвестный явный код не подменяем прежним значением или нормой.
+function normalizeSafety($data) {
+    if (!is_array($data)) return $data;
+    $code = null;
+    if (array_key_exists('safety_code', $data)) {
+        $raw = $data['safety_code'];
+        if (is_int($raw) && $raw >= 0 && $raw <= 3) $code = $raw;
+    } else {
+        $old = $data['safety'] ?? null;
+        if (is_int($old)) $code = [0, 2, 1, 3][$old] ?? null;
     }
-    
-    $state['last_safety'] = $safety;
-    // Пишем файл состояния только при изменениях — не на каждый пакет телеметрии
-    if ($sentNow || $prev !== (int)$safety) {
-        writeJson($stateFile, $state);
+    $data['safety_code'] = $code;
+    $data['safety'] = $code;
+    $data['safety_text'] = $code === null ? 'Статус неизвестен'
+        : ['НОРМА', 'ВНИМАНИЕ: BOX', 'АВАРИЯ: TSA', 'АВАРИЯ: VREAC'][$code];
+    if ($code === null || $code === 0 || !is_string($data['safety_detail'] ?? null)) {
+        $data['safety_detail'] = '';
     }
+    return $data;
 }
 
 // ========== GET SETTINGS ==========
@@ -410,5 +379,5 @@ $telemetry = readJson($config['db_file']);
 echo json_encode([
     'connected' => isset($telemetry['last_update']),
     'last_update' => $telemetry['last_update'] ?? 0,
-    'data' => $telemetry['data'] ?? null
+    'data' => normalizeSafety($telemetry['data'] ?? null)
 ]);

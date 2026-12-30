@@ -289,6 +289,7 @@ void ProcessEngine::publishStatus() {
     back.status.headsVolDone = headsVolDone;
     back.status.headsVolSub = headsVolSub;
     back.sensors = sensorAdapter->getData();
+    back.boxValid = sensorAdapter->hasBoxSample();
     back.status.currentTsa = back.sensors.tsa.value;
     back.status.currentAqua = back.sensors.aqua.value;
     back.status.currentTank = back.sensors.tank.value;

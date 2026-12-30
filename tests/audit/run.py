@@ -49,18 +49,19 @@ def build(tmp):
     buttons += "\n" + extract(network, r"^static void appendSensorLoss\(.*?^\}")
     endpoint = extract(network, r"^void AppNetwork::handleApiCommand\(\)\s*\{.*?^\}")
     endpoint = endpoint.replace("AppNetwork::handleApiCommand", "CommandEndpoint::handleApiCommand")
-    local = extract(network, r'^ +int safetyCode = .*?^ +json \+= .*?\\"safety_code\\"[^\n]+')
-    cloud = extract(network, r'^ +json \+= [^\n]*\\"safety\\"[^\n]+')
-    # Проверяем значения в реально сформированных полях, а не только порядок enum.
-    wrapper = """
+    # Исполняем общий формирователь JSON. Отдельно проверяем подключение обоих каналов.
+    if network.count("appendFrameInfo(json, frame);") != 2 or network.count("appendSafety(json, f);") != 1:
+        raise ValueError("Нужно проверить оба пути передачи тревог")
+    safety = extract(network, r'^static void appendSafety\(.*?^\}')
+    wrapper = safety + """
 void emitCodes(SafetyState value) {
-    SystemStatus status;
-    status.safety = value;
-    auto& sensors = ::sensors.currentData;
-    auto& cfg = ::configManager.getConfig();
-    auto* configManager = &::configManager;
+    ProcessFrame frame;
+    frame.status.safety = value;
+    frame.sensors = ::sensors.currentData;
+    frame.status.currentTsa = frame.sensors.tsa.value;
+    frame.boxValid = ::sensors.hasBoxSample();
     String json;
-""" + local + "\n" + cloud + """
+    appendSafety(json, frame);
     std::cout << json;
 }
 """
@@ -245,7 +246,7 @@ CASES = [
     ("A09", "exit", RECT, "1/130/1", None),
     ("A09", "lostExit", RECT, "1/130/1", None),
     ("A10", "limit", BOTH, "0", None),
-    ("A10", "codes", ONCE, "00/11/22/33", "00/12/21/33"),
+    ("A10", "codes", ONCE, "00/11/22/33", None),
     ("A12", "bme76", ONCE, "1/1", None),
     ("A12", "bme77", ONCE, "1/1", "0/0"),
     ("A12", "bmeAbsent", ONCE, "0/0", None),
@@ -513,8 +514,67 @@ def range_checks(tmp, exe):
             yield "A17", file + "." + key, pages[file][key], target, known
 
 
+def safety_checks(tmp, exe):
+    import json
+    # PHP не должен рассылать автоматические уведомления при получении измерений.
+    api = (ROOT / "api.php").read_text(encoding="utf-8")
+    post = api.split("// ========== TELEMETRY ==========")[1].split("exit;", 1)[0]
+    if "normalizeSafety($data)" not in post or "checkAndSendAlerts" in api or "broadcastNotification" in post:
+        raise ValueError("Проверить приём телеметрии и А10.1")
+    yield "A10", "php.telemetry", str(api.count("normalizeSafety($telemetry['data'] ?? null)")), "2", None
+    # При наличии PHP проверяем синтаксис всего файла и запускаем только преобразование.
+    # Нет обращения к рабочему серверу, базе, ключам или отправке сообщений.
+    php = os.getenv("PHP_CLI") or shutil.which("php")
+    if php:
+        execute([php, "-n", "-l", str(ROOT / "api.php")], tmp)
+        probe = tmp / "safety.php"
+        probe.write_text("<?php\n" + extract(api, r"^function normalizeSafety\(.*?^\}") +
+                         "\nforeach (json_decode(file_get_contents('cases.json'), true) as $row) "
+                         "echo json_encode(normalizeSafety(normalizeSafety($row))), PHP_EOL;\n",
+                         encoding="utf-8")
+        cases = [({"safety": i}, c) for i, c in enumerate([0, 2, 1, 3])]
+        cases += [({"safety_code": i, "safety": 3-i}, i) for i in range(4)]
+        cases += [({"safety_code": x, "safety": 0}, None) for x in (None, -1, 4, "1", True, 1.5)]
+        cases += [({}, None), ({"safety": 12}, None)]
+        inputs = [dict(row, safety_detail="test", alarmTimerSec=123,
+                       sensorValid={"tsa": False, "box": True}) for row, _ in cases]
+        (tmp / "cases.json").write_text(json.dumps(inputs), encoding="utf-8")
+        output = execute([php, "-n", str(probe)], tmp).splitlines()
+        if len(output) != len(cases):
+            raise ValueError("PHP: неполный набор ответов")
+        for i, line in enumerate(output):
+            value, expected = json.loads(line), cases[i][1]
+            title = "Статус неизвестен" if expected is None else [
+                "НОРМА", "ВНИМАНИЕ: BOX", "АВАРИЯ: TSA", "АВАРИЯ: VREAC"][expected]
+            if (value["safety_code"] != expected or value["safety"] != expected
+                    or value["safety_text"] != title or value["alarmTimerSec"] != 123
+                    or value["safety_detail"] != ("test" if expected else "")
+                    or value["sensorValid"] != inputs[i]["sensorValid"]):
+                raise ValueError("PHP: " + line)
+        yield "A10", "php.convert", str(len(output)), "16", None
+    samples = {}
+    for mode in BOTH:
+        rows = execute([str(exe), "alarmFrames", mode], tmp).splitlines()
+        samples[mode] = [json.loads(row) for row in rows]
+        for field in ("safety_code", "safety"):
+            yield "A10", mode + "." + field, "".join(str(r[field]) for r in samples[mode]), "012221023", None
+        values = samples[mode]
+        flags = "/".join(str(int(r["sensorValid"]["tsa"])) + str(int(r["sensorValid"]["box"])) for r in values)
+        yield "A10", mode + ".valid", flags, "11/11/11/00/00/10/11/11/01", None
+        if not (values[2]["alarmTimerSec"] > values[3]["alarmTimerSec"] > values[4]["alarmTimerSec"] > 0):
+            raise ValueError(mode + " VREAC")
+        if "недоступен" not in values[3]["safety_detail"] or "недоступен" not in values[5]["safety_detail"]:
+            raise ValueError(mode + " safety_detail")
+    pages = json.loads(execute(["node", str(HERE / "web.cjs"), "alarms", json.dumps(samples)], ROOT))
+    for page in ("index.html", "index_landscape_knob.html"):
+        for case in ("DIST", "RECT", "legacy", "unknown", "switch", "repeat"):
+            yield "A10", page + "." + case, pages[page][case], "ok", None
+
+
 def native_checks(tmp, groups, frames):
     exe = build(tmp)
+    if "A10" in groups:
+        yield from safety_checks(tmp, exe)
     if "A17" in groups:
         yield from range_checks(tmp, exe)
     if "A16" in groups:
@@ -584,9 +644,6 @@ def web_checks(groups, frames):
                     # Время шкалы должно соответствовать этапу, независимо от тревоги.
                     target, known, _ = TIMERS[case]
                     yield "A11", "timeline." + key, pages[file][key + ".scale"], target, known
-            old_code = None
-            if channel == "cloud":
-                old_code = "0/2/1/3" if file == "index.html" else "0/0/0/0"
             for group, case, target, known in [
                 ("A04", "stop100", "START_RECT/STOP", None),
                 ("A04", "stop1000", "START_RECT/STOP", None),
@@ -594,9 +651,9 @@ def web_checks(groups, frames):
                  "АВАРИЯ/02:08/0|ВНИМАНИЕ/06:57/0|НОРМА/06:57/0", None),
                 ("A10", "box", "ВНИМАНИЕ/06:57/0", None),
                 ("A10", "hot", "АВАРИЯ/02:10/1", None),
-                ("A10", "lost", "АВАРИЯ/02:03/0", "НОРМА/06:57/0"),
-                ("A10", "limit", "НОРМА/06:57/0", "АВАРИЯ/00:00/1"),
-                ("A10", "codes", "0/1/2/3", old_code),
+                ("A10", "lost", "АВАРИЯ/02:03/0", None),
+                ("A10", "limit", "НОРМА/06:57/0", None),
+                ("A10", "codes", "0/1/2/3", None),
             ]:
                 if group in groups:
                     key = channel + "." + case

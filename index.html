@@ -365,7 +365,7 @@
                              width:100% когда переносится на новую строку → прижимается вправо через justify-end.
                              На одной строке с предыдущим — width:auto, flex-shrink:0 -->
                         <div class="flex items-center gap-2" style="flex:0 0 auto;margin-left:auto;justify-content:flex-end;">
-                            <span id="mon-sys-status" class="font-bold text-green-400" style="font-size:11px;padding:2px 10px;border-radius:999px;border:1px solid rgba(12,163,12,.4);background:rgba(12,163,12,.10);line-height:1.2;white-space:nowrap;">НОРМА</span>
+                            <span id="mon-sys-status" class="font-bold text-green-400" style="font-size:11px;padding:2px 10px;border-radius:999px;border:1px solid rgba(12,163,12,.4);background:rgba(12,163,12,.10);line-height:1.2;white-space:nowrap;">Нет данных</span><span id="mon-cause" class="text-xs font-bold"></span>
                             <span class="text-gray-400 font-mono" style="font-size:12px;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap;"><span id="mon-counter">00:00</span></span>
                         </div>
                     </div>
@@ -962,8 +962,6 @@
         }
         
         // === ЗВУК И УВЕДОМЛЕНИЯ ПРИ АВАРИИ ===
-        let lastSafetyCode = 0;
-        let prevSafetyCode = 0;
         let prevTsaAlarmState = false;
         
         // Тест кнопка
@@ -1013,7 +1011,7 @@
             if ('Notification' in window) {
                 if (Notification.permission === 'granted') {
                     try {
-                        new Notification(safetyCode === 3 ? '🚨 АВАРИЯ!' : '⚠️ ВНИМАНИЕ!', {
+                        new Notification(safetyCode >= 2 ? '🚨 АВАРИЯ!' : '⚠️ ВНИМАНИЕ!', {
                             body: safetyText || 'Требуется внимание!',
                             icon: 'https://control.alcodist.ru/favicon.ico',
                             tag: 'buhlo-alarm'
@@ -1023,7 +1021,7 @@
                     console.log('[Alarm] Notif perm:', Notification.permission);
                     Notification.requestPermission().then(perm => {
                         if (perm === 'granted') {
-                            new Notification(safetyCode === 3 ? '🚨 АВАРИЯ!' : '⚠️ ВНИМАНИЕ!', {
+                            new Notification(safetyCode >= 2 ? '🚨 АВАРИЯ!' : '⚠️ ВНИМАНИЕ!', {
                                 body: safetyText || 'Требуется внимание!',
                                 icon: 'https://control.alcodist.ru/favicon.ico'
                             });
@@ -1033,25 +1031,45 @@
             }
         }
         
+        // А10. У старой прошивки только safety с обратным порядком TSA и BOX.
+        // Отсутствие свежего кода не доказывает норму и не снимает начавшуюся тревогу.
+        function applySafety(data) {
+            const explicit = data.safety_code !== undefined;
+            const raw = explicit ? data.safety_code : data.safety;
+            const code = Number.isInteger(raw) && raw >= 0 && raw <= 3
+                ? (explicit ? raw : [0,2,1,3][raw]) : null;
+            currentData.safety_code = code;
+            currentData.safety_text = ['НОРМА','ВНИМАНИЕ: BOX','АВАРИЯ: TSA','АВАРИЯ: VREAC'][code]
+                || 'Статус неизвестен';
+            const valid = data.sensorValid || {};
+            const tsaOK = valid.tsa !== false && Number.isFinite(data.tsa) && data.tsa > -100;
+            const boxOK = valid.box !== false && data.bmeWorking !== false &&
+                Number.isFinite(data.box_temp) && data.box_temp > -100;
+            currentData.tsa = tsaOK ? data.tsa : undefined;
+            currentData.box_temp = boxOK ? data.box_temp : undefined;
+            currentData.alarmTimerSec = Number.isInteger(data.alarmTimerSec) && data.alarmTimerSec >= 0
+                ? data.alarmTimerSec : null;
+            currentData.safety_detail = code === 2 && !tsaOK ? 'TSA недоступен. Отсчёт продолжается' :
+                code === 1 && !boxOK ? 'BOX недоступен. Перегрев не снят' :
+                code && typeof data.safety_detail === 'string' ? data.safety_detail : '';
+            currentData.safetyCause = code === 1 ? (boxOK ? 'BOX' : 'BOX —') :
+                code === 2 ? (tsaOK ? 'TSA' : 'TSA —') : code === 3 ? 'VREAC' : '';
+        }
+
         function checkSafetyAlarm() {
             const code = currentData.safety_code;
-            // УВЕДОМЛЕНИЯ ОТКЛЮЧЕНЫ (тормозили систему)
-            // if (code >= 1 && code !== prevSafetyCode) {
-            //     triggerAlarm(code, currentData.safety_text, currentData.safety_detail);
-            // }
-            prevSafetyCode = code || 0;
-
-            // === ПРОВЕРКА TSA ЛИМИТ (уведомление + звук один раз) ===
-            const tsaLimit = currentData.cfg ? currentData.cfg.tsaLimit : 92;
-            const tsaNow = currentData.tsa || 0;
-            if (tsaNow >= tsaLimit && !prevTsaAlarmState) {
+            // Единственный звук открытой страницы при начале TSA. Потеря связи
+            // или смена канала не должна повторно озвучивать ту же тревогу.
+            if (code === 2 && !prevTsaAlarmState) {
                 prevTsaAlarmState = true;
-                triggerAlarm(3, 'TSA ' + tsaNow.toFixed(1) + '°C >= лимит ' + tsaLimit + '°C');
-            } else if (tsaNow < tsaLimit && prevTsaAlarmState) {
+                const left = currentData.alarmTimerSec;
+                const time = left === null ? '' : ' · до завершения ' + formatTime(left);
+                triggerAlarm(code, (currentData.safety_detail || currentData.safety_text) + time);
+            } else if (code !== null && code !== 2) {
                 prevTsaAlarmState = false;
             }
         }
-        
+
         function getCloudStatusUrl() {
             return cloudApiUrl + '?status=1';
         }
@@ -1203,7 +1221,6 @@
                     syncInProgress = false;
                     return;
                 }
-                sensorPanel(newData);
                 updateSensorSearch(newData);
                 if (newData.process || newData.running) currentData.startPending = false;
                 currentData.tsa = newData.tsa;
@@ -1212,11 +1229,7 @@
                 currentData.tank = newData.tank;
                 currentData.stage = newData.stage;
                 currentData.time = newData.time;
-                // console.log('[Data] raw safety:', newData.safety, 'safety_code:', newData.safety_code);
                 currentData.wdt = newData.wdt;
-                currentData.safety_code = newData.safety_code !== undefined ? newData.safety_code : (newData.safety || 0);
-                currentData.safety_text = newData.safety_text || (newData.safety_code === 0 ? 'Норма' : (newData.safety_code === 1 ? 'ВНИМАНИЕ' : 'АВАРИЯ!'));
-                currentData.safety_detail = newData.safety_detail || '';
                 currentData.process = newData.process;
                 currentData.str_bak = newData.str_bak;
                 currentData.str_out = newData.str_out;
@@ -1229,7 +1242,6 @@
                     currentData.power = newData.power;
                     currentData.network_mode = newData.network_mode || 'X';  // Режим сети W/A/X
                 
-                currentData.alarmTimerSec = newData.alarmTimerSec;
                 currentData.rectMethodName = newData.rectMethodName;
                 currentData.rectSubStage = newData.rectSubStage;
                 currentData.rectTimeRemaining = newData.rectTimeRemaining;
@@ -1251,7 +1263,8 @@
                 currentData.waterValveOpen = newData.waterValveOpen;
                 currentData.finishingRemainSec = newData.finishingRemainSec || 0;
                 currentData.stageTimeSec = newData.stageTimeSec || 0;
-                currentData.alarmTimerSec = newData.alarmTimerSec || 0;
+                applySafety(newData);
+                sensorPanel(newData);
                 currentData.headsVolDone = newData.headsVolDone || 0;
                 currentData.headsVolSub = newData.headsVolSub || 0;      // Объём в текущем подэтапе
                 currentData.bodyVolDone = newData.bodyVolDone || 0;      // Накопленный объём тела
@@ -1316,9 +1329,9 @@
             }
             const statusEl = document.getElementById('system-status');
             if (statusEl) {
-                statusEl.textContent = currentData.safety_text || 'НОРМА';
+                statusEl.textContent = currentData.safety_text || 'Статус неизвестен';
                 statusEl.className = 'text-white px-3 py-1 rounded-lg text-xs font-medium transition-all ' + 
-                    (currentData.safety_code === 0 ? 'bg-green-600' : (currentData.safety_code === 3 ? 'bg-red-600' : 'bg-orange-600'));
+                    (currentData.safety_code === 0 ? 'bg-green-600' : (currentData.safety_code >= 2 ? 'bg-red-600' : 'bg-orange-600'));
             }
             
             document.getElementById('esp32-status').className = 'w-2 h-2 rounded-full status-online ' + (currentData.online ? 'bg-green-500' : 'bg-red-500');
@@ -1364,7 +1377,7 @@
             
             // === ШАПКА: Температура и Влажность ===
             const boxMax = currentData.cfg ? currentData.cfg.boxMaxTemp : '--';
-            document.getElementById('box-temp-value').textContent = (currentData.box_temp || 0).toFixed(0);
+            document.getElementById('box-temp-value').textContent = Number.isFinite(currentData.box_temp) ? currentData.box_temp.toFixed(0) : '--';
             document.getElementById('box-temp-max').textContent = boxMax;
             document.getElementById('humidity-value').textContent = (currentData.humidity || 0).toFixed(0);
             // =====================================
@@ -1472,21 +1485,23 @@
             let counterVal = currentData.stageTimeSec || 0;
             const tsaLimit = currentData.cfg ? currentData.cfg.tsaLimit : 92;
             const boxMax = currentData.cfg ? currentData.cfg.boxMaxTemp : 50;
-            const alarmTimer = currentData.alarmTimerSec || 0;
             const stage = currentData.stage || '';
-
-            // === ЛОГИКА ТАЙМЕРА ===
-            // 1. АВАРИЯ (TSA >= limit)
-            if (currentData.tsa >= tsaLimit) { 
-                statusText = "АВАРИЯ"; 
-                statusClass = "text-red-500 animate-pulse"; 
+            const alarm = currentData.safety_code;
+            if (alarm === 2 || alarm === 3) {
+                statusText = 'АВАРИЯ';
+                statusClass = 'text-red-500 animate-pulse';
+            } else if (alarm === 1) {
+                statusText = 'ВНИМАНИЕ';
+                statusClass = 'text-orange-400';
+            } else if (alarm !== 0) {
+                statusText = 'Статус неизвестен';
+                statusClass = 'text-gray-400';
             }
-            // 2. ВНИМАНИЕ (перегрев бокса)
-            else if (currentData.box_temp > boxMax) { 
-                statusText = "ВНИМАНИЕ"; 
-                statusClass = "text-orange-400"; 
+            const cause = document.getElementById('mon-cause');
+            if (cause) {
+                cause.textContent = currentData.safetyCause;
+                cause.title = currentData.safety_detail;
             }
-            
             // 3. Обратный отсчёт для этапов стабилизации и охлаждения
             if (stage === 'NASEBYA' && currentData.cfg) {
                 // nasebTime в минутах, stageTimeSec в секундах
@@ -1502,9 +1517,9 @@
             // ====================================================
 
             // При аварии TSA главный счётчик показывает время до защитного действия.
-            if (currentData.tsa >= tsaLimit) counterVal = alarmTimer;
+            if (alarm === 2) counterVal = currentData.alarmTimerSec;
             if(statusEl) { statusEl.textContent = statusText; statusEl.className = `font-bold ${statusClass}`; }
-            if(counterEl) counterEl.textContent = formatTime(counterVal);
+            if(counterEl) counterEl.textContent = counterVal === null ? '--:--' : formatTime(counterVal);
 
             document.getElementById('center-time-val').textContent = formatTime(currentData.time || 0);
             updateCalculationsBlock();
@@ -2056,11 +2071,11 @@
             el('back').textContent = back ? 'Восстановлены: ' + back : '';
             el('bme').hidden = !(loss.active & 16);
             el('aqua').hidden = !(loss.active & 2);
-            // В облаке используется номер SafetyState, на локальной странице — safety_code.
-            const alarm = data.safety_code ?? [0,2,1,3][data.safety] ?? 0;
-            el('alarm').hidden = !alarm;
-            el('alarm').textContent = alarm === 2 ? 'Авария TSA · ' + formatTime(data.alarmTimerSec || 0)
-                : alarm === 1 ? 'Перегрев корпуса' : alarm ? 'Авария' : '';
+            const alarm = currentData.safety_code;
+            el('alarm').hidden = alarm === 0;
+            const left = currentData.alarmTimerSec;
+            el('alarm').textContent = alarm === 2 ? 'Авария TSA · ' + (left === null ? '--:--' : formatTime(left))
+                : alarm === 1 ? 'Перегрев корпуса' : alarm === 0 ? '' : currentData.safety_text;
             const yes = el('continue'), end = el('finish');
             if (panel.key !== key) {
                 panel.key = key;

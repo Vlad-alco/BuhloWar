@@ -660,6 +660,47 @@ static void appendSensorLoss(String& json, const SensorLossState& loss) {
           + ",\"active\":" + String(int(loss.active)) + "},";
 }
 
+// А10. Внутренние номера SafetyState не входят в протокол.
+// Оба канала получают одну и ту же причину, показания и остаток VREAC.
+static void appendSafety(String& json, const ProcessFrame& f) {
+    const auto& status = f.status;
+    const bool tsaValid = f.sensors.isTsaValid();
+    int code = -1;
+    const char* text = "Статус неизвестен";
+    String detail;
+    switch (status.safety) {
+        case SafetyState::NORMAL:
+            code = 0;
+            text = "НОРМА";
+            break;
+        case SafetyState::WARNING_BOX:
+            code = 1;
+            text = "ВНИМАНИЕ: BOX";
+            detail = f.boxValid ? String("Температура корпуса: ") + String(f.sensors.boxTemp, 1) + " C"
+                                : String("BOX недоступен. Перегрев не снят");
+            break;
+        case SafetyState::WARNING_TSA:
+            code = 2;
+            text = "АВАРИЯ: TSA";
+            detail = tsaValid ? String("TSA: ") + String(status.currentTsa, 1) + " C"
+                              : String("TSA недоступен. Отсчёт продолжается");
+            break;
+        case SafetyState::EMERGENCY:
+            code = 3;
+            text = "АВАРИЯ: VREAC";
+            detail = "Началось аварийное завершение";
+            break;
+    }
+    json += "\"safety_code\":" + String(code) + ",\"safety\":" + String(code) + ",";
+    json += "\"safety_text\":\"" + String(text) + "\",\"safety_detail\":\"" + detail + "\",";
+    json += "\"alarmTimerSec\":" + String(status.alarmTimerSec) + ",";
+    json += "\"sensorValid\":{\"tsa\":" + String(tsaValid ? "true" : "false");
+    json += ",\"box\":" + String(f.boxValid ? "true" : "false");
+    json += ",\"tank\":" + String(f.sensors.isTankValid() ? "true" : "false");
+    json += ",\"tsar\":" + String(f.sensors.isTsarValid() ? "true" : "false");
+    json += ",\"aqua\":" + String(f.sensors.isAquaValid() ? "true" : "false") + "},";
+}
+
 static void appendFrameInfo(String& json, const ProcessFrame& f) {
     json += "\"sensorSearch\":" + String(f.status.sensorSearch ? "true" : "false") + ",";
     appendSensorLoss(json, f.status.sensorLoss);
@@ -679,10 +720,7 @@ static void appendFrameInfo(String& json, const ProcessFrame& f) {
     json += "\"headValveCycling\":" + String(f.headCycling ? "true" : "false") + ",";
     json += "\"bodyValveCycling\":" + String(f.bodyCycling ? "true" : "false") + ",";
     json += "\"volumesValid\":" + String(f.rectVolumes ? "true" : "false") + ",";
-    json += "\"sensorValid\":{\"tsa\":" + String(f.sensors.isTsaValid() ? "true" : "false");
-    json += ",\"tank\":" + String(f.sensors.isTankValid() ? "true" : "false");
-    json += ",\"tsar\":" + String(f.sensors.isTsarValid() ? "true" : "false");
-    json += ",\"aqua\":" + String(f.sensors.isAquaValid() ? "true" : "false") + "},";
+    appendSafety(json, f);
     json += "\"readingAgeMs\":{";
     const char* names[] = {"tsa", "aqua", "tsar", "tank"};
     for (int i = 0; i < SENSOR_COUNT; ++i) {
@@ -718,31 +756,6 @@ void AppNetwork::handleApiStatus() {
     appendFrameInfo(json, frame);
     json += "\"time\":" + String(status.processTimeSec) + ",";
     
-    // --- Статус системы (Safety) ---
-    int safetyCode = 0;
-    String safetyText = "НОРМА";
-    String safetyDetail = "";
-    
-    if (status.safety == SafetyState::WARNING_BOX) { 
-        safetyCode = 1; 
-        safetyText = "ВНИМАНИЕ: Перегрев"; 
-        safetyDetail = "Температура корпуса: " + String(sensors.boxTemp, 1) + "C";
-    }
-    else if (status.safety == SafetyState::WARNING_TSA) { 
-        safetyCode = 2; 
-        safetyText = "АВАРИЯ: TSA"; 
-        safetyDetail = "TSA: " + String(status.currentTsa, 1) + "C (лимит: " + String(cfg.tsaLimit, 0) + "C)";
-    }
-    else if (status.safety == SafetyState::EMERGENCY) { 
-        safetyCode = 3; 
-        safetyText = "АВАРИЯ: VREAC"; 
-        safetyDetail = "Температура: " + String(status.currentTsa, 1) + "C";
-    }
-    
-    json += "\"safety_code\":" + String(safetyCode) + ",";
-    json += "\"safety_text\":\"" + safetyText + "\",";
-    json += "\"safety_detail\":\"" + safetyDetail + "\",";
-
     // --- Процесс ---
     json += "\"process\":" + String(status.activeProcess) + ",";
     json += "\"stage\":\"" + status.stageName + "\",";
@@ -795,7 +808,6 @@ void AppNetwork::handleApiStatus() {
     json += "\"headsVolTarget\":" + String(status.headsVolTarget) + ",";
     json += "\"finishingRemainSec\":" + String(status.finishingRemainSec) + ",";
     json += "\"stageTimeSec\":" + String(status.stageTimeSec) + ",";
-    json += "\"alarmTimerSec\":" + String(status.alarmTimerSec) + ",";
     
     // === Статусы выходов ===
     json += "\"heaterOn\":" + String(frame.heat ? "true" : "false") + ",";
@@ -890,12 +902,10 @@ String AppNetwork::buildTelemetryJson() {
     json += "\"str_out\":" + String(status.currentStrength, 1) + ",";
     json += "\"str_bak_valid\":" + String(status.strengthBakValid ? "true" : "false") + ",";
     json += "\"str_out_valid\":" + String(status.strengthOutValid ? "true" : "false") + ",";
-    json += "\"safety\":" + String((int)status.safety) + ",";
     json += "\"pressure\":" + String(sensors.pressure * 0.75) + ",";
     json += "\"box_temp\":" + String(sensors.boxTemp) + ",";
     json += "\"humidity\":" + String(sensors.humidity, 1) + ",";
     json += "\"bmeWorking\":" + String(sensors.bmeStatus == SensorStatus::OK ? "true" : "false") + ",";
-    json += "\"alarmTimerSec\":" + String(status.alarmTimerSec) + ",";
     json += "\"stageTimeSec\":" + String(status.stageTimeSec) + ",";
     json += "\"finishingRemainSec\":" + String(status.finishingRemainSec) + ",";
     json += "\"rectMethodName\":\"" + status.rectMethodName + "\",";
