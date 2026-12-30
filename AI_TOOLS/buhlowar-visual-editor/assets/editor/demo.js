@@ -8,7 +8,8 @@ const BW_DEMO = (() => {
   rectStab:{name:'RECT · На себя',mode:'RECT',stage:'НА СЕБЯ',code:'NASEBYA',time:'00:54:08',counter:'11:15',t:[30.52,78.05,84.80,27.12],heat:true,water:true,ref:'78.00',method:'Стандарт'},
   rectHeads:{name:'RECT · Головы',mode:'RECT',stage:'ГОЛОВЫ',code:'GOLOVY',time:'01:43:18',counter:'26:10',t:[31.28,78.02,85.19,27.90],heat:true,water:true,ref:'78.00',method:'Стандарт',head:['240','500','150','146','01:46','Стандарт','Отбор','240','500']},
   rectBody:{name:'RECT · Тело',mode:'RECT',stage:'ТЕЛО',code:'TELO',time:'03:12:46',counter:'52:19',t:[31.81,78.04,89.32,28.19],heat:true,water:true,ref:'78.00',method:'Стандарт',head:['500','500','--','--','00:00','Стандарт','Завершён','500','500'],body:['1570','3750','1500','1480','01:28','Стандарт','1/3']},
-  rectRestab:{name:'RECT · Повторная стабилизация',mode:'RECT',stage:'НА СЕБЯ',code:'NASEBYA',time:'03:18:22',counter:'05:36',t:[32.12,78.28,90.01,28.38],heat:true,water:true,ref:'78.00',method:'Стандарт',head:['500','500','--','--','00:00','Стандарт','Завершён','500','500'],body:['1570','3750','1500','0','--:--','Стандарт','2/3']},
+  rectDeltaDemo:{name:'RECT · Тело (пример DELTA)',mode:'RECT',stage:'ТЕЛО',code:'TELO',time:'03:13:46',counter:'53:19',t:[31.81,78.12,89.32,28.19],heat:true,water:true,ref:'78.00',method:'Стандарт',gaugeTone:'amber',head:['500','500','--','--','00:00','Стандарт','Завершён','500','500'],body:['1570','3750','1500','1480','01:28','Стандарт','1/3']},
+  rectRestab:{name:'RECT · Повторная стабилизация',mode:'RECT',stage:'НА СЕБЯ',code:'NASEBYA',time:'03:18:22',counter:'05:36',t:[32.12,78.28,90.01,28.38],heat:true,water:true,ref:'78.00',method:'Стандарт',gaugeTone:'red',head:['500','500','--','--','00:00','Стандарт','Завершён','500','500'],body:['1570','3750','1500','0','--:--','Стандарт','2/3']},
   rectFinish:{name:'RECT · Завершение',mode:'RECT',stage:'ФИНИШ',code:'FINISHING',time:'04:38:10',counter:'02:20',t:[32.60,77.70,96.20,27.90],heat:false,water:true,ref:'78.00',head:['500','500','--','--','00:00','--','--','500','500'],body:['3480','3750','--','--','--:--','--','--']},
   rectEnded:{name:'RECT · Завершён',mode:'',diagram:'RECT',stage:'ЗАВЕРШЕНО',code:'ENDED',time:'00:00',counter:'00:00',t:[26.9,39.1,70.15,21.8],heat:false,water:false,head:['500','500','--','--','00:00','--','--','500','500'],body:['3480','3750','--','--','--:--','--','--']},
   distHeat:{name:'DIST · Разгон',mode:'DIST',stage:'РАЗГОН',code:'RAZGON',time:'00:13:52',counter:'13:52',t:[28.18,49.12,66.38,22.46],heat:true,water:true},
@@ -67,24 +68,107 @@ const BW_DEMO = (() => {
   }
   return d;
  }
- // Static visual example of the thermometer canvas, not an alarm or process calculation.
+ // Studio-only visual thermometer (selected option A). All values and tones
+ // come from independent fictional snapshots, not the controller or an alarm algorithm.
  function drawTsar(doc,d){
   if(!doc)return;
   let cv=doc.getElementById('tsarBarCanvas');if(!cv||!cv.parentElement)return;
   const w=cv.parentElement.clientWidth,h=cv.parentElement.clientHeight;if(!w||!h)return;
   const NS='http://www.w3.org/2000/svg';
-  if(cv.localName!=='svg'){const svg=doc.createElementNS(NS,'svg');svg.id='tsarBarCanvas';svg.setAttribute('role','img');svg.setAttribute('aria-label','Термометр царги (демо)');cv.replaceWith(svg);cv=svg;}
-  cv.setAttribute('viewBox','0 0 '+w+' '+h);cv.style.width=w+'px';cv.style.height=h+'px';cv.style.display='block';
-  cv.replaceChildren();
-  const add=(name,attrs,text)=>{const e=doc.createElementNS(NS,name);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text)e.textContent=text;cv.append(e);};
-  const cx=w*.50,top=18,bottom=h-22,tube=Math.min(28,w*.17),val=d.t[1],low=val-.5,high=val+.5;
-  const y=v=>top+(high-v)/(high-low)*(bottom-top);
-  const line=(x1,y1,x2,y2,stroke,width=1)=>add('line',{x1,y1,x2,y2,stroke,'stroke-width':width,'stroke-linecap':'round'});
-  line(cx,top,cx,bottom,'#425264',tube+4);line(cx,top,cx,bottom,'#101b28',tube);line(cx,y(val),cx,bottom,'#66aace',tube*.67);
-  add('circle',{cx,cy:bottom,r:Math.max(8,tube*.68),fill:'#78c9ec',stroke:'#425264','stroke-width':1});
-  for(let i=0;i<=10;i++){let ty=top+(bottom-top)*i/10;line(cx+tube*.7,ty,cx+tube*.7+5,ty,'#637385');if(i%2===0)add('text',{x:cx+tube*.7+8,y:ty+3,fill:'#9daab9','font-size':10,'font-family':'system-ui'},(high-i*.1).toFixed(1));}
-  const ref=d.ref?Number(d.ref):val;
-  for(const [txt,v,color] of [['BASE',ref,'#35e0d0'],['DELTA',ref+.06,'#ffb24d'],['HYST',ref+.24,'#e5484d']]){if(v<low||v>high)continue;const yy=y(v);line(cx-tube/2,yy,cx-tube/2-9,yy,color);add('text',{x:Math.max(1,cx-tube/2-48),y:yy+3,fill:color,'font-size':10,'font-family':'system-ui'},txt);}
+  if(cv.localName!=='svg'){
+   const svg=doc.createElementNS(NS,'svg');svg.id='tsarBarCanvas';svg.setAttribute('role','img');
+   svg.setAttribute('aria-label','Стеклянный термометр царги (демо)');cv.replaceWith(svg);cv=svg;
+  }
+  // Keep the original root ID and update each named shape in place. Users can
+  // select, style and undo changes without losing the element on demo/resizing.
+  const vw=Math.max(180,w),vh=Math.max(190,h);
+  cv.setAttribute('viewBox','0 0 '+vw+' '+vh);
+  cv.style.width=w+'px';cv.style.height=h+'px';cv.style.display='block';
+  const node=(parent,tag,id,attrs={},text=null)=>{
+   let e=doc.getElementById(id);
+   if(!e){e=doc.createElementNS(NS,tag);e.id=id;parent.append(e);}
+   for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));
+   if(text!==null&&e.textContent!==String(text))e.textContent=String(text);return e;
+  };
+  const defs=node(cv,'defs','studioTsarDefs');
+  const group=(id,label)=>node(cv,'g',id,{'aria-label':label});
+  const gradient=(id,type,attrs,stops)=>{
+   const g=node(defs,type,id,attrs);
+   stops.forEach(([offset,color,opacity=1],i)=>node(g,'stop',id+'Stop'+i,{offset,'stop-color':color,'stop-opacity':opacity}));
+  };
+  const tone=d.gaugeTone||'blue',active=!!d.ref&&['TELO','NASEBYA'].includes(d.code);
+  const palettes={
+   blue:[['#31566e','#8bd8fa','#e2f6ff','#90d5fd','#3c7db1','#1b455e'],['#e1f8ff','#9fddfa','#589bc8','#245a81','#152e41']],
+   amber:[['#7c3d20','#ffc376','#fff1bb','#ffb860','#c77329','#6c331c'],['#fff2c2','#ffd295','#e89742','#98521e','#49241b']],
+   red:[['#712d38','#ff9392','#ffe0d3','#f96e70','#b93e48','#601d32'],['#ffe4d9','#ff9c98','#dd5966','#9f2d45','#501d31']]
+  };
+  const muted=c=>{if(active)return c;const rgb=[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));const g=rgb[0]*.299+rgb[1]*.587+rgb[2]*.114;return '#'+rgb.map(v=>Math.round(g+(v-g)*.3).toString(16).padStart(2,'0')).join('');};
+  const [col,bulb]=palettes[tone]||palettes.blue;
+  const gx={x1:'0%',y1:'0%',x2:'100%',y2:'0%'};
+  gradient('studioTsarGlassGradient','linearGradient',gx,[
+   ['0%','#7596a9',.85],['8%','#b9e8ff',.90],['19%','#325b75',.64],['39%','#102636',.91],['62%','#101e2b',.92],['83%','#406b87',.66],['94%','#a8d1e5',.7],['100%','#27495d']]);
+  gradient('studioTsarLiquidGradient','linearGradient',gx,['0%','18%','35%','46%','78%','100%'].map((v,i)=>[v,muted(col[i])]));
+  gradient('studioTsarBulbGradient','radialGradient',{cx:'30%',cy:'24%',r:'80%'},['0%','23%','49%','79%','100%'].map((v,i)=>[v,muted(bulb[i])]));
+  gradient('studioTsarLensGradient','linearGradient',gx,[['0%','#bfeeff',.30],['18%','#70b1d3',.02],['81%','#84caef',.02],['100%','#a4d5e8',.25]]);
+  gradient('studioTsarShadowGradient','radialGradient',{},[['0%','#010508',.75],['100%','#020810',0]]);
+  // The range and positions are drawing coordinates only. These nominal
+  // illustrative marks deliberately do not model pressure correction or safety.
+  const val=d.t[1],ref=d.ref?Number(d.ref):val;
+  const base=ref,delta=ref+.06,hyst=ref+.24;
+  const low=Math.floor((base-.5)*10+1e-8)/10,high=Math.ceil((hyst+.5)*10-1e-8)/10;
+  const cx=vw*.5,tube=Math.max(16,Math.min(32,vw*.125)),br=tube*.82;
+  const l=cx-tube/2,r=cx+tube/2,top=12,bot=vh-br-12;
+  const join=bot-Math.sqrt(br*br-(tube/2)**2);
+  const y=v=>top+(high-v)/(high-low)*(bot-top);
+  const curY=Math.max(top,Math.min(bot,y(val)));
+  const shape=`M${l} ${join}V${top+tube/2}Q${l} ${top} ${cx} ${top}Q${r} ${top} ${r} ${top+tube/2}V${join}A${br} ${br} 0 1 1 ${l} ${join}Z`;
+  const clip=node(defs,'clipPath','studioTsarGlassClip');
+  node(clip,'path','studioTsarClipShape',{d:shape});
+  const shadow=group('studioTsarShadow','Тень колбы');
+  node(shadow,'ellipse','studioTsarShadowEllipse',{cx,cy:bot+br-1,rx:br*1.6,ry:br*.42,fill:'url(#studioTsarShadowGradient)'});
+  const glass=group('studioTsarGlass','Стеклянная колба');
+  node(glass,'path','studioTsarGlassShell',{d:shape,fill:'url(#studioTsarGlassGradient)',stroke:'#627e90','stroke-width':1.2});
+  const liquid=group('studioTsarLiquid','Столбик и резервуар жидкости');
+  liquid.setAttribute('clip-path','url(#studioTsarGlassClip)');
+  node(liquid,'rect','studioTsarLiquidColumn',{x:cx-tube*.38,y:curY,width:tube*.76,height:bot-curY+br,rx:tube*.23,fill:'url(#studioTsarLiquidGradient)'});
+  node(liquid,'circle','studioTsarLiquidBulb',{cx,cy:bot,r:br-2,fill:'url(#studioTsarBulbGradient)'});
+  node(liquid,'ellipse','studioTsarMeniscus',{cx,cy:curY+1,rx:tube*.38,ry:1.9,fill:muted(bulb[0]),opacity:.8});
+  const shines=group('studioTsarReflections','Отражения стекла');
+  shines.setAttribute('clip-path','url(#studioTsarGlassClip)');
+  node(shines,'path','studioTsarLeftReflection',{d:`M${l+2.3} ${top+tube*.7}V${join}`,stroke:'#d8f6ff','stroke-width':1.5,opacity:.66,'stroke-linecap':'round',fill:'none'});
+  node(shines,'path','studioTsarRightReflection',{d:`M${r-2.4} ${top+tube*.7}V${join}`,stroke:'#a1c9df','stroke-width':1.1,opacity:.48,fill:'none'});
+  node(shines,'ellipse','studioTsarBulbHighlight',{cx:cx-br*.36,cy:bot-br*.32,rx:br*.28,ry:br*.17,transform:`rotate(-35 ${cx-br*.36} ${bot-br*.32})`,fill:'#ebfaff',opacity:.64});
+  node(shines,'path','studioTsarBulbReflection',{d:`M${cx-br*.76} ${bot+br*.49}Q${cx} ${bot+br*.96} ${cx+br*.65} ${bot+br*.48}`,fill:'none',stroke:'#9ee2ff',opacity:.54,'stroke-width':1.3});
+  const lens=group('studioTsarLens','Стеклянная поверхность');
+  node(lens,'path','studioTsarLensOutline',{d:shape,fill:'url(#studioTsarLensGradient)',stroke:'#a0c9df','stroke-width':.75,'stroke-opacity':.7});
+  const ticks=group('studioTsarScale','Шкала температуры 0,1°C');
+  const line=(parent,id,x1,y1,x2,y2,stroke,width=1)=>node(parent,'line',id,{x1,y1,x2,y2,stroke,'stroke-width':width,'stroke-linecap':'round'});
+  const write=(parent,id,x,yy,t,color,font,anchor='start',weight=500)=>node(parent,'text',id,{x,y:yy,fill:color,'font-size':font,'font-family':'system-ui','font-weight':weight,'text-anchor':anchor,'dominant-baseline':'middle'},t);
+  const tickFont=Math.max(8,Math.min(11,(bot-top)/14*.74,vw*.047));
+  for(let i=0;i<15;i++){
+   const v=low+i*.1,yy=y(v),visible=v<=high+1e-8;
+   line(ticks,'studioTsarTick'+i,r+7,yy,r+13,yy,muted('#7c97a6'),.9).setAttribute('display',visible?'inline':'none');
+   write(ticks,'studioTsarTickLabel'+i,r+17,yy,v.toFixed(1),muted('#b3c2ca'),tickFont).setAttribute('display',visible?'inline':'none');
+  }
+  const limits=group('studioTsarLimits','Пороги B / D / H');
+  const font=Math.max(8,Math.min(11,vw*.05));
+  // Space overlapping B/D labels apart on small canvases, but keep their colored
+  // ticks anchored to the actual numeric mark. A short leader connects the label.
+  const marks=[['H',hyst,'#e5484d'],['D',delta,'#ffb24d'],['B',base,'#35e0d0']];
+  let previous=-Infinity;
+  for(const [name,v,color] of marks){
+   const yy=y(v),labelY=Math.max(yy,previous+font+2);previous=labelY;
+   const c=muted(color);
+   line(limits,'studioTsar'+name+'Tick',l-4,yy,l-12,yy,c,1.8);
+   node(limits,'path','studioTsar'+name+'Leader',{d:`M${l-13} ${yy}L${l-17} ${labelY}`,fill:'none',stroke:c,'stroke-width':.8});
+   write(limits,'studioTsar'+name+'Label',l-19,labelY,name+' '+v.toFixed(2),c,font,'end',650);
+  }
+  const arrow=group('studioTsarCurrent','Стрелка текущего значения');
+  const ac=muted('#7ff0cf'),ax=Math.min(vw-8,r+Math.max(46,tickFont*4.8));
+  node(arrow,'path','studioTsarCurrentLine',{d:`M${l-3} ${curY}H${r+3}`,stroke:ac,'stroke-width':1.4,'stroke-dasharray':'4 3',fill:'none'});
+  node(arrow,'path','studioTsarCurrentArrow',{d:`M${ax-7} ${curY}L${ax+4} ${curY-5}V${curY+5}Z`,fill:ac,stroke:'#bafbf0','stroke-width':.4});
+  const current=doc.getElementById('tsar-bar-cur');
+  if(current){current.textContent=val.toFixed(2)+'°';current.classList.toggle('warn',tone==='amber');current.classList.toggle('danger',tone==='red');}
  }
  return {stages,get,apply,drawTsar};
 })();
