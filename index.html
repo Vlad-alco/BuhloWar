@@ -1261,8 +1261,11 @@
                 currentData.heaterOn = newData.heaterOn;
                 currentData.mixerOn = newData.mixerOn;
                 currentData.waterValveOpen = newData.waterValveOpen;
-                currentData.finishingRemainSec = newData.finishingRemainSec || 0;
-                currentData.stageTimeSec = newData.stageTimeSec || 0;
+                // А11. Пропущенное время не переносим из прошлого ответа. Ноль допустим.
+                for (const key of ['stageTimeSec', 'finishingRemainSec', 'stabilizationRemainSec']) {
+                    const value = newData[key];
+                    currentData[key] = Number.isInteger(value) && value >= 0 ? value : null;
+                }
                 applySafety(newData);
                 sensorPanel(newData);
                 currentData.headsVolDone = newData.headsVolDone || 0;
@@ -1482,7 +1485,7 @@
             const statusEl = document.getElementById('mon-sys-status');
             const counterEl = document.getElementById('mon-counter');
             let statusText = "НОРМА"; let statusClass = "text-green-400";
-            let counterVal = currentData.stageTimeSec || 0;
+            let counterVal = currentData.stageTimeSec;
             const tsaLimit = currentData.cfg ? currentData.cfg.tsaLimit : 92;
             const boxMax = currentData.cfg ? currentData.cfg.boxMaxTemp : 50;
             const stage = currentData.stage || '';
@@ -1503,16 +1506,13 @@
                 cause.title = currentData.safety_detail;
             }
             // 3. Обратный отсчёт для этапов стабилизации и охлаждения
-            if (stage === 'NASEBYA' && currentData.cfg) {
-                // nasebTime в минутах, stageTimeSec в секундах
-                const targetSec = (currentData.cfg.nasebTime || 10) * 60;
-                counterVal = targetSec - (currentData.stageTimeSec || 0);
-                if (counterVal < 0) counterVal = 0;
+            if (stage === 'NASEBYA') {
+                counterVal = currentData.stabilizationRemainSec;
             } else if (stage === 'ENDED') {
                 // Завершили отсчёт. Прошедшее время последнего этапа остаётся в данных.
                 counterVal = 0;
             } else if (stage === 'FINISHING' || stage === 'FINISHING_WORK') {
-                counterVal = currentData.finishingRemainSec || 0;
+                counterVal = currentData.finishingRemainSec;
             }
             // ====================================================
 

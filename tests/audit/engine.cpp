@@ -153,7 +153,7 @@ static void timerProbe(const string& scenario) {
         }
     }
     std::cout << frame.stageName << "|" << frame.stageTimeSec << "|"
-              << frame.finishingRemainSec << "|" << frame.alarmTimerSec << "|"
+              << frame.stabilizationRemainSec << "|" << frame.finishingRemainSec << "|" << frame.alarmTimerSec << "|"
               << frame.currentTsa << "|" << cfg.nasebTime << "|" << cfg.reklapTime << "|"
               << frame.line1 << "|" << frame.line2;
 }

@@ -302,8 +302,8 @@ TIMERS = {
     "cool": ("04:00", None, BOTH),
     "coolEnd": ("00:10", None, BOTH),
     "first": ("08:00", None, RECT),
-    "short": ("01:00", "08:00", RECT),
-    "long": ("06:00", "00:00", RECT),
+    "short": ("01:00", None, RECT),
+    "long": ("06:00", None, RECT),
     "same": ("08:00", None, RECT),
     "alarm": ("08:00", None, RECT),
 }
@@ -314,10 +314,10 @@ def timer_checks(tmp, exe, frames):
         for mode in modes:
             key = mode + "." + case
             row = execute([str(exe), "timer." + case, mode], tmp)
-            stage, elapsed, cool, alarm, tsa, first, repeat, lcd1, lcd2 = row.split("|")
+            stage, elapsed, stable, cool, alarm, tsa, first, repeat, lcd1, lcd2 = row.split("|")
             # Передаём значения из публикуемого снимка. Транспорт не участвует.
             frames[key] = dict(stage=stage, process=2 if mode == "RECT" else 1,
-                               stageTimeSec=int(elapsed), finishingRemainSec=int(cool),
+                               stabilizationRemainSec=int(stable), stageTimeSec=int(elapsed), finishingRemainSec=int(cool),
                                alarmTimerSec=int(alarm), tsa=float(tsa),
                                cfg=dict(nasebTime=int(first), reklapTime=int(repeat),
                                         tsaLimit=92, boxMaxTemp=60))

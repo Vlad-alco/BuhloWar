@@ -285,6 +285,12 @@ void ProcessEngine::publishStatus() {
     currentStatus.sensorSearch = SensorManager::getInstance()->searchActive();
     currentStatus.isPaused = processPaused;
     back.status = currentStatus;
+    // А11. Только для отображения. Повторный заход использует ту же подмену, что и движок.
+    if (currentStage == Stage::NASEBYA) {
+        const unsigned long target = (nasebTimeOverride > 0 ? nasebTimeOverride : back.config.nasebTime) * 60UL;
+        back.status.stabilizationRemainSec = target > currentStatus.stageTimeSec
+            ? target - currentStatus.stageTimeSec : 0;
+    }
     back.status.bodyVolDone = bodyVolDone;
     back.status.headsVolDone = headsVolDone;
     back.status.headsVolSub = headsVolSub;

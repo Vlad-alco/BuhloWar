@@ -807,6 +807,7 @@ void AppNetwork::handleApiStatus() {
     json += "\"headsVolSub\":" + (frame.rectVolumes ? String(status.headsVolSub, 1) : String("null")) + ",";
     json += "\"headsVolTarget\":" + String(status.headsVolTarget) + ",";
     json += "\"finishingRemainSec\":" + String(status.finishingRemainSec) + ",";
+    json += "\"stabilizationRemainSec\":" + String(status.stabilizationRemainSec) + ",";
     json += "\"stageTimeSec\":" + String(status.stageTimeSec) + ",";
     
     // === Статусы выходов ===
@@ -908,6 +909,7 @@ String AppNetwork::buildTelemetryJson() {
     json += "\"bmeWorking\":" + String(sensors.bmeStatus == SensorStatus::OK ? "true" : "false") + ",";
     json += "\"stageTimeSec\":" + String(status.stageTimeSec) + ",";
     json += "\"finishingRemainSec\":" + String(status.finishingRemainSec) + ",";
+    json += "\"stabilizationRemainSec\":" + String(status.stabilizationRemainSec) + ",";
     json += "\"rectMethodName\":\"" + status.rectMethodName + "\",";
     json += "\"rectSubStage\":\"" + status.rectSubStage + "\",";
     json += "\"rectTimeRemaining\":" + String(status.rectTimeRemaining) + ",";

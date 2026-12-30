@@ -455,6 +455,27 @@ async function probe(file, landscape) {
     }
     // Передаём снимки модели в обычный syncData. Берём текст реальной активной ячейки.
     const probes = JSON.parse(process.argv[2] || '{}');
+    // А11. Не сбрасываем страницу между кадрами. Проверяем, что старый остаток исчезает.
+    if (Object.keys(probes).length) for (const remote of [false, true]) {
+        async function checkClock(code, left, frame, stageTime, alarmTime) {
+            const line = await read(remote, code, code === 2 ? -127 : 25, 25, left, frame);
+            assert.equal(line.split('/')[1], code === 2 ? alarmTime : stageTime);
+            if (landscape) {
+                const cell = nodes['tl-cells'].innerHTML.match(/tl-cell active.*?tl-tm">([^<]+)/);
+                assert.equal(cell[1], stageTime);
+            }
+        }
+        const stable = {stage:'NASEBYA', stabilizationRemainSec:60};
+        const cool = {stage:'FINISHING_WORK', finishingRemainSec:299};
+        await checkClock(0,0,stable,'01:00');
+        await checkClock(2,31,stable,'01:00','00:31');
+        await checkClock(2,undefined,cool,'04:59','--:--');
+        await checkClock(2,0,cool,'04:59','00:00');
+        await checkClock(0,0,{...cool,finishingRemainSec:290},'04:50');
+        await checkClock(0,0,{stage:'FINISHING'},'--:--');
+        await checkClock(0,0,{stage:'NASEBYA'},'--:--');
+        await checkClock(0,0,{...stable,stabilizationRemainSec:0},'00:00');
+    }
     for (const [name, sample] of Object.entries(probes)) {
         for (const remote of [false, true]) {
             const key = (remote ? 'cloud.' : 'local.') + name;

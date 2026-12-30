@@ -2635,7 +2635,7 @@
             seq.forEach(function(s,i){
                 let cls='tl-cell',tm='\u2014';
                 if(i<active){cls+=' done';tm=(tlElapsed[s[0]]!=null)?formatTime(tlElapsed[s[0]]):'\u2713';}
-                else if(i===active){cls+=' active';tm=formatTime(counterVal||0);}
+                else if(i===active){cls+=' active';tm=counterVal===null?'--:--':formatTime(counterVal);}
                 html+='<div class="'+cls+'"><span class="tl-nm">'+s[1]+'</span><span class="tl-tm">'+tm+'</span></div>';
             });
             cells.innerHTML=html;
@@ -2855,9 +2855,14 @@
                  'pressure','box_temp','humidity','bmeWorking','power','network_mode','online','alarmTimerSec','rectMethodName','rectSubStage',
                  'rectTimeRemaining','rectVolumeTarget','bodyMethodName','bodySpeed','bodyCycle','headsSpeed','headsSpeedCalc',
                  'rtsarM','adPressM','headsTotalTarget','heaterStatus','useHeadValve','bodyValveNC','heaterOn','mixerOn',
-                 'waterValveOpen','finishingRemainSec','stageTimeSec','headsVolDone','headsVolSub','bodyVolDone','headsVolTarget',
+                 'waterValveOpen','headsVolDone','headsVolSub','bodyVolDone','headsVolTarget',
                  'webCalibStatus','webCalibSensorName','webSearchId','sig']
                 .forEach(k=>{if(newData[k]!==undefined)currentData[k]=newData[k];});
+                // А11. Пропущенное время не переносим из прошлого ответа. Ноль допустим.
+                for (const key of ['stageTimeSec', 'finishingRemainSec', 'stabilizationRemainSec']) {
+                    const value = newData[key];
+                    currentData[key] = Number.isInteger(value) && value >= 0 ? value : null;
+                }
                 // Этап 1: sig — единственное поле списка, которое может ЛЕГАЛЬНО
                 // исчезнуть из ответа (старая прошивка без гардов): forEach не
                 // копирует undefined, поэтому чистим вручную. Сессия 37: строка
@@ -2990,15 +2995,15 @@
             if(mel){if(currentData.process==2&&(stage=='TELO'||stage=='GOLOVY'||stage=='NASEBYA')){mel.textContent=currentData.bodyMethodName||'';mel.style.display='';}else mel.style.display='none';}
 
             // Status + counter
-            let statusText='НОРМА',statusClass='normal',counterVal=currentData.stageTimeSec||0;
+            let statusText='НОРМА',statusClass='normal',counterVal=currentData.stageTimeSec;
             const alarm=currentData.safety_code;
             if(alarm===2||alarm===3){statusText='АВАРИЯ';statusClass='alarm';}
             else if(alarm===1){statusText='ВНИМАНИЕ';statusClass='warn';}
             else if(alarm!==0){statusText='Статус неизвестен';statusClass='warn';}
             const cause=document.getElementById('mon-cause');
             if(cause){cause.textContent=currentData.safetyCause;cause.title=currentData.safety_detail;}
-            if(stage==='NASEBYA'&&cfg){const t=(cfg.nasebTime||10)*60;counterVal=t-(currentData.stageTimeSec||0);if(counterVal<0)counterVal=0;}
-            else if(stage==='FINISHING'||stage==='FINISHING_WORK'){counterVal=currentData.finishingRemainSec||0;}
+            if(stage==='NASEBYA'){counterVal=currentData.stabilizationRemainSec;}
+            else if(stage==='FINISHING'||stage==='FINISHING_WORK'){counterVal=currentData.finishingRemainSec;}
             const se=document.getElementById('mon-sys-status');if(se){if(se.firstChild)se.firstChild.nodeValue=statusText;se.className='status-tag '+statusClass;}
             // Шкала сохраняет время этапа, главный счётчик при аварии показывает таймер TSA.
             const mainTime=alarm===2?currentData.alarmTimerSec:counterVal;

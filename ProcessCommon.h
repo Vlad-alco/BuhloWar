@@ -149,6 +149,7 @@ struct SystemStatus {
     int bodyCycle = 0;               // Номер цикла (для Стандарта)
     // ================================================
     // Завершение процесса
+    unsigned long stabilizationRemainSec = 0; // А11. Остаток текущего захода «На себя», секунды.
     unsigned long finishingRemainSec = 0; // Остаток таймера охлаждения (сек)
     // Время
     unsigned long processTimeSec = 0;  // COUNTALL (общее время процесса)
