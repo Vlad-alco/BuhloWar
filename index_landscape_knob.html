@@ -1824,7 +1824,7 @@
                                 <div class="s-row"><label>ИСП.КЛ.ОТБОРА</label><button id="btn-valveuse" onclick="toggleCfg('valveuse')" class="bool-toggle off">NO</button></div>
                                 <div class="s-row"><label>МЕШАЛКА</label><button id="btn-mixerEnabled" onclick="toggleCfg('mixerEnabled')" class="bool-toggle off">NO</button></div>
                                 <div class="s-row"><label>МЕШАЛКА ВКЛ (s)</label><div class="s-inputs"><button onclick="adjCfg('mixerOnTime',-5)">-</button><span id="cfg-mixerOnTime">30</span><button onclick="adjCfg('mixerOnTime',5)">+</button></div></div>
-                                <div class="s-row"><label>МЕШАЛКА ВЫКЛ (s)</label><div class="s-inputs"><button onclick="adjCfg('mixerOffTime',-5)">-</button><span id="cfg-mixerOffTime">1</span><button onclick="adjCfg('mixerOffTime',5)">+</button></div></div>
+                                <div class="s-row"><label>МЕШАЛКА ВЫКЛ (s)</label><div class="s-inputs"><button onclick="adjCfg('mixerOffTime',-5)">-</button><span id="cfg-mixerOffTime">300</span><button onclick="adjCfg('mixerOffTime',5)">+</button></div></div>
                             </div>
                         <button class="save-btn" onclick="saveSettings('dist')">СОХРАНИТЬ</button>
                     </div>
@@ -3823,7 +3823,7 @@
             headsManualMl:[0,3000], // Сессия 14: явный объём голов, 0 = авто
             speedHeadCorr:[10,200], speedBodyCorr:[10,200], minOpenTime:[50,2000], chekwifi:[1,5],
             razgonTemp:[40,99], bakStopTemp:[50,100], midterm:[0,98], midterm_abv:[0,98],
-            mixerOnTime:[5,300], mixerOffTime:[1,120],
+            mixerOnTime:[5,300], mixerOffTime:[1,300],
             tsaLimit:[40,55], cycleLim:[1,5], histeresis:[0.06,1.00], delta:[0.06,1.00]
         };
         // Параметры с автосохранением при изменении

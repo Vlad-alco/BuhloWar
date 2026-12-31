@@ -154,7 +154,7 @@ struct SettingsUpdate {
     if (valveuse) cfg.valveuse = *valveuse;
     if (mixerEnabled) cfg.mixerEnabled = *mixerEnabled;
     if (mixerOnTime) cfg.mixerOnTime = *mixerOnTime;
-    if (mixerOffTime) cfg.mixerOffTime = *mixerOffTime;
+    if (mixerOffTime) cfg.mixerOffTime = SettingRanges::mixerOff.bounded(*mixerOffTime);
     if (tsaLimit) cfg.tsaLimit = *tsaLimit;
     if (cycleLim) cfg.cycleLim = *cycleLim;
     if (histeresis) cfg.histeresis = *histeresis;

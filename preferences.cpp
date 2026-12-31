@@ -314,7 +314,7 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   
   // Настройки миксера
   currentConfig.mixerOnTime = readInt(ADDR_MIXER_ON_TIME, 30);
-  currentConfig.mixerOffTime = readInt(ADDR_MIXER_OFF_TIME, 300);
+  currentConfig.mixerOffTime = readInt(ADDR_MIXER_OFF_TIME, SettingRanges::mixerOff.initial);
   currentConfig.mixerEnabled = readBool(ADDR_MIXER_ENABLED, true);
   
   // Настройки клапанов (этап 3, план A: единицы — СЕКУНДЫ)

@@ -5,6 +5,20 @@
 #include <EEPROM.h>  // Стандартная EEPROM
 #include "common.h"
 
+// А17. Одни и те же пределы для меню, веб-запроса и файла профиля.
+namespace SettingRanges {
+  struct Integer {
+    int low, high, step, initial;
+
+    // Шаг относится только к кнопкам. Внутри диапазона сохраняем точное число.
+    constexpr int bounded(int value) const {
+      return value < low ? low : (value > high ? high : value);
+    }
+  };
+
+  constexpr Integer mixerOff{1, 300, 5, 300};  // Пауза мешалки в секундах
+}
+
 // Адреса в EEPROM для каждой переменной
 #define EEPROM_SIZE 512  // Размер EEPROM
 
@@ -117,7 +131,7 @@ struct SystemConfig {
   
   // Настройки миксера
   int mixerOnTime = 30;
-  int mixerOffTime = 300;
+  int mixerOffTime = SettingRanges::mixerOff.initial;
   bool mixerEnabled = true;
   
   // Интервалы прежней EEPROM (А14). bodyOpenSec также используется в диагностике RECT.

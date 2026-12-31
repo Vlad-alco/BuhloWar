@@ -500,6 +500,7 @@ def range_checks(tmp, exe):
             old["valve_head_capacity"] = 145
             yield "A17", f"{mode}.legacy.{value}", read(mode, old, "valve_head_capacity"), [145, 145], None
         for key, lo, hi, protected in [
+            ("mixerOffTime", 1, 300, True),
             ("power", 100, 7000, False), ("asVolume", 1000, 10000, False),
             ("cycleLim", 1, 5, False), ("razgonTemp", 40, 99, False),
             ("minOpenTime", 50, 2000, False), ("speedHeadCorr", 10, 200, False),
@@ -520,6 +521,10 @@ def range_checks(tmp, exe):
         ]:
             yield ("A17", f"{mode}.power.{label}", read(mode, payload, "power"),
                    [target] * 2, None if known is None else [known] * 2)
+        # Шаг кнопки не округляет введённые целые секунды.
+        for value in (-5, 2, 299, 305):
+            target = min(300, max(1, value))
+            yield "A17", f"{mode}.pause.{value}", read(mode, {"mixerOffTime": value}, "mixerOffTime"), [target] * 2, None
         yield "A17", mode + ".pause", read(mode, {"mixerOffTime": 295}, "mixerOffTime"), [295] * 2, None
 
     for v in (0, 1.04, 1.05, 1.50, 1.51):
@@ -527,7 +532,10 @@ def range_checks(tmp, exe):
         actual = read("settings", {"shporaCorr": v}, "shporaCorr")
         yield "A17", f"settings.shporaCorr.{v}", actual, [target] * 2, None if v == target else [v] * 2
     yield "A17", "profile.water", read("active", {"power": 4200}, "power"), [3500] * 2, [4200] * 2
+    yield "A17", "pause.blank", read("blankPause", {}, "mixerOffTime"), [300, 300], None
     yield "A17", "lcd.mixer", read("mixer", {}, "mixerOffTime"), [295] * 2, None
+    for start, target in [(1, 1), (5, 1), (6, 1), (10, 15), (299, 300), (300, 300)]:
+        yield "A17", f"lcd.pause.{start}", read("pause", start, "mixerOffTime"), [target] * 2, None
     for mode in ("general", "stage"):
         for step in (-1, 1):
             known = [3500] * 2 if mode == "stage" and step == 1 else None
@@ -536,11 +544,16 @@ def range_checks(tmp, exe):
 
     pages = json.loads(execute(["node", str(HERE / "web.cjs"), "range"], ROOT))
     for file in ("index.html", "index_landscape_knob.html"):
+        for start, target in [(1, 1), (5, 1), (6, 1), (10, 15), (299, 300), (300, 300)]:
+            row = pages[file]["pause"][str(start)]
+            yield "A17", f"{file}.pause.{start}", row["shown"], target, None
+            if start != target:
+                yield "A17", f"{file}.pause.saved.{start}", read("settings", row["body"], "mixerOffTime"), [target] * 2, None
         payload = json.loads(pages[file]["payload"])
         saved = read("settings", payload, "mixerOffTime")
-        yield "A17", file + ".saved", saved, [295, 295], None if file == "index.html" else [120, 120]
+        yield "A17", file + ".saved", saved, [295, 295], None
         for key, target, portrait, landscape in [
-            ("mixerOffTime", 295, None, 120), ("power", 100, 0, None),
+            ("mixerOffTime", 295, None, None), ("power", 100, 0, None),
             ("cycleLim", 1, 0, None), ("speedBodyCorr", 10, 9, None),
             ("minOpenTime", 1500, 100, None),
         ]:

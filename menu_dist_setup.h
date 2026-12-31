@@ -39,7 +39,8 @@ private:
     {"VALVE USE", 0, 1, 1, ""},       // 5 (Bool)
     {"MIXER EN", 0, 1, 1, ""},        // 6 (Bool)
     {"MIXER ON", 1, 300, 5, "s"},     // 7 (Секунды)
-    {"MIXER OFF", 1, 300, 5, "s"}     // 8 (Секунды)
+    {"MIXER OFF", SettingRanges::mixerOff.low, SettingRanges::mixerOff.high,
+                  SettingRanges::mixerOff.step, "s"}  // 8 (Секунды)
   };
   
   int getCurrentValue(int itemIndex) {
@@ -73,7 +74,7 @@ private:
       case 5: cfg.valveuse = (value == 1); break;
       case 6: cfg.mixerEnabled = (value == 1); break;
       case 7: cfg.mixerOnTime = value; break;
-      case 8: cfg.mixerOffTime = value; break;
+      case 8: cfg.mixerOffTime = SettingRanges::mixerOff.bounded(value); break;
     }
   }
   

@@ -649,6 +649,27 @@ function rangeProbe(file) {
         }
         result[key] ??= ctx.pendingCfg?.[key] ?? ctx.currentData.cfg[key];
     }
+    // Проверяем реальную кнопку и показанное значение вплоть до края диапазона.
+    result.pause = {};
+    for (const start of [1,5,6,10,299,300]) {
+        const node = {};
+        const row = result.pause[start] = {};
+        const ctx = vm.createContext({
+            currentData:{cfg:{mixerOffTime:start}}, pendingCfg:null, savingCfg:{}, cloudMode:false,
+            updateCloudModeUI() {}, document:{getElementById:id => id === 'cfg-mixerOffTime' ? node : null},
+            fetch(url, request) {
+                assert.equal(url, '/api/settings');
+                row.body = JSON.parse(request.body);
+                return new Promise(() => {});
+            }
+        });
+        const sign = start >= 10 ? '' : '-';
+        const action = one(html, new RegExp("adjCfg\\('mixerOffTime',\\s*" + sign + "5\\)", 'g'));
+        vm.runInContext([...functions, action, 'saveSettings()'].join('\n'), ctx, {timeout:1000});
+        row.shown = Number(node.textContent);
+        if (row.shown === start) assert.equal(row.body, undefined);
+        else assert.deepEqual(row.body, {mixerOffTime:row.shown});
+    }
     return result;
 }
 

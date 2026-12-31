@@ -558,7 +558,7 @@
                              <div class="setting-row"><label>ИСП.КЛ.ОТБОРА</label><div class="setting-inputs"><button id="btn-valveuse" onclick="toggleCfg('valveuse')" class="bool-btn">NO</button></div></div>
                              <div class="setting-row"><label>ИСП. МЕШАЛКА </label><div class="setting-inputs"><button id="btn-mixerEnabled" onclick="toggleCfg('mixerEnabled')" class="bool-btn">NO</button></div></div>
                              <div class="setting-row"><label>МЕШАЛКА ВКЛ  (s)</label><div class="setting-inputs"><button onclick="adjCfg('mixerOnTime', -5)">-</button><span id="cfg-mixerOnTime">30</span><button onclick="adjCfg('mixerOnTime', 5)">+</button></div></div>
-                             <div class="setting-row"><label>МЕШАЛКА ВЫКЛ (s)</label><div class="setting-inputs"><button onclick="adjCfg('mixerOffTime', -5)">-</button><span id="cfg-mixerOffTime">1</span><button onclick="adjCfg('mixerOffTime', 5)">+</button></div></div>
+                             <div class="setting-row"><label>МЕШАЛКА ВЫКЛ (s)</label><div class="setting-inputs"><button onclick="adjCfg('mixerOffTime', -5)">-</button><span id="cfg-mixerOffTime">300</span><button onclick="adjCfg('mixerOffTime', 5)">+</button></div></div>
                         </div>
                         <button onclick="saveSettings('dist')" class="w-full mt-3 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded font-bold text-sm">СОХРАНИТЬ</button>
                     </div>
@@ -2257,6 +2257,8 @@
             } else {
                  cfg[key] += delta;
             }
+            // А17. Пауза мешалки от 1 до 300 секунд, последний шаг до границы короче.
+            if (key === 'mixerOffTime') cfg[key] = Math.max(1, Math.min(300, cfg[key]));
             // Ограничения диапазона для коррекции скорости (0-200%)
             if (key === 'speedHeadCorr' || key === 'speedBodyCorr') {
                 if (cfg[key] < 0) cfg[key] = 0;

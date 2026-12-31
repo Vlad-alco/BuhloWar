@@ -735,6 +735,8 @@ static void rangeProbe(const string& mode, const char* payload) {
     cfg.midterm = 920;
     cfg.midterm_abv = 560;
     EEPROM.write(ADDR_CONFIG_VERSION, 2);
+    // Верхнюю границу тоже нужно отличить от пропущенного поля.
+    if (mode == "settings" || mode == "profile") cfg.mixerOffTime = 87;
     configManager.saveConfig();
     configManager.writeInt(ADDR_ACTIVE_TEST, 123);
     if (mode == "settings") {
@@ -747,6 +749,17 @@ static void rangeProbe(const string& mode, const char* payload) {
             assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
         }
         profileRequest(&http, payload);
+    } else if (mode == "blankPause") {
+        assert(cfg.mixerOffTime == 300);
+        for (int i = 0; i < 4; ++i) EEPROM.write(ADDR_MIXER_OFF_TIME + i, 0xFF);
+        assert(EEPROM.commit());
+        cfg.mixerOffTime = 87;
+        configManager.loadConfig();
+    } else if (mode == "pause") {
+        DistSetupMenu dist(&lcd, &configManager);
+        cfg.mixerOffTime = std::stoi(payload);
+        configManager.saveConfig();
+        editItem(dist, 8, cfg.mixerOffTime >= 10 ? 1 : -1, false);
     } else if (mode == "mixer") {
         DistSetupMenu dist(&lcd, &configManager);
         assert(cfg.mixerOffTime == 300);
@@ -774,6 +787,7 @@ static void rangeProbe(const string& mode, const char* payload) {
         std::cout << "[" << http.code << "," << menuJson() << "," << cfg.shporaCorr << "]\n";
     };
     report();
+    EEPROM.bytes = EEPROM.persisted;
     cfg = SystemConfig{};
     configManager.loadConfig();
     report();
