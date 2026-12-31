@@ -166,6 +166,7 @@ CASES = [
     *[("A04", t, ONCE, "1", None) for t in ("reserve", "receipt", "order")],
     *[("A28", t, BOTH, "1", None) for t in ("restart", "repeat", "cancelTwice")],
     *[("A17", f"live.{n}", ONCE, "1", None) for n in range(11)],
+    *[("A18", f"slot18.{n}", BOTH, "1", None) for n in range(5)],
     ("A17", "kssLock", RECT, "1", None),
     ("A28", "legacyValve", ONCE, "1", None),
     ("A28", "wizardGuard", BOTH, "1", None),

@@ -124,8 +124,13 @@ void SensorManager::loadAddressesFromConfig() {
     const char* sensorNames[] = {"TSA", "AQUA", "TSAR", "TANK"};
     
     for (int i = 0; i < SENSOR_COUNT; i++) {
-        bool hasAddress = false;
-        for (int j = 0; j < 8; j++) { if (addresses[i][j] != 0) { hasAddress = true; break; } }
+        // А18. Пусты только однородные 00 и FF. Отдельные байты FF допустимы.
+        bool allZero = true, allErased = true;
+        for (int j = 0; j < 8; ++j) {
+            allZero &= addresses[i][j] == 0;
+            allErased &= addresses[i][j] == 0xFF;
+        }
+        const bool hasAddress = !allZero && !allErased;
         
         if (hasAddress) {
             memcpy(sensorData[i].address, addresses[i], 8);
@@ -134,6 +139,7 @@ void SensorManager::loadAddressesFromConfig() {
             for (int j = 0; j < 8; j++) { if (addresses[i][j] < 16) Serial.print("0"); Serial.print(addresses[i][j], HEX); if (j < 7) Serial.print(":"); }
             Serial.println();
         } else {
+            sensorData[i] = SensorData{}; // Повторная загрузка не оставляет показание старого слота.
             Serial.print(sensorNames[i]); Serial.println(": no address stored");
         }
     }

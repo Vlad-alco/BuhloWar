@@ -1291,6 +1291,26 @@ int main(int argc, char** argv) {
     memset(cfg.tankAddress, 4, 8);
     auto sm = SensorManager::getInstance();
     sm->begin();
+    if (test.rfind("slot18.",0)==0) {
+        int mode = test.back()-'0';
+        uint8_t* addr[] = {cfg.tsaAddress,cfg.aquaAddress,cfg.tsarAddress,cfg.tankAddress};
+        for(int i=0;i<4;i++) memset(addr[i],mode==0?0:mode==1?255:i+1,8);
+        if(mode==2) memset(addr[2],255,8);
+        if(mode==3) memset(addr[2],99,8);
+        if(mode==4) addr[2][4]=255;
+        sm->begin();
+        sm->lastConversionStart=clockms;
+        sm->updateSensorData();
+        for(int i=0;i<4;i++){
+            auto idx=static_cast<SensorIndex>(i);
+            bool defined=mode>=2 && !(mode==2 && i==2);
+            assert(sm->isCalibrated(idx)==defined);
+            assert(sm->isReady(idx)==(defined && !(mode==3 && i==2)));
+            SensorData::TempSensor reading{};
+            sm->copyReading(idx,reading);
+            assert(reading.status==(!defined?SensorStatus::NOT_FOUND:mode==3 && i==2?SensorStatus::OFF:SensorStatus::OK));
+        }
+    }
     if (test == "bme77") bmeAddress = 0x77;
     if (test == "bmeAbsent" || test == "bmeLate" || test == "returnAbsent") bmeAddress = -1;
     if (test == "bmeZero") pressurePa = 0;
@@ -1304,6 +1324,13 @@ int main(int argc, char** argv) {
     }
     outputs.begin(cfg.bodyValveNC);
     engine.begin(&lcd, &sensors, &outputs, &configManager);
+    if (test.rfind("slot18.",0)==0) {
+        auto result=engine.handleCommand(string(argv[2])=="RECT"?Cmd::START_RECT:Cmd::START_DIST,0);
+        assert((result==EngineResponse::SHOW_WATER_TEST)==(test.back()=='4'));
+        assert(!powered());
+        std::cout << 1;
+        return 0;
+    }
     if (test.rfind("lcd.", 0) == 0) {
         menuProbe(test.substr(4), argv[2]);
         return 0;
