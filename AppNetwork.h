@@ -120,7 +120,7 @@ private:
     // С49-2 (Л-3а): полный экспорт журнала
     void handleApiLogFile();   // GET /api/logfile — весь /system.log файлом на скачивание
     String buildCfgJson(const SystemConfig& cfg);
-    String transliterate(String input); // транслитерация для имени файла
+
 
 public:
     String buildTelemetryJson();

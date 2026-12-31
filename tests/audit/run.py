@@ -149,6 +149,8 @@ void profileRequest(FakeServer* server, String content) {
     auto constrain = [](int v, int lo, int hi) { return std::clamp(v, lo, hi); };
     String filename = "test";
 """ + extract(profile, r"^    const SettingsUpdate changes\(content, true\);.*?^\}") + "\n"
+    card = network[network.index("static bool profileKey("):network.index("// === С45-2",network.index("static bool profileKey("))]
+    wrapper += "\nnamespace profileSD {\n" + (card+profile).replace("AppNetwork::","Endpoint::") + "\n}\n"
     # А14. Дисплей и строки журнала из фактической загрузки, без запуска сети.
     wrapper += "\nnamespace migrationScreen {\n" + extract(ino, r"^static void showConfigReview\(\) \{.*?^\}") + "\n"
     wrapper += "void logReview() {\n" + extract(ino, r"^  const auto& review = configManager.startupReview\(\);\n  if \(review.count\).*?^  if \(!review.failed\).*?;") + "\n}\n}\n"
@@ -171,6 +173,8 @@ CASES = [
     *[("A17", f"live.{n}", ONCE, "1", None) for n in range(11)],
     *[("A18", "first18."+case, BOTH, "1", None) for case in
       ("confirm","cancel","missing","invalid","stale","failed","readback","partial","existing","migration","profile")],
+    *[("A30","card30."+case,ONCE,"1",None) for case in
+      ("limits","occupied","pages","load","shortRead","bad","path","active","update","busy","shortWrite","rename","cancel")],
     ("A18", "blank18", ONCE, "1", None),
     *[("A18", f"slot18.{n}", BOTH, "1", None) for n in range(8)],
     ("A17", "kssLock", RECT, "1", None),
@@ -1223,6 +1227,11 @@ def main():
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "sensor"], ROOT))
             for page in ("index.html", "index_landscape_knob.html"):
                 checks.append(("A06", page + ".sensor", pages[page], "ok", None))
+        if "A30" in groups:
+            import json
+            pages = json.loads(execute(["node", str(HERE / "web.cjs"), "profiles"], ROOT))
+            for page in ("index.html", "index_landscape_knob.html"):
+                checks.append(("A30", page + ".profiles", pages[page], "ok", None))
         if "A18" in groups:
             import json
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "initial"], ROOT))

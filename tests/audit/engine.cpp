@@ -91,6 +91,54 @@ namespace migrationScreen {
     } lcd;
     Screen* mainMenu = &lcd;
 }
+#include <map>
+namespace profileSD {
+bool busy=false, held=false, shortRead=false, shortWrite=false, failRename=false;
+std::map<string,string> files;
+struct SDScopeLock {
+    bool locked=!busy;
+    SDScopeLock(){ assert(!held); held=locked; }
+    ~SDScopeLock(){ held=false; }
+};
+struct File {
+    string path;
+    size_t pos=0;
+    operator bool() const { return files.count(path); }
+    bool isDirectory(){return path=="/profiles";}
+    size_t size(){return files.at(path).size();}
+    const char* name(){return path.c_str()+10;}
+    File openNextFile(){
+        if(pos>=files.size()) return {};
+        auto it=files.begin(); std::advance(it,pos++); return {it->first};
+    }
+    void close(){}
+    size_t print(String text){assert(held); files[path]=text.substr(0,text.size()-shortWrite); return size();}
+    size_t read(uint8_t* buf,size_t n){
+        assert(held);
+        size_t k=files.at(path).copy((char*)buf,n-shortRead,pos);
+        pos+=k;
+        return k;
+    }
+};
+constexpr int FILE_WRITE=1;
+struct Card {
+    bool exists(const char* p){assert(held);return files.count(p);}
+    bool mkdir(const char* p){ files[p]="";return true; }
+    File open(const char* p,int mode=0){assert(held);if(mode) files[p]="";return {p};}
+    bool remove(const char* p){return files.erase(p);}
+    bool rename(const char* p,const char* q){
+        if(!exists(p)||exists(q)||(failRename && string(p).find(".tmp")!=string::npos)) return false;
+        files[q]=files.at(p); files.erase(p); return true;
+    }
+} SD;
+struct Endpoint {
+    ConfigManager* configManager=&::configManager;
+    FakeServer* server=&http;
+    void handleSaveProfile();
+    void handleListProfiles();
+    void handleLoadProfile();
+};
+}
 #include "extracted.inc"
 
 void tick(int ms) {
@@ -1351,6 +1399,64 @@ int main(int argc, char** argv) {
     }
     outputs.begin(cfg.bodyValveNC);
     engine.begin(&lcd, &sensors, &outputs, &configManager);
+    if(test.rfind("card30.",0)==0){
+        namespace fs=profileSD;
+        fs::Endpoint api;
+        auto& files=fs::files;
+        string mode=test.substr(7);
+        std::ofstream("system.log",std::ios::trunc);
+        logger.record=true;
+        http.body=R"({"name":"Яблоко 1"})";
+        api.handleSaveProfile();
+        assert(http.code==200 && http.response=="p000001.json");
+        const auto old=files;
+        const string first="/profiles/p000001.json";
+        cfg.power=2300;
+        if(mode=="limits"){
+            const string limit(30,'a');
+            http.body=String("{\"name\":\""+limit+"b\"}");
+            api.handleSaveProfile();
+            assert(http.code==400 && files==old);
+            http.body=String("{\"name\":\""+limit+"\"}");
+            api.handleSaveProfile();
+            assert(http.code==200 && files.at(first)==old.at(first));
+        } else if(mode=="occupied"){
+            files["/profiles/p000002.json"]="occupied";
+            api.handleSaveProfile();
+            assert(http.code==200 && http.response=="p000003.json" && files.at("/profiles/p000002.json")=="occupied");
+        } else if(mode=="pages"){
+            for(int i=1;i<=50;i++){
+                http.body=i==1?R"({"name":"Яблоко_1"})":R"({"name":"Яблоко 1"})";
+                api.handleSaveProfile(); assert(http.code==200);
+            }
+            assert(files.at(first)==old.at(first));
+            http.body="0";api.handleListProfiles();
+            assert(http.code==200 && http.response.find("p000050.json")!=string::npos && http.response.find("p000051.json")==string::npos);
+            http.body="1";api.handleListProfiles();
+            assert(http.response.find("p000051.json")!=string::npos);
+        } else if(mode=="load" || mode=="shortRead" || mode=="bad" || mode=="path" || mode=="active"){
+            fs::shortRead=mode=="shortRead";
+            if(mode=="bad") files[first]="{";
+            if(mode=="active") cfg.processRunning=true;
+            http.body=mode=="path"?R"({"file":"../p000001.json"})":R"({"file":"p000001.json"})";
+            api.handleLoadProfile();
+            assert((http.code==200)==(mode=="load"));
+            assert(cfg.power==(mode=="load"?1000:2300));
+            if(mode=="load"){
+                std::ifstream log("system.log",std::ios::binary);
+                string text((std::istreambuf_iterator<char>(log)),{});
+                assert(text.find("[Profile] Saved:")!=string::npos && text.find("[Profile] Loaded:")!=string::npos);
+            }
+        } else {
+            fs::busy=mode=="busy";fs::shortWrite=mode=="shortWrite";fs::failRename=mode=="rename";
+            http.body=mode=="cancel"?R"({"name":"Яблоко 1","file":"p000001.json"})":R"({"name":"Яблоко 1","file":"p000001.json","replace":true})";
+            api.handleSaveProfile();
+            assert((http.code==200)==(mode=="update"));
+            assert((files==old)==(mode!="update"));
+        }
+        assert(!fs::held);
+        std::cout << 1; return 0;
+    }
     if (test.rfind("first18.",0)==0) {
         const auto mode=test.substr(8);
         const auto process=rect?PROCESS_RECT:PROCESS_DIST;

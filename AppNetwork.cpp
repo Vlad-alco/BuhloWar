@@ -1325,90 +1325,134 @@ String AppNetwork::buildCfgJson(const SystemConfig& cfg) {
     return json;
 }
 
-String AppNetwork::transliterate(String input) {
-    String result = "";
-    for (unsigned int i = 0; i < input.length(); i++) {
-        char c = input.charAt(i);
-        switch (c) {
-            case 'а': result += 'a'; break;
-            case 'б': result += 'b'; break;
-            case 'в': result += 'v'; break;
-            case 'г': result += 'g'; break;
-            case 'д': result += 'd'; break;
-            case 'е': result += 'e'; break;
-            case 'ё': result += 'e'; break;
-            case 'ж': result += 'zh'; break;
-            case 'з': result += 'z'; break;
-            case 'и': result += 'i'; break;
-            case 'й': result += 'y'; break;
-            case 'к': result += 'k'; break;
-            case 'л': result += 'l'; break;
-            case 'м': result += 'm'; break;
-            case 'н': result += 'n'; break;
-            case 'о': result += 'o'; break;
-            case 'п': result += 'p'; break;
-            case 'р': result += 'r'; break;
-            case 'с': result += 's'; break;
-            case 'т': result += 't'; break;
-            case 'у': result += 'u'; break;
-            case 'ф': result += 'f'; break;
-            case 'х': result += 'h'; break;
-            case 'ц': result += 'ts'; break;
-            case 'ч': result += 'ch'; break;
-            case 'ш': result += 'sh'; break;
-            case 'щ': result += 'sch'; break;
-            case 'ъ': result += ""; break;
-            case 'ы': result += 'y'; break;
-            case 'ь': result += ""; break;
-            case 'э': result += 'e'; break;
-            case 'ю': result += 'yu'; break;
-            case 'я': result += 'ya'; break;
-            default: result += c; break;
-        }
-    }
-    return result;
+// А30. Только номера ESP32. Название оператора не является частью пути.
+static bool profileKey(const String& key) {
+    if (key.length()!=12 || key[0]!='p' || !key.endsWith(".json") || key=="p000000.json") return false;
+    for (int i=1;i<=6;++i) if (key[i]<'0' || key[i]>'9') return false;
+    return true;
 }
 
-// === PROFILE HANDLERS ===
+static bool profileTitle(const String& title) {
+    unsigned units=0;
+    for (size_t i=0;i<title.length();++i) {
+        const unsigned char c=title[i];
+        if (c<32) return false;
+        // Та же длина, что у maxlength в браузере, включая пары UTF-16.
+        if ((c&192)!=128) units+=c>=240?2:1;
+    }
+    return units>0 && units<=30;
+}
+
+static String profileEscape(const String& name) {
+    String out;
+    for (size_t i=0;i<name.length();++i) {
+        if (name[i]=='"' || name[i]=='\\') out+='\\';
+        out+=name[i];
+    }
+    return out;
+}
+
+// Под обычным замком карты нет ни журнала, ни сетевого ответа.
+static String storeProfile(String& key, const String& json) {
+    SDScopeLock lock;
+    if (!lock.locked) return "SD занята";
+    if (!SD.exists("/profiles") && !SD.mkdir("/profiles")) return "Нет каталога профилей на SD";
+    const bool replacing=key.length()!=0;
+    if (replacing && !profileKey(key)) return "Неверный номер профиля";
+    if (!replacing) {
+        // После перезапуска не полагаемся на счётчик. Проверяем также незавершённые замены.
+        static unsigned hint=1;
+        for (unsigned n=0;n<999999;++n) {
+            char candidate[13];
+            snprintf(candidate,sizeof(candidate),"p%06u.json",hint);
+            hint=hint==999999?1:hint+1;
+            const String path=String("/profiles/")+candidate;
+            if (!SD.exists(path.c_str()) && !SD.exists((path+".bak").c_str()) && !SD.exists((path+".tmp").c_str())) {
+                key=candidate;
+                break;
+            }
+        }
+        if (!key.length()) return "Нет свободного номера";
+    }
+    const String path="/profiles/"+key, tmp=path+".tmp", bak=path+".bak";
+    if (replacing && !SD.exists(path.c_str())) return "Выбранный профиль отсутствует";
+    if (SD.exists(tmp.c_str()) || SD.exists(bak.c_str())) return "Проверьте резервные файлы профиля на SD";
+    // Сначала проверяем временный файл побайтно, не открывая старый на запись.
+    File file=SD.open(tmp.c_str(),FILE_WRITE);
+    if (!file) return "Не создан временный профиль";
+    bool ok=file.print(json)==json.length();
+    file.close();
+    File check=SD.open(tmp.c_str());
+    ok=ok && check && check.size()==json.length();
+    uint8_t block[256];
+    for (size_t pos=0;ok && pos<json.length();pos+=sizeof(block)) {
+        const size_t left=json.length()-pos, n=left<sizeof(block)?left:sizeof(block);
+        ok=check.read(block,n)==n && !memcmp(block,json.c_str()+pos,n);
+    }
+    check.close();
+    if (!ok || (replacing && !SD.rename(path.c_str(),bak.c_str()))) {
+        SD.remove(tmp.c_str());
+        return ok?"Не создана резервная копия":"Ошибка записи или сверки профиля";
+    }
+    if (!SD.rename(tmp.c_str(),path.c_str())) {
+        const bool restored=!replacing || SD.rename(bak.c_str(),path.c_str());
+        SD.remove(tmp.c_str());
+        return restored?"Замена отклонена, прежние файлы сохранены":"Восстановите прежний файл из .bak";
+    }
+    if (replacing && !SD.remove(bak.c_str())) return "Профиль обновлён, на SD осталась копия .bak";
+    return "";
+}
+
+// А30. Возврат из функции освобождает файл и SD до журнала, ответа и применения.
+static int readProfileFile(const String& filename, String& content, String& reason) {
+    SDScopeLock lock;
+    if (!lock.locked) {
+        reason = "Карта SD занята или недоступна";
+        return 503;
+    }
+    File file = SD.open(filename.c_str());
+    if (!file || file.isDirectory()) {
+        reason = "Не удалось открыть профиль на SD";
+        return 404;
+    }
+    const size_t size = file.size();
+    uint8_t block[256];
+    // Не доверяем available(): при обрыве граница файла ещё не достигнута.
+    while (content.length() < size) {
+        const size_t left = size - content.length();
+        const size_t chunk = left < sizeof(block) ? left : sizeof(block);
+        if (file.read(block, chunk) != chunk || memchr(block, 0, chunk) ||
+            !content.concat(reinterpret_cast<const char*>(block), chunk)) {
+            reason = "Не удалось полностью прочитать профиль";
+            return 500;
+        }
+    }
+    if (!size || file.size() != size) {
+        reason = "Профиль пуст или размер изменился";
+        return 400;
+    }
+    return 200;
+}
 
 void AppNetwork::handleSaveProfile() {
-    if (!server->hasArg("plain")) {
-        server->send(400, "text/plain", "Bad Request");
-        return;
-    }
-    
-    String body = server->arg("plain");
-    int nameIdx = body.indexOf("\"name\":\"");
-    if (nameIdx < 0) {
-        server->send(400, "text/plain", "Missing name");
-        return;
-    }
-    
-    int nameStart = nameIdx + 8;
-    int nameEnd = body.indexOf("\"", nameStart);
-    if (nameEnd < 0) {
-        server->send(400, "text/plain", "Invalid name");
-        return;
-    }
-    
-    String name = body.substring(nameStart, nameEnd);
+    String error;
+    const String body=server->arg("plain");
+    SettingsJson request(body,error);
+    String name=request.getString("name").value_or(String(""));
     name.trim();
-    if (name.length() == 0) {
-        server->send(400, "text/plain", "Empty name");
+    const auto selected=request.getString("file");
+    const auto confirm=request.getBool("replace");
+    if (error.length() || !profileTitle(name) || (selected && (!profileKey(*selected) || !confirm.value_or(false))) ||
+        (!selected && confirm.value_or(false))) {
+        logger.log("[Profile] Отказ: название или подтверждение");
+        server->send(400,"text/plain; charset=utf-8","Проверьте название (1–30 символов), номер и подтверждение");
         return;
     }
-    
+    String key=selected.value_or(String(""));
     if (!configManager) {
-        server->send(500, "application/json", "{\"error\":\"Config not ready\"}");
+        server->send(503,"text/plain","Config unavailable");
         return;
     }
-
-    // Создаём имя файла
-    String filename = transliterate(name);
-    filename.replace(" ", "_");
-    filename.toLowerCase();
-    filename = "/profiles/" + filename + ".json";
-    
     // Сохраняем текущий конфиг
     // Этап 4 (C2): потокобезопасная копия конфига
     SystemConfig cfg;
@@ -1418,7 +1462,7 @@ void AppNetwork::handleSaveProfile() {
     }
     
     String json = "{";
-    json += "\"name\":\"" + name + "\",";
+    json += "\"name\":\"" + profileEscape(name) + "\",";
     json += "\"emergencyTime\":" + String(cfg.emergencyTime) + ",";
     json += "\"nasebTime\":" + String(cfg.nasebTime) + ",";
     json += "\"reklapTime\":" + String(cfg.reklapTime) + ",";
@@ -1454,101 +1498,66 @@ void AppNetwork::handleSaveProfile() {
     json += "\"speedBodyCorr\":" + String(cfg.speedBodyCorr);
     json += "}";
     
-    // Сохраняем файл
-    SDScopeLock lock;
-    // Этап 5: проверяем, что мьютекс реально захвачен. Без проверки при
-    // занятой SD (запись лога на ядре 1) мы бы открыли файл В ОБХОД мьютекса
-    // и могли повредить SPI-шину.
-    if (!lock.locked) {
-        server->send(503, "text/plain", "SD busy, try again");
+    SettingsJson verified(json,error);
+    if (!error.length() && verified.getString("name").value_or(String(""))==name) error=storeProfile(key,json);
+    else error="Не удалось сформировать профиль";
+    if (error.length()) {
+        logger.log("[Profile] "+error);
+        server->send(503,"text/plain; charset=utf-8",error);
         return;
     }
-    File file = SD.open(filename.c_str(), FILE_WRITE);
-    if (!file) {
-        server->send(500, "text/plain", "Failed to create file");
-        return;
-    }
-    file.print(json);
-    file.close();
-    
-    Serial.println("[Profile] Saved: " + filename);
-    logger.log("[Profile] Saved: " + name);
-    
-    server->send(200, "text/plain", "Profile saved: " + name);
+    logger.log("[Profile] Saved: "+key);
+    server->send(200,"text/plain",key);
 }
 
 void AppNetwork::handleListProfiles() {
-    String json = "{\"profiles\":[";
-    
-    SDScopeLock lock;
-    if (!lock.locked) {
-        server->send(503, "application/json", "{\"error\":\"SD busy\"}");
+    const int page=server->arg("page").toInt();
+    if (page<0 || page>19999) {
+        server->send(400,"text/plain","Invalid page");
         return;
     }
-    
-    File profilesDir = SD.open("/profiles");
-    if (!profilesDir || !profilesDir.isDirectory()) {
-        json += "]}";
-        server->send(200, "application/json", json);
-        return;
-    }
-    
-    // Лимиты (Причина №5):
-    // MAX_PROFILES — защита от «мусорных» директорий с сотнями файлов.
-    // 50 профилей — более чем достаточно для ректификации.
-    const int MAX_PROFILES = 50;
-    // MAX_FILE_READ — имя профиля ("name":"...") всегда в начале файла.
-    // Читаем максимум 2 КБ — достаточно для поиска "name", не читаем весь файл.
-    const int MAX_FILE_READ = 2048;
-    // Буфер для чтения файла кусками вместо посимвольного += (антифрагментация)
-    char buf[256];
-    
-    bool first = true;
-    int count = 0;
-    File file = profilesDir.openNextFile();
-    while (file && count < MAX_PROFILES) {
-        if (!file.isDirectory() && String(file.name()).endsWith(".json")) {
-            count++;
-            // Читаем имя профиля из файла
-            String filename = String(file.name());
-            
-            // Fallback-имя: имя файла без .json
-            String name = filename.substring(0, filename.length() - 5);
-            
-            // Буферное чтение файла (до MAX_FILE_READ байт)
-            // Вместо content += (char)file.read() — тысячи реаллокаций String
-            String content = "";
-            content.reserve(MAX_FILE_READ);  // Резервируем сразу, без фрагментации
-            int totalRead = 0;
-            while (file.available() && totalRead < MAX_FILE_READ) {
-                int toRead = min((int)file.available(), 256);
-                if (totalRead + toRead > MAX_FILE_READ) toRead = MAX_FILE_READ - totalRead;
-                int bytesRead = file.read((uint8_t*)buf, toRead);
-                if (bytesRead <= 0) break;
-                content.concat(buf, bytesRead);
-                totalRead += bytesRead;
-            }
-            
-            // Ищем "name" в прочитанном фрагменте
-            int nameIdx = content.indexOf("\"name\":\"");
-            if (nameIdx >= 0) {
-                int nameStart = nameIdx + 8;
-                int nameEnd = content.indexOf("\"", nameStart);
-                if (nameEnd > nameStart) {
-                    name = content.substring(nameStart, nameEnd);
+    // Берём только имена текущей страницы. Файлы читаем по одному с освобождением SD.
+    std::vector<String> keys;
+    bool more=false;
+    String error;
+    {
+        SDScopeLock lock;
+        if (!lock.locked) error="SD занята";
+        else {
+            File dir=SD.open("/profiles");
+            if (!dir || !dir.isDirectory()) error="Не удалось открыть каталог профилей";
+            else {
+                int skip=page*50;
+                while (File f=dir.openNextFile()) {
+                    String key=f.name();
+                    if (f.isDirectory() || !profileKey(key)) continue;
+                    if (skip>0) { --skip; continue; }
+                    if (keys.size()==50) {more=true; break;}
+                    keys.push_back(key);
                 }
             }
-            
-            if (!first) json += ",";
-            json += "{\"file\":\"" + filename + "\",\"name\":\"" + name + "\"}";
-            first = false;
         }
-        file = profilesDir.openNextFile();
     }
-    
-    profilesDir.close();
-    json += "]}";
-    server->send(200, "application/json", json);
+    String json="{\"profiles\":[";
+    bool first=true;
+    for (const String& key:keys) {
+        String data;
+        if (readProfileFile("/profiles/"+key,data,error)!=200) break;
+        String invalid;
+        SettingsJson parsed(data,invalid);
+        auto name=parsed.getString("name");
+        const String label=invalid.length() || !name || !profileTitle(*name) ? String("Повреждённый профиль") : profileEscape(*name);
+        if (!first) json+=",";
+        first=false;
+        json+="{\"file\":\""+key+"\",\"name\":\""+label+"\"}";
+    }
+    if (error.length()) {
+        logger.log("[Profile] "+error);
+        server->send(503,"text/plain; charset=utf-8",error);
+        return;
+    }
+    json+=more?"],\"more\":true}":"],\"more\":false}";
+    server->send(200,"application/json",json);
 }
 
 // === С45-2 (Этап 6 шаг 6.3): СПИСОК ОТЧЁТОВ о перегонках ===
@@ -1679,57 +1688,25 @@ void AppNetwork::handleApiLogFile() {
 }
 
 void AppNetwork::handleLoadProfile() {
-    if (!server->hasArg("plain")) {
-        server->send(400, "text/plain", "Bad Request");
+    String error;
+    const String body = server->arg("plain");
+    SettingsJson request(body, error);
+    const auto key = request.getString("file");
+    if (!key || error.length() || !profileKey(*key)) {
+        logger.log("[Profile] Отказ: неверное имя файла");
+        server->send(400, "text/plain; charset=utf-8", "Неверное имя файла профиля");
         return;
     }
-    
-    String body = server->arg("plain");
-    int fileIdx = body.indexOf("\"file\":\"");
-    if (fileIdx < 0) {
-        server->send(400, "text/plain", "Missing file");
-        return;
-    }
-    
-    int fileStart = fileIdx + 8;
-    int fileEnd = body.indexOf("\"", fileStart);
-    if (fileEnd < 0) {
-        server->send(400, "text/plain", "Invalid file");
-        return;
-    }
-    
-    String filename = body.substring(fileStart, fileEnd);
-    filename.trim();
-    if (!filename.endsWith(".json")) {
-        filename += ".json";
-    }
-    filename = "/profiles/" + filename;
-    
+    const String filename = "/profiles/" + *key;
     String content;
-    {
-        SDScopeLock lock;
-        // Этап 5: без проверки lock.locked чтение шло бы В ОБХОД мьютекса
-        if (!lock.locked) {
-            server->send(503, "text/plain", "SD busy, try again");
-            return;
-        }
-        File file = SD.open(filename.c_str());
-        if (!file) {
-            server->send(404, "text/plain", "Profile not found");
-            return;
-        }
-
-        while (file.available()) {
-            content += (char)file.read();
-        }
-        file.close();
-    }
-
-    if (!configManager) {
-        server->send(500, "application/json", "{\"error\":\"Config not ready\"}");
+    const int code = readProfileFile(filename, content, error);
+    if (code != 200 || !configManager) {
+        if (code == 200) error = "Настройки недоступны";
+        logger.log(String("[Profile] Отказ: ") + error);
+        server->send(code == 200 ? 503 : code, "text/plain; charset=utf-8", error);
         return;
     }
-    
+
     // А16. Разбор вне блокировки, затем одно применение и одно сохранение.
     const SettingsUpdate changes(content, true);
     String reason;
@@ -1739,7 +1716,8 @@ void AppNetwork::handleLoadProfile() {
             server->send(changes.error.length() ? 400 : 409, "text/plain; charset=utf-8", reason);
             return;
         }
-        server->send(503, "text/plain", "Config busy or write failed");
+        logger.log("[Profile] Отказ: настройки заняты или запись не удалась");
+        server->send(503, "text/plain; charset=utf-8", "Настройки заняты или запись не удалась");
         return;
     }
     Serial.println("[Profile] Loaded: " + filename);

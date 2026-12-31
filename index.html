@@ -2404,7 +2404,7 @@
             const busy = [1,2,7].includes(data.webCalibStatus) || data.sensorSearch === true;
             // Список остаётся доступен, применение разрешено только в покое.
             currentData.profileIdle = idle;
-            for (const btn of document.querySelectorAll('#profile-list button')) {
+            for (const btn of document.querySelectorAll('#profile-list button.profile-load')) {
                 btn.disabled = !idle;
                 btn.title = idle ? '' : 'Загрузка после завершения процесса';
             }
@@ -2458,54 +2458,58 @@
             document.getElementById('save-profile-panel').style.display = 'none';
         }
 
-        async function saveProfile() {
-            const name = document.getElementById('profile-name-input').value.trim();
-            if (!name) { alert('Введите имя профиля'); return; }
-    
+        async function saveProfile(selected = null) {
+            const name = selected ? selected.name : document.getElementById('profile-name-input').value.trim();
+            if (!name || name.length > 30) return alert('Введите название от 1 до 30 символов');
+            const body = {name};
+            if (selected) {
+                if (!confirm('Заменить настройки профиля №' + selected.file.slice(1,7) + ' «' + name + '» текущими?')) return;
+                body.file = selected.file;
+                body.replace = true;
+            }
             try {
-                const resp = await fetch('/api/saveprofile', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name: name })
-                });
-                if (resp.ok) {
-                    closeSaveProfilePanel();
-                    alert('Профиль "' + name + '" сохранён');
-                } else { alert('Ошибка сохранения'); }
-            } catch(e) { alert('Ошибка: ' + e); }
+                const resp = await fetch('/api/saveprofile', {method:'POST',
+                    headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+                const result = await resp.text();
+                if (!resp.ok) return alert(result);
+                if (selected) closeLoadProfilePanel(); else closeSaveProfilePanel();
+                alert('Сохранён профиль №' + result.slice(1,7) + ' «' + name + '»');
+            } catch(e) { alert('Не получен результат сохранения. Проверьте список профилей.'); }
         }
 
-        function showLoadProfilePanel() {
-            const listEl   = document.getElementById('profile-list');
-            const emptyEl  = document.getElementById('profile-list-empty');
-            listEl.innerHTML = '<p class="text-gray-400 text-sm text-center">Загрузка...</p>';
-            document.getElementById('load-profile-panel').style.display = 'flex';
-            
+        async function showLoadProfilePanel(page = 0) {
+            const list = document.getElementById('profile-list');
+            document.getElementById('profile-list-empty').style.display='none';
+            document.getElementById('load-profile-panel').style.display='flex';
+            list.textContent='Загрузка…';
             try {
-                fetch('/api/listprofiles')
-                    .then(r => r.json())
-                    .then(data => {
-                        listEl.innerHTML = '';
-                        const profiles = data.profiles || [];
-                        if (profiles.length === 0) { emptyEl.classList.remove('hidden'); } 
-                        else {
-                            emptyEl.classList.add('hidden');
-                            profiles.forEach(p => {
-                                const btn = document.createElement('button');
-                                btn.className = 'w-full bg-gray-700 hover:bg-gray-600 text-white py-2 px-3 rounded-lg text-sm text-left';
-                                btn.textContent = p.name;
-                                btn.disabled = !currentData.profileIdle; btn.title = btn.disabled ? 'Загрузка после завершения процесса' : ''; btn.onclick = () => loadProfile(p.file, p.name);
-                                listEl.appendChild(btn);
-                            });
-                        }
-                    })
-                    .catch((e) => {
-                        console.error('[Web] List profiles error:', e);
-                        listEl.innerHTML = '<p class="text-red-400 text-sm text-center">Ошибка загрузки списка</p>';
-                    });
-            } catch(e) {
-                listEl.innerHTML = '<p class="text-red-400 text-sm text-center">Ошибка загрузки списка</p>';
-            }
+                const resp = await fetch('/api/listprofiles?page='+page);
+                if (!resp.ok) throw new Error(await resp.text());
+                const data = await resp.json();
+                list.textContent = data.profiles.length ? 'Страница '+(page+1) : 'Нет профилей';
+                list.scrollTop=0;
+                const button=(row,text,action)=>{
+                    const b=document.createElement('button');
+                    b.style.cssText='padding:8px;margin:3px;background:#24364b;color:white;border-radius:6px;overflow-wrap:anywhere';
+                    b.textContent=text;
+                    b.onclick=action;
+                    row.appendChild(b);
+                    return b;
+                };
+                if(page) button(list,'Назад',()=>showLoadProfilePanel(page-1));
+                if(data.more) button(list,'Далее',()=>showLoadProfilePanel(page+1));
+                for(const p of data.profiles) {
+                    const row=document.createElement('div');
+                    row.style.display='flex';
+                    const label='№'+p.file.slice(1,7)+' · '+p.name;
+                    const load=button(row,label,()=>loadProfile(p.file,label));
+                    load.style.flex='1';
+                    load.className='profile-load';
+                    load.disabled=!currentData.profileIdle;
+                    button(row,'Обновить',()=>saveProfile(p));
+                    list.appendChild(row);
+                }
+            } catch(e) { list.textContent='Список недоступен. '+e.message; }
         }
 
         function closeLoadProfilePanel() {

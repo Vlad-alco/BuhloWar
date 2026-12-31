@@ -3966,7 +3966,7 @@
             const busy = [1,2,7].includes(data.webCalibStatus) || data.sensorSearch === true;
             // Список остаётся доступен, применение разрешено только в покое.
             currentData.profileIdle = idle;
-            for (const btn of document.querySelectorAll('#profile-list button')) {
+            for (const btn of document.querySelectorAll('#profile-list button.profile-load')) {
                 btn.disabled = !idle;
                 btn.title = idle ? '' : 'Загрузка после завершения процесса';
             }
@@ -4162,25 +4162,60 @@
         function showSaveProfilePanel(){document.getElementById('profile-name-input').value='';document.getElementById('save-profile-panel').style.display='flex';}
         function closeSaveProfilePanel(){document.getElementById('save-profile-panel').style.display='none';}
 
-        async function saveProfile(){
-            const name=document.getElementById('profile-name-input').value.trim();
-            if(!name){alert('Введите имя профиля');return;}
-            try{const resp=await fetch('/api/saveprofile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:name})});
-                if(resp.ok){closeSaveProfilePanel();alert('Профиль "'+name+'" сохранён');}else{alert('Ошибка сохранения');}
-            }catch(e){alert('Ошибка: '+e);}
+        async function saveProfile(selected = null) {
+            const name = selected ? selected.name : document.getElementById('profile-name-input').value.trim();
+            if (!name || name.length > 30) return alert('Введите название от 1 до 30 символов');
+            const body = {name};
+            if (selected) {
+                if (!confirm('Заменить настройки профиля №' + selected.file.slice(1,7) + ' «' + name + '» текущими?')) return;
+                body.file = selected.file;
+                body.replace = true;
+            }
+            try {
+                const resp = await fetch('/api/saveprofile', {method:'POST',
+                    headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+                const result = await resp.text();
+                if (!resp.ok) return alert(result);
+                if (selected) closeLoadProfilePanel(); else closeSaveProfilePanel();
+                alert('Сохранён профиль №' + result.slice(1,7) + ' «' + name + '»');
+            } catch(e) { alert('Не получен результат сохранения. Проверьте список профилей.'); }
         }
 
-        function showLoadProfilePanel(){
-            const listEl=document.getElementById('profile-list');const emptyEl=document.getElementById('profile-list-empty');
-            listEl.innerHTML='<p style="color:#8a95a8;font-size:11px;text-align:center;">Загрузка...</p>';
+        async function showLoadProfilePanel(page = 0) {
+            const list = document.getElementById('profile-list');
+            document.getElementById('profile-list-empty').style.display='none';
             document.getElementById('load-profile-panel').style.display='flex';
-            try{fetch('/api/listprofiles').then(r=>r.json()).then(data=>{listEl.innerHTML='';const profiles=data.profiles||[];
-                if(profiles.length===0){emptyEl.style.display='';}else{emptyEl.style.display='none';
-                    profiles.forEach(p=>{const btn=document.createElement('button');btn.style.cssText='width:100%;padding:8px;border-radius:4px;font-size:11px;cursor:pointer;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:#8a95a8;text-align:left;font-family:inherit;margin-bottom:4px;';
-                    btn.textContent=p.name;btn.disabled = !currentData.profileIdle; btn.title = btn.disabled ? 'Загрузка после завершения процесса' : ''; btn.onclick=()=>loadProfile(p.file,p.name);listEl.appendChild(btn);});
-                }}).catch(()=>{listEl.innerHTML='<p style="color:var(--neon-red);font-size:11px;text-align:center;">Ошибка загрузки списка</p>';});
-            }catch(e){listEl.innerHTML='<p style="color:var(--neon-red);font-size:11px;text-align:center;">Ошибка загрузки списка</p>';}
+            list.textContent='Загрузка…';
+            try {
+                const resp = await fetch('/api/listprofiles?page='+page);
+                if (!resp.ok) throw new Error(await resp.text());
+                const data = await resp.json();
+                list.textContent = data.profiles.length ? 'Страница '+(page+1) : 'Нет профилей';
+                list.scrollTop=0;
+                const button=(row,text,action)=>{
+                    const b=document.createElement('button');
+                    b.style.cssText='padding:8px;margin:3px;background:#24364b;color:white;border-radius:6px;overflow-wrap:anywhere';
+                    b.textContent=text;
+                    b.onclick=action;
+                    row.appendChild(b);
+                    return b;
+                };
+                if(page) button(list,'Назад',()=>showLoadProfilePanel(page-1));
+                if(data.more) button(list,'Далее',()=>showLoadProfilePanel(page+1));
+                for(const p of data.profiles) {
+                    const row=document.createElement('div');
+                    row.style.display='flex';
+                    const label='№'+p.file.slice(1,7)+' · '+p.name;
+                    const load=button(row,label,()=>loadProfile(p.file,label));
+                    load.style.flex='1';
+                    load.className='profile-load';
+                    load.disabled=!currentData.profileIdle;
+                    button(row,'Обновить',()=>saveProfile(p));
+                    list.appendChild(row);
+                }
+            } catch(e) { list.textContent='Список недоступен. '+e.message; }
         }
+
         function closeLoadProfilePanel(){document.getElementById('load-profile-panel').style.display='none';}
 
         async function loadProfile(fileKey,name){

@@ -59,6 +59,9 @@ struct String : string {
         auto i = find(item, start);
         return i == npos ? -1 : int(i);
     }
+    bool endsWith(const string& s) const {return size()>=s.size() && substr(size()-s.size())==s;}
+    int toInt() const {return atoi(c_str());}
+    bool concat(const char* p,size_t n){append(p,n);return true;}
     void trim() {
         erase(0, find_first_not_of(" \t\r\n"));
         erase(find_last_not_of(" \t\r\n") + 1);

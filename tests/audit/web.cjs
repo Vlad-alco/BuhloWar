@@ -77,6 +77,40 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if (process.argv[2] === 'profiles') {
+        vm.runInContext(source(html,'saveProfile')+'\n'+source(html,'showLoadProfilePanel'),ctx);
+        const make=()=>({children:[],style:{},appendChild(b){this.children.push(b);}});
+        ctx.document.createElement=make;
+        for(const id of ['profile-list','load-profile-panel','profile-list-empty','profile-name-input']) nodes[id]=make();
+        ctx.currentData.profileIdle=true;
+        const name='Яблоко 1';
+        nodes['profile-name-input'].value=name;
+        const calls=[];
+        ctx.alert=ctx.closeSaveProfilePanel=ctx.closeLoadProfilePanel=noop;
+        ctx.fetch=async (url,opts)=>{
+            if(opts) calls.push(JSON.parse(opts.body));
+            const page=url.endsWith('=1');
+            const profiles=[{name,file:page?'p000051.json':'p000001.json'}];
+            return {ok:true,text:async()=>'p000052.json',json:async()=>({profiles,more:!page})};
+        };
+        await ctx.saveProfile();
+        assert.deepEqual(calls,[{name}]);
+        await ctx.showLoadProfilePanel();
+        const list=nodes['profile-list'];
+        assert.equal(list.children[0].textContent,'Далее');
+        await list.children[0].onclick();
+        const [load,update]=list.children.at(-1).children;
+        assert.match(load.textContent,/000051.*Яблоко 1/);
+        ctx.loadProfile=file=>assert.equal(file,'p000051.json');
+        load.onclick();
+        ctx.confirm=()=>false;
+        await update.onclick();
+        assert.equal(calls.length,1);
+        ctx.confirm=()=>true;
+        await update.onclick();
+        assert.deepEqual(calls[1],{name,file:'p000051.json',replace:true});
+        return 'ok';
+    }
     if (process.argv[2] === 'initial') {
         vm.runInContext(source(html,'reviewInitialSettings'),ctx);
         const initial={razgonTemp:30,bodyValveNC:false,bakStopTemp:40,valveuse:true};
