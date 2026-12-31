@@ -83,7 +83,7 @@ private:
     if (!ram) return;
     SystemConfig& cfg = config->getConfig();
     switch(itemIndex) {
-      case 0: cfg.tsaLimit = value; break;
+      case 0: cfg.tsaLimit = SettingRanges::tsaLimit.bounded(value); break;
       case 1: cfg.razgonTemp = SettingRanges::razgon.bounded(value); break;
       case 2: cfg.cycleLim = SettingRanges::cycle.bounded(value); break;
       case 5: cfg.heaterType = value; break;
@@ -186,6 +186,7 @@ public:
       } else {
         tempEditValue += (int)item.step;
         // А17. Учитываем и старые значения за пределами диапазона.
+        if (selectedItem == 0) tempEditValue = SettingRanges::tsaLimit.bounded(tempEditValue);
         if (selectedItem == 2) tempEditValue = SettingRanges::cycle.bounded(tempEditValue);
         if (tempEditValue > (int)item.maxVal) tempEditValue = (int)item.maxVal;
         // А17. Первое нажатие возвращает старую уставку в допустимые границы.
@@ -214,6 +215,7 @@ public:
       } else {
         tempEditValue -= (int)item.step;
         // А17. Учитываем и старые значения за пределами диапазона.
+        if (selectedItem == 0) tempEditValue = SettingRanges::tsaLimit.bounded(tempEditValue);
         if (selectedItem == 2) tempEditValue = SettingRanges::cycle.bounded(tempEditValue);
         if (tempEditValue < (int)item.minVal) tempEditValue = (int)item.minVal;
         // А17. Первое нажатие возвращает старую уставку в допустимые границы.

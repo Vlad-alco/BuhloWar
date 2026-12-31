@@ -142,7 +142,7 @@ struct SettingsUpdate {
     if (emergencyTime) cfg.emergencyTime = SettingRanges::vreac.bounded(*emergencyTime);
     if (nasebTime) cfg.nasebTime = SettingRanges::stabilization.bounded(*nasebTime);
     if (reklapTime) cfg.reklapTime = SettingRanges::stabilization.bounded(*reklapTime);
-    if (boxMaxTemp) cfg.boxMaxTemp = *boxMaxTemp;
+    if (boxMaxTemp) cfg.boxMaxTemp = SettingRanges::boxLimit.bounded(*boxMaxTemp);
     if (power) cfg.power = SettingRanges::power.bounded(*power);
     if (asVolume) cfg.asVolume = SettingRanges::asVolume.bounded(*asVolume);
     if (headsManualMl) cfg.headsManualMl = limit(*headsManualMl, 0, 3000);
@@ -155,7 +155,7 @@ struct SettingsUpdate {
     if (mixerEnabled) cfg.mixerEnabled = *mixerEnabled;
     if (mixerOnTime) cfg.mixerOnTime = SettingRanges::mixerOn.bounded(*mixerOnTime);
     if (mixerOffTime) cfg.mixerOffTime = SettingRanges::mixerOff.bounded(*mixerOffTime);
-    if (tsaLimit) cfg.tsaLimit = *tsaLimit;
+    if (tsaLimit) cfg.tsaLimit = SettingRanges::tsaLimit.bounded(*tsaLimit);
     if (cycleLim) cfg.cycleLim = SettingRanges::cycle.bounded(*cycleLim);
     // А17. Проверяем одиночную правку по действующему соседнему порогу.
     // Два переданных поля рассматриваем вместе, без зависимости от порядка в JSON.

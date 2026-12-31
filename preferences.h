@@ -56,6 +56,9 @@ namespace SettingRanges {
   // А17. У двух независимых поправок одинаковы пределы, шаг и начальное значение.
   constexpr Integer speedCorr{10, 200, 1, 100};
   // А17. Время в минутах. Первая и повторная стабилизация задаются независимо.
+  // Пороги предупреждения BOX и аварии TSA в градусах Цельсия.
+  constexpr Integer boxLimit{50, 70, 1, 60};
+  constexpr Integer tsaLimit{40, 55, 1, 40};
   constexpr Integer wifiCheck{1, 5, 1, 5};  // Проверка подключения к роутеру, минуты
   constexpr Integer vreac{1, 10, 1, 3};
   constexpr Integer stabilization{1, 30, 1, 10};
@@ -164,7 +167,7 @@ struct SystemConfig {
   // 0 = авто — считать от АС как раньше (ST: АС*headsShareStd; KSS: доли KSS).
   // Используется ТОЛЬКО в методе ST (startStandardGolovy / updateRectWebInfo).
   int headsManualMl = 0;
-  int tsaLimit = 40;
+  int tsaLimit = SettingRanges::tsaLimit.initial;
   float histeresis = 0.24f;
   float correlation = 1.13f;
   float delta = 0.06f;
@@ -198,7 +201,7 @@ struct SystemConfig {
   int emergencyTime = SettingRanges::vreac.initial;  // VREAC
   int nasebTime = SettingRanges::stabilization.initial;
   int reklapTime = SettingRanges::stabilization.initial;
-  int boxMaxTemp = 60;
+  int boxMaxTemp = SettingRanges::boxLimit.initial;
   
   // --- НОВЫЕ ПЕРЕМЕННЫЕ ---
   int chekwifi = SettingRanges::wifiCheck.initial;             // Интервал проверки WiFi (мин)

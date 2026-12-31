@@ -2267,6 +2267,9 @@
             // А17. Ограничиваем только редактируемое поле перед показом и сохранением.
             // А17. Пределы минут действуют только для выбранного таймера.
             // А17. Глобальный интервал Wi-Fi сохраняется кнопкой формы.
+            // Ограничиваем только редактируемый порог, тревогу определяет ESP32.
+            if (key === 'boxMaxTemp') cfg[key] = Math.max(50, Math.min(70, cfg[key]));
+            if (key === 'tsaLimit') cfg[key] = Math.max(40, Math.min(55, cfg[key]));
             if (key === 'chekwifi') cfg[key] = Math.max(1, Math.min(5, cfg[key]));
             if (key === 'emergencyTime') cfg[key] = Math.max(1, Math.min(10, cfg[key]));
             if (key === 'nasebTime' || key === 'reklapTime') cfg[key] = Math.max(1, Math.min(30, cfg[key]));

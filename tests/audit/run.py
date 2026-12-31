@@ -276,6 +276,8 @@ CASES = [
     ("A08", "noRise", ONCE, "0/9/9", None),
     ("A08", "badScan", ONCE, "0/9/9", None),
     ("A08", "webSave", ONCE, "1/9/9", None),
+    *[("A17", "safety." + mode, BOTH, "1", None)
+      for mode in ("lowLimits", "midLimits", "highLimits")],
     *[("A09", "safety." + mode, BOTH, "1", None)
       for mode in ("boxFirst", "tsaFirst", "same", "boxClears", "short",
                    "boxLoss", "tsaLoss", "bothLoss", "stop", "deadline")],
@@ -697,7 +699,21 @@ def range_checks(tmp, exe):
     for field, initial in (("emergencyTime", 3), ("nasebTime", 10), ("reklapTime", 10)):
         yield "A17", "empty." + field, read("blankMinutes", {}, field), [initial] * 2, None
     stabilization = [(-1, 1), (1, 2), (-10, 9), (10, 11), (29, 30), (30, 30), (-32, 30)]
+    for field, initial in (("boxMaxTemp", 60), ("tsaLimit", 40)):
+        yield "A17", "blank." + field, read("blankLimits", {}, field), [initial] * 2, None
+    for mode in ("settings", "profile"):
+        for key, inputs in (("boxMaxTemp", [(0,50),(49,50),(50,50),(60,60),(70,70),(71,70)]),
+                            ("tsaLimit", [(0,40),(39,40),(40,40),(45,45),(55,55),(56,55)])):
+            for value, expected in inputs + [(None, None)]:
+                payload = {} if value is None else {key: value}
+                for field, old in (("boxMaxTemp", 71), ("tsaLimit", 56)):
+                    target = expected if field in payload else old
+                    yield "A17", f"{mode}.{key}.{value}.{field}", read(mode, payload, field), [target] * 2, None
+        for field, target in (("boxMaxTemp", 50), ("tsaLimit", 55)):
+            yield "A17", f"{mode}.limits.{field}", read(mode, {"boxMaxTemp":49,"tsaLimit":56}, field), [target]*2, None
     menu_cases = {
+        "boxLimit": ("boxMaxTemp", [(-50,50),(50,51),(-60,59),(60,61),(70,70),(-71,70)]),
+        "tsaLimit": ("tsaLimit", [(-40,40),(40,41),(-45,44),(45,46),(55,55),(-56,55)]),
         "wifi": ("chekwifi", [(-1, 1), (1, 2), (-3, 2), (3, 4), (5, 5), (-7, 5)]),
         "vreac": ("emergencyTime", [(-1, 1), (1, 2), (-3, 2), (3, 4), (9, 10), (10, 10), (-12, 10)]),
         "naseb": ("nasebTime", stabilization),

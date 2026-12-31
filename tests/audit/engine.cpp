@@ -852,6 +852,9 @@ static void rangeProbe(const string& mode, const char* payload) {
         cfg.mixerOffTime = 87;
         cfg.mixerOnTime = 82;
         // Пропуск поля отличаем от значения для пустой памяти.
+        // Старые значения за пределами диапазона не трогаем при пропуске поля.
+        cfg.boxMaxTemp = 71;
+        cfg.tsaLimit = 56;
         cfg.emergencyTime = 7;
         cfg.nasebTime = 12;
         cfg.reklapTime = 23;
@@ -871,6 +874,28 @@ static void rangeProbe(const string& mode, const char* payload) {
             assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
         }
         profileRequest(&http, payload);
+    } else if (mode == "boxLimit" || mode == "tsaLimit") {
+        const int start = std::stoi(payload);
+        const int step = start < 0 ? -1 : 1;
+        if (mode == "boxLimit") {
+            cfg.boxMaxTemp = std::abs(start);
+            configManager.saveConfig();
+            AppState state = STATE_SETTINGS_MENU;
+            SettingsMenu menu(&lcd, &configManager, &state);
+            editItem(menu, 3, step, false);
+        } else {
+            cfg.tsaLimit = std::abs(start);
+            configManager.saveConfig();
+            RectSetupMenu rect(&lcd, &configManager);
+            editItem(rect, 0, step, false);
+        }
+    } else if (mode == "blankLimits") {
+        assert(cfg.boxMaxTemp == 60 && cfg.tsaLimit == 40);
+        for (int address : {ADDR_BOX_MAX_TEMP, ADDR_TSA_LIMIT})
+            for (int i = 0; i < 4; ++i) EEPROM.write(address + i, 0xFF);
+        assert(EEPROM.commit());
+        cfg.boxMaxTemp = cfg.tsaLimit = 7;
+        configManager.loadConfig();
     } else if (mode == "wifi") {
         const int start = std::stoi(payload);
         cfg.chekwifi = std::abs(start);
@@ -3577,7 +3602,29 @@ int main(int argc, char** argv) {
         };
         auto hot = [&] { data.tsa.value = cfg.tsaLimit + 1; step(); expect(tsa); };
         auto setBox = [&](float t) { data.boxTemp = t; step(); };
-        if (mode == "stop" || mode == "deadline" || mode == "finish" || mode == "next") {
+        // Обе границы, обычные значения и возврат звука BOX после TSA.
+        if (mode == "lowLimits" || mode == "midLimits" || mode == "highLimits") {
+            cfg.boxMaxTemp = mode == "lowLimits" ? 50 : mode == "highLimits" ? 70 : 60;
+            cfg.tsaLimit = mode == "lowLimits" ? 40 : mode == "highLimits" ? 55 : 45;
+            const auto stage = engine.currentStage;
+            for (float offset : {-0.1f, 0.0f}) {
+                data.tsa.value = cfg.tsaLimit + offset;
+                setBox(cfg.boxMaxTemp + offset);
+                expect(AlarmType::NONE);
+            }
+            setBox(cfg.boxMaxTemp + 0.1f);
+            expect(box);
+            data.tsa.value = cfg.tsaLimit + 0.1f;
+            step();
+            expect(tsa);
+            assert(engine.alarmBOX_Active && state.alarmTimerSec == 180);
+            data.tsa.value = cfg.tsaLimit;
+            step();
+            expect(box);
+            setBox(cfg.boxMaxTemp);
+            expect(AlarmType::NONE);
+            assert(engine.currentStage == stage);
+        } else if (mode == "stop" || mode == "deadline" || mode == "finish" || mode == "next") {
             if (mode == "finish" || mode == "next") engine.changeStage(Stage::VALVE_CAL);
             data.boxTemp = 70;
             data.tsa.value = 95;
