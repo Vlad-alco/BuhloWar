@@ -9,7 +9,8 @@
 | [SKILL.md](buhlowar-audit/SKILL.md) | Порядок работы с локальной копией, аудитом и публикацией |
 | [agents/openai.yaml](buhlowar-audit/agents/openai.yaml) | Название, описание и параметры запуска |
 | [assets/icon.svg](buhlowar-audit/assets/icon.svg) | Значок, указанный в настройках |
-| [scripts/audit.py](buhlowar-audit/scripts/audit.py) | Выборка одного пункта и проверка изменений трёх документов аудита |
+| [scripts/audit.py](buhlowar-audit/scripts/audit.py) | Свежая точка перехода, оглавление пункта, полная выборка точных якорей и проверка трёх документов аудита |
+| [scripts/test_audit_context.py](buhlowar-audit/scripts/test_audit_context.py) | Проверки выборки: последняя точка, полные аргументы, поиск поздних решений и отказ при неоднозначности |
 | [scripts/import_commit.py](buhlowar-audit/scripts/import_commit.py) | Восстановление исходного объекта коммита по его метаданным и проверенному дереву |
 
 [Испытательный стенд](../tests/audit/README.md) хранится отдельно. Файлы прошивки, журнал обсуждений и рабочие данные в навык не входят.
