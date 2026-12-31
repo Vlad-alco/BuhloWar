@@ -826,13 +826,13 @@ void AppNetwork::handleApiStatus() {
     // === Референтные значения ===
     json += "\"rtsarM\":" + String(frame.referenceTemp, 2) + ",";
     json += "\"adPressM\":" + String(frame.referencePressure, 1) + ",";
+    json += "\"pressureCorrection\":" + String(status.pressureCorrection, 4) + ",";
     
     // === Общий объём голов ===
     // Сессия 14: в ST при заданном ручном объёме показываем его (иначе шапка
     // «ГОЛОВЫ X/Y» показывает 10% АС, а реальная цель — ручная)
-    float headsTotalTarget = cfg.headsTypeKSS ? (cfg.asVolume * 0.20f)
-                                              : (cfg.headsManualMl > 0 ? (float)cfg.headsManualMl : (cfg.asVolume * 0.10f));
-    json += "\"headsTotalTarget\":" + String((int)headsTotalTarget) + ",";
+    const float headsTotalTarget = cfg.headsTargetMl();
+    json += "\"headsTotalTarget\":" + String((int)roundf(headsTotalTarget)) + ",";
 
     // --- Настройки ---
     json += "\"power\":" + String(cfg.power) + ",";
@@ -894,8 +894,7 @@ String AppNetwork::buildTelemetryJson() {
     const SensorData& sensors = frame.sensors;
     const SystemConfig& cfg = frame.config;
 
-    float headsTotalTarget = cfg.headsTypeKSS ? (cfg.asVolume * 0.20f)
-                                              : (cfg.headsManualMl > 0 ? (float)cfg.headsManualMl : (cfg.asVolume * 0.10f));
+    const float headsTotalTarget = cfg.headsTargetMl();
 
     String json = "{";
     appendRunDiagnostics(json);
@@ -932,13 +931,14 @@ String AppNetwork::buildTelemetryJson() {
     json += "\"headsVolDone\":" + (frame.rectVolumes ? String(status.headsVolDone, 0) : String("null")) + ",";
     json += "\"headsVolSub\":" + (frame.rectVolumes ? String(status.headsVolSub, 1) : String("null")) + ",";
     json += "\"headsVolTarget\":" + String(status.headsVolTarget) + ",";
-    json += "\"headsTotalTarget\":" + String((int)headsTotalTarget) + ",";
+    json += "\"headsTotalTarget\":" + String((int)roundf(headsTotalTarget)) + ",";
     json += "\"heaterOn\":" + String(frame.heat ? "true" : "false") + ",";
     json += "\"mixerOn\":" + String(frame.mixer ? "true" : "false") + ",";
     json += "\"waterValveOpen\":" + String(frame.water ? "true" : "false") + ",";
 
     json += "\"rtsarM\":" + String(frame.referenceTemp, 2) + ",";
     json += "\"adPressM\":" + String(frame.referencePressure, 1) + ",";
+    json += "\"pressureCorrection\":" + String(status.pressureCorrection, 4) + ",";
     json += "\"useHeadValve\":" + String(cfg.useHeadValve ? "true" : "false") + ",";
     json += "\"bodyValveNC\":" + String(cfg.bodyValveNC ? "true" : "false") + ",";
     json += "\"headsTypeKSS\":" + String(cfg.headsTypeKSS ? "true" : "false") + ",";
@@ -1260,7 +1260,7 @@ String AppNetwork::buildCfgJson(const SystemConfig& cfg) {
     json += "\"shporaCorr\":" + String(cfg.shporaCorr, 2) + ",";
     json += "\"shporaStabMs\":" + String(cfg.shporaStabMs) + ",";
     json += "\"minBodySpeed\":" + String(cfg.minBodySpeed) + ",";
-    json += "\"headsShareStd\":" + String(cfg.headsShareStd, 2) + ",";
+    json += "\"headsShareStd\":" + String(cfg.headsShareStd, 5) + ",";
     json += "\"headsShareKssSpit\":" + String(cfg.headsShareKssSpit, 2) + ",";
     json += "\"headsShareKssStd\":" + String(cfg.headsShareKssStd, 2) + ",";
     json += "\"headsShareKssAkatelo\":" + String(cfg.headsShareKssAkatelo, 2) + ",";

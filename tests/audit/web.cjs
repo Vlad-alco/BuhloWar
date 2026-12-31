@@ -626,7 +626,12 @@ function engineeringProbe(html) {
         ['shporaCorr',0.01,1,[-1.05,1.50,-1.13,1.13]],
         ['shporaStabMs',10,1000,[-10,300,-60,60]],
         ['speedGolovyBase',5,1,[-10,200,-50,50]], ['speedTeloBase',25,1,[-100,2000,-500,500]],
-        ['distHeadsSpeed',5,1,[-10,200,-50,50]], ['minBodySpeed',50,1,[-100,800,-300,300]]
+        ['distHeadsSpeed',5,1,[-10,200,-50,50]], ['minBodySpeed',50,1,[-100,800,-300,300]],
+        ['headsShareStd',1,0.01,[-5, 20, -10, 10]],
+        ['headsShareKssSpit',1,0.01,[-1, 10, -2, 2]],
+        ['headsShareKssStd',1,0.01,[-1, 10, -3, 3]],
+        ['headsShareKssAkatelo',1,0.01,[-5, 30, -15, 15]],
+        ['pressureCoeff',0.001,1.0,[-0.02, 0.04, -0.028, 0.028]],
     ]) for (const value of cases) {
         const node = {};
         const ctx = {currentData:{cfg:{eng:{[field]:Math.abs(value)*unit}}},cloudMode:false,
@@ -637,7 +642,7 @@ function engineeringProbe(html) {
                 rows.push([field, Number(node.textContent), JSON.parse(req.body)]);
                 return new Promise(() => {});
             }};
-        const action = "adjEng('" + field + "'," + (value < 0 ? -step : step) + ")";
+        const action = "adjEng('" + field + "'," + (value < 0 ? -step : step) + (unit === 0.01 ? ",-100" : "") + ")";
         assert.equal(html.split('onclick="' + action + '"').length, 2);
         vm.runInNewContext(script + '\nopenEngMenu();' + action + ';saveEngMenu();',ctx,{timeout:1000});
     }
@@ -738,7 +743,20 @@ function rangeProbe(file) {
         assert.equal(Number(second.textContent), Math.round(5.6*percent));
     }
     verifyBody(100);
+    for (const pct of [5,10,12,20]) {
+        const node = {};
+        const ctx = {currentData:{cfg:{eng:{headsShareStd:pct/100}}},pendingCfg:null,
+            document:{getElementById:id => id === 'heads-share' ? node : null},updateCloudModeUI(){}};
+        vm.runInNewContext(functions.join('\n')+'\nupdateConfigDisplay()',ctx,{timeout:1000});
+        assert.equal(Number(node.textContent),pct);
+    }
+    if (file !== 'index.html') {
+        const expr = one(html,/const pressCorr=currentData\.pressureCorrection [^\n]+/g);
+        for (const pressureCorrection of [0,.2,.28,.4])
+            assert.equal(vm.runInNewContext(expr+'pressCorr',{currentData:{pressureCorrection}}),pressureCorrection);
+    }
     for (const [group, key, cases, step] of [
+        ['manual','headsManualMl',[0,3000,-321,321],50],
         ['boxLimit','boxMaxTemp',[-50,50,-60,60,70,-71],1],
         ['tsaLimit','tsaLimit',[-40,40,-45,45,55,-56],1],
         ['wifi','chekwifi',[-1,1,-3,3,5,-7],1],
@@ -777,9 +795,9 @@ function rangeProbe(file) {
             // Поправки и время открытия передаются сразу на обеих страницах.
             const correction = group === 'headCorr' || group === 'bodyCorr';
             const minutes = ['vreac','naseb','vklap','wifi','boxLimit'].includes(group);
-            const auto = correction || key === 'minOpenTime' || ((minutes || step === 100) && file !== 'index.html');
+            const auto = group === 'manual' || correction || key === 'minOpenTime' || ((minutes || step === 100) && file !== 'index.html');
             if (auto) vm.runInContext(source(html, 'autoSaveSetting'), ctx, {timeout:1000});
-            const sign = (step === 5 ? start < 10 : input < 0) ? '-' : '';
+            const sign = (step === 5 ? start < 10 : input <= 0) ? '-' : '';
             // Для общей температуры выбираем строку нужного меню и сверяем оба индикатора.
             const id = 'cfg-' + key + (group === 'rectHeat' ? '_rect' : '');
             const markup = step === 1 && !correction ? html.split('\n').filter(line => line.includes('id="' + id + '"')).join('\n') : html;

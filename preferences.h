@@ -181,6 +181,13 @@ struct SystemConfig {
   // 0 = авто — считать от АС как раньше (ST: АС*headsShareStd; KSS: доли KSS).
   // Используется ТОЛЬКО в методе ST (startStandardGolovy / updateRectWebInfo).
   int headsManualMl = 0;
+
+  // Оба канала статуса используют те же цели, что и подэтапы отбора.
+  float headsTargetMl() const {
+    if (headsTypeKSS)
+      return asVolume * headsShareKssSpit + asVolume * headsShareKssStd + asVolume * headsShareKssAkatelo;
+    return headsManualMl > 0 ? (float)headsManualMl : asVolume * headsShareStd;
+  }
   int tsaLimit = SettingRanges::tsaLimit.initial;
   float histeresis = 0.24f;
   float correlation = 1.13f;

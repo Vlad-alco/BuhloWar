@@ -1997,7 +1997,7 @@
                                 <div class="s-row"><label>КОЛ-ВО АС (ml)</label><div class="s-inputs"><button onclick="adjCfg('asVolume',-100)">-</button><span id="cfg-asVolume">1000</span><button onclick="adjCfg('asVolume',100)">+</button></div></div>
                                 <!-- Сессия 14: явный объём голов (0 = авто — расчёт от АС, только метод ST) -->
                                 <div class="s-row"><label>ГОЛОВЫ (ml)</label><div class="s-inputs"><button onclick="adjCfg('headsManualMl',-50)">-</button><span id="cfg-headsManualMl">0</span><button onclick="adjCfg('headsManualMl',50)">+</button></div></div>
-                                <div style="font-size:9px;color:#4a5568;margin:-2px 0 6px;">0 = авто (10% от АС); ручной объём действует только в методе ST</div>
+                                <div style="font-size:9px;color:#4a5568;margin:-2px 0 6px;">0 = авто (<span id="heads-share">--</span>% от АС), ручной объём действует только в методе ST</div>
                             </div>
                             <div>
                                 <div class="s-row"><label>WIFI ЧЕК (min)</label><div class="s-inputs"><button onclick="adjCfg('chekwifi',-1)">-</button><span id="cfg-chekwifi">5</span><button onclick="adjCfg('chekwifi',1)">+</button></div></div>
@@ -2861,7 +2861,7 @@
                 ['tsa','tsar','aqua','tank','stage','time','process','str_bak','str_out','str_bak_valid','str_out_valid',
                  'pressure','box_temp','humidity','power','network_mode','online','alarmTimerSec','rectMethodName','rectSubStage',
                  'rectTimeRemaining','rectVolumeTarget','bodyMethodName','bodySpeedCalc','bodySpeed','bodyCycle','headsSpeed','headsSpeedCalc',
-                 'rtsarM','adPressM','headsTotalTarget','heaterStatus','useHeadValve','bodyValveNC','heaterOn','mixerOn',
+                 'rtsarM','adPressM','pressureCorrection','headsTotalTarget','heaterStatus','useHeadValve','bodyValveNC','heaterOn','mixerOn',
                  'waterValveOpen','headsVolDone','headsVolSub','bodyVolDone','headsVolTarget',
                  'webCalibStatus','webCalibSensorName','webSearchId','sig']
                 .forEach(k=>{if(newData[k]!==undefined)currentData[k]=newData[k];});
@@ -3264,11 +3264,8 @@
             const rtsarM=currentData.rtsarM||0;
             const delta=cfg.delta||0.06;
             const hyst=cfg.histeresis||0.24;
-            const pressureCoeff=cfg.pressureCoeff||0.028;
-            const adPressMmHg=(currentData.adPressM||0)*0.75;
-            const pressDiffMmHg=(currentData.pressure||760)-adPressMmHg;
-            // А12. Без захваченной опоры движок не применяет поправку и после возврата BME.
-            const pressCorr=adPressMmHg>0 ? (pressDiffMmHg/0.75)*pressureCoeff : 0;
+            // ESP32 учитывает наличие опоры и восстановление BME.
+            const pressCorr=currentData.pressureCorrection ?? 0;
 
             // Пороги
             let baseVal, deltaVal, hystVal;
@@ -3583,7 +3580,8 @@
             const sv=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=v;};
             const sb=(id,v,t,f)=>{const e=document.getElementById(id);if(e){e.textContent=v?t:f;e.className='bool-toggle '+(v?'on':'off');}};
             sv('cfg-emergencyTime',cfg.emergencyTime);sv('cfg-nasebTime',cfg.nasebTime);sv('cfg-reklapTime',cfg.reklapTime);
-            sv('cfg-boxMaxTemp',cfg.boxMaxTemp);sv('cfg-power',cfg.power);sv('cfg-asVolume',cfg.asVolume);sv('cfg-headsManualMl',cfg.headsManualMl||0);sv('cfg-chekwifi',cfg.chekwifi);
+            sv('cfg-boxMaxTemp',cfg.boxMaxTemp);sv('cfg-power',cfg.power);sv('cfg-asVolume',cfg.asVolume);sv('heads-share', Number.isFinite(cfg.eng?.headsShareStd) ? +(cfg.eng.headsShareStd * 100).toFixed(3) : '--');
+            sv('cfg-headsManualMl',cfg.headsManualMl||0);sv('cfg-chekwifi',cfg.chekwifi);
             // PowerKnob SVG удалён по запросу — мощность отображается только текстом в темп-панели
             sv('cfg-razgonTemp',cfg.razgonTemp);sv('cfg-bakStopTemp',cfg.bakStopTemp);sv('cfg-midterm',(cfg.midterm||0).toFixed(1));sv('cfg-midterm_abv',(cfg.midterm_abv||0).toFixed(1));
             sb('btn-heaterType',cfg.heaterType==1,'IND','TEN');sb('btn-fullPwr',cfg.fullPwr,'YES','NO');sb('btn-valveuse',cfg.valveuse,'YES','NO');
@@ -4000,7 +3998,7 @@
                 document.getElementById('dialog-title').textContent='НАСТРОЙКА ПАРАМЕТРОВ';
                 let p=currentData.cfg?currentData.cfg.power:'??';let v=currentData.cfg?currentData.cfg.asVolume:'??';
                 // Сессия 14: редактируемый объём голов прямо в диалоге старта.
-                // Шаг 50, диапазон 0..3000, 0 = авто (10% от АС). В методе KSS значение не используется.
+                // Шаг 50, диапазон 0..3000, 0 = авто по инженерной доле. В методе KSS значение не используется.
                 let h=currentData.cfg?(currentData.cfg.headsManualMl||0):0;
                 let hNote=(currentData.cfg&&currentData.cfg.headsTypeKSS)?'<span style="color:#b9c6d2;">метод KSS — не используется</span>':'';
                 const hBtn='style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.18);color:#fff;border-radius:4px;padding:1px 10px;font-size:13px;cursor:pointer;font-family:inherit;"';
@@ -4010,7 +4008,7 @@
                 // и объём АС действуют с этапа ГОЛОВЫ (скорости пересчитываются каждый
                 // цикл, цели объёмов считаются из cfg.asVolume). Диапазоны клампятся
                 // cfgRanges: power 100..7000, asVolume 1000..10000.
-                document.getElementById('dialog-text').innerHTML='<div style="text-align:left;"><p style="margin-bottom:6px;">Текущие настройки процесса:</p><div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;flex-wrap:wrap;"><span style="font-weight:700;color:#fff;">Мощность: <span style="color:var(--neon-amber);" id="dlg-pow-v">'+p+' W</span></span><button onclick="adjCfg(\'power\',-100);updDlgVals()" '+hBtn+'>&minus;</button><button onclick="adjCfg(\'power\',100);updDlgVals()" '+hBtn+'>+</button></div><div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;flex-wrap:wrap;"><span style="font-weight:700;color:#fff;">Объём АС: <span style="color:var(--neon-amber);" id="dlg-as-v">'+v+' ml</span></span><button onclick="adjCfg(\'asVolume\',-100);updDlgVals()" '+hBtn+'>&minus;</button><button onclick="adjCfg(\'asVolume\',100);updDlgVals()" '+hBtn+'>+</button></div><div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;flex-wrap:wrap;"><span style="font-weight:700;color:#fff;">Головы: <span style="color:var(--neon-amber);" id="dlg-heads-v">'+h+' ml</span></span><button onclick="adjCfg(\'headsManualMl\',-50);updDlgVals()" '+hBtn+'>&minus;</button><button onclick="adjCfg(\'headsManualMl\',50);updDlgVals()" '+hBtn+'>+</button><span style="font-size:10px;color:#4a5568;">0 = авто (10% от АС) '+hNote+'</span></div><p style="font-size:10px;color:#4a5568;margin-top:8px;">Правка мощности, объёма АС и голов сохраняется сразу. Остальные настройки — страница НАСТРОЙКИ.</p></div>';
+                document.getElementById('dialog-text').innerHTML='<div style="text-align:left;"><p style="margin-bottom:6px;">Текущие настройки процесса:</p><div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;flex-wrap:wrap;"><span style="font-weight:700;color:#fff;">Мощность: <span style="color:var(--neon-amber);" id="dlg-pow-v">'+p+' W</span></span><button onclick="adjCfg(\'power\',-100);updDlgVals()" '+hBtn+'>&minus;</button><button onclick="adjCfg(\'power\',100);updDlgVals()" '+hBtn+'>+</button></div><div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;flex-wrap:wrap;"><span style="font-weight:700;color:#fff;">Объём АС: <span style="color:var(--neon-amber);" id="dlg-as-v">'+v+' ml</span></span><button onclick="adjCfg(\'asVolume\',-100);updDlgVals()" '+hBtn+'>&minus;</button><button onclick="adjCfg(\'asVolume\',100);updDlgVals()" '+hBtn+'>+</button></div><div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;flex-wrap:wrap;"><span style="font-weight:700;color:#fff;">Головы: <span style="color:var(--neon-amber);" id="dlg-heads-v">'+h+' ml</span></span><button onclick="adjCfg(\'headsManualMl\',-50);updDlgVals()" '+hBtn+'>&minus;</button><button onclick="adjCfg(\'headsManualMl\',50);updDlgVals()" '+hBtn+'>+</button><span style="font-size:10px;color:#4a5568;">0 = авто (' + (Number.isFinite(currentData.cfg?.eng?.headsShareStd) ? +(currentData.cfg.eng.headsShareStd * 100).toFixed(3) : '--') + '% от АС) '+hNote+'</span></div><p style="font-size:10px;color:#4a5568;margin-top:8px;">Правка мощности, объёма АС и голов сохраняется сразу. Остальные настройки — страница НАСТРОЙКИ.</p></div>';
                 document.getElementById('dialog-buttons').innerHTML='<button onclick="closeSetPwAsPanel()" class="dialog-btn dialog-btn-gray">ОТМЕНА</button><button onclick="sendCommand(\'NEXT_STAGE\')" class="dialog-btn dialog-btn-green">ДАЛЕЕ</button>';
             }else{dPanel.style.display='none';}
         }

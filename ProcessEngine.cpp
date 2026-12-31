@@ -1013,6 +1013,7 @@ bool ProcessEngine::startProcess(ProcessType type) {
     // Сброс переменных TELO при старте
     rtsarM = 0.0f;
     adPressM = 0.0f;
+    currentStatus.pressureCorrection = 0.0f;
     teloBmeReferenceCaptured = false;
     teloBmeWasAvailable = true;
     teloLastOpenMs = -1;
@@ -1481,6 +1482,7 @@ void ProcessEngine::handleNasebya() {
             const float pCorr = teloBmeReferenceCaptured ? (data.pressure - adPressM) * cfg.pressureCoeff : 0.0f;
             
             // Порог возврата: должна упасть ниже уставки Залёта (rtsarM + Histeresis)
+            currentStatus.pressureCorrection = pCorr;
             float threshold = rtsarM + cfg.histeresis + pCorr;
 
             logger.log("NASEBYA (zalyot): TSAR: " + String(data.tsar.value, 2) + "C"
@@ -2061,6 +2063,9 @@ void ProcessEngine::handleTelo() {
     }
     // Иначе: референс НЕ был захвачен -> коррекция = 0 на весь этап
     
+    // График получает результат расчёта вместе с показаниями этого цикла.
+    currentStatus.pressureCorrection = pressureCorrection;
+
     // 3. Расчёт накопленного объёма тела
     unsigned long now = millis();  // Этап 2.1: объём тела интегрируется в сим-времени
     float dt_h = (float)(now - lastVolCalcTime) / 3600000.0f;

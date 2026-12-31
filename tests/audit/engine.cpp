@@ -910,6 +910,18 @@ static void rangeProbe(const string& mode, const char* payload) {
             assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
         }
         profileRequest(&http, payload);
+    } else if (mode == "headsGoal") {
+        const int n = std::stoi(payload);
+        cfg.asVolume = 5000;
+        cfg.headsTypeKSS = n >= 3;
+        cfg.headsManualMl = n % 3 == 2 ? 321 : 0;
+        if (n % 3) {
+            cfg.headsShareStd = .12f;
+            cfg.headsShareKssSpit = .04f;
+            cfg.headsShareKssStd = .06f;
+            cfg.headsShareKssAkatelo = .20f;
+        }
+        configManager.saveConfig();
     } else if (mode == "boxLimit" || mode == "tsaLimit") {
         const int start = std::stoi(payload);
         const int step = start < 0 ? -1 : 1;
@@ -1180,7 +1192,8 @@ static void rangeProbe(const string& mode, const char* payload) {
                 assert(json.find(key) == string::npos);
         }
         std::cout << "[" << http.code << "," << menuJson() << ",[" << cfg.shporaCorr << "," << cfg.shporaStabMs
-                  << "," << cfg.speedGolovyBase << "," << cfg.speedTeloBase << "," << cfg.distHeadsSpeed << "," << cfg.minBodySpeed << "]" << "]\n";
+                  << "," << cfg.speedGolovyBase << "," << cfg.speedTeloBase << "," << cfg.distHeadsSpeed << "," << cfg.minBodySpeed
+                  << "," << cfg.headsShareStd << "," << cfg.headsShareKssSpit << "," << cfg.headsShareKssStd << "," << cfg.headsShareKssAkatelo << "," << cfg.pressureCoeff << "," << cfg.headsTargetMl() << "]" << "]\n";
     };
     report();
     EEPROM.bytes = EEPROM.persisted;
@@ -2117,6 +2130,20 @@ int main(int argc, char** argv) {
             engine.lastShporaAdjustTime = millis() - (mode.find("early") == 0 ? 59000 : 60000);
             logger.messages.clear();
             // Независимое ожидание до границы, затем ровно одно снижение.
+            if (mode.rfind("press",0) == 0 && mode != "pressure") {
+                const int coef = std::stoi(mode.substr(5));
+                cfg.pressureCoeff = coef / 1000.f;
+                data.pressure = engine.adPressM + 10;
+                data.tsar.value = 78.24f;
+                engine.handleTelo();
+                assert(engine.currentStage == Stage::TELO && !engine.shporaReductionCount);
+                assert(std::abs(state.pressureCorrection - coef / 100.f) < .0001f);
+                engine.teloBmeReferenceCaptured = false;
+                data.tsar.value = 78;
+                engine.handleTelo();
+                assert(state.pressureCorrection == 0);
+                out << 1; return 0;
+            }
             if (mode.rfind("timer", 0) == 0) {
                 int ms, factor;
                 assert(sscanf(mode.c_str(), "timer%d_%d", &ms, &factor) == 2);

@@ -184,11 +184,11 @@ struct SettingsUpdate {
     if (shporaCorr) cfg.shporaCorr = SettingRanges::boundShpora(*shporaCorr);
     if (shporaStabMs) cfg.shporaStabMs = SettingRanges::shporaPause.bounded(*shporaStabMs);
     if (minBodySpeed) cfg.minBodySpeed = limit(*minBodySpeed, 100, 800);
-    if (headsShareStd) cfg.headsShareStd = *headsShareStd;
-    if (headsShareKssSpit) cfg.headsShareKssSpit = *headsShareKssSpit;
-    if (headsShareKssStd) cfg.headsShareKssStd = *headsShareKssStd;
-    if (headsShareKssAkatelo) cfg.headsShareKssAkatelo = *headsShareKssAkatelo;
-    if (pressureCoeff) cfg.pressureCoeff = *pressureCoeff;
+    if (headsShareStd) cfg.headsShareStd = limitFloat(*headsShareStd, 0.05f, 0.2f);
+    if (headsShareKssSpit) cfg.headsShareKssSpit = limitFloat(*headsShareKssSpit, 0.01f, 0.1f);
+    if (headsShareKssStd) cfg.headsShareKssStd = limitFloat(*headsShareKssStd, 0.01f, 0.1f);
+    if (headsShareKssAkatelo) cfg.headsShareKssAkatelo = limitFloat(*headsShareKssAkatelo, 0.05f, 0.3f);
+    if (pressureCoeff) cfg.pressureCoeff = limitFloat(*pressureCoeff, 0.02f, 0.04f);
     if (coolingDurationSec) cfg.coolingDurationSec = *coolingDurationSec;
     if (bakstopDelaySec) cfg.bakstopDelaySec = *bakstopDelaySec;
     if (calibDrySec) cfg.calibDrySec = *calibDrySec;
@@ -221,6 +221,10 @@ struct SettingsUpdate {
 
 private:
   // Сохраняем существующие пределы. Общая таблица ограничений относится к А17.
+  // Доли и поправка давления приходят в единицах движка, без округления к шагу кнопки.
+  static float limitFloat(float value, float lo, float hi) {
+    return value < lo ? lo : (value > hi ? hi : value);
+  }
   static int limit(int value, int lo, int hi) {
     return value < lo ? lo : (value > hi ? hi : value);
   }

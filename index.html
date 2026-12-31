@@ -750,7 +750,7 @@
                          <div class="setting-row"><label>КОЛ-ВО АС (ml)</label><div class="setting-inputs"><button onclick="adjCfg('asVolume', -100)">-</button><span id="cfg-asVolume">1000</span><button onclick="adjCfg('asVolume', 100)">+</button></div></div>
                          <!-- Сессия 14: явный объём голов (0 = авто — расчёт от АС, только метод ST) -->
                          <div class="setting-row"><label>ГОЛОВЫ (ml)</label><div class="setting-inputs"><button onclick="adjCfg('headsManualMl', -50)">-</button><span id="cfg-headsManualMl">0</span><button onclick="adjCfg('headsManualMl', 50)">+</button></div></div>
-                         <div class="text-xs text-gray-400" style="margin:-4px 0 8px 2px;">0 = авто (10% от АС); ручной объём действует только в методе ST</div>
+                         <div class="text-xs text-gray-400" style="margin:-4px 0 8px 2px;">0 = авто (<span id="heads-share">--</span>% от АС), ручной объём действует только в методе ST</div>
                          <div class="setting-row"><label>WIFI ЧЕК (min)</label><div class="setting-inputs"><button onclick="adjCfg('chekwifi', -1)">-</button><span id="cfg-chekwifi">5</span><button onclick="adjCfg('chekwifi', 1)">+</button></div></div>
                           <div class="mt-3 pt-3 border-t border-gray-700">
                               <div class="flex items-center justify-between mb-2">
@@ -1844,6 +1844,7 @@
             setVal('cfg-boxMaxTemp', cfg.boxMaxTemp);
             setVal('cfg-power', cfg.power);
             setVal('cfg-asVolume', cfg.asVolume);
+            setVal('heads-share', Number.isFinite(cfg.eng?.headsShareStd) ? +(cfg.eng.headsShareStd * 100).toFixed(3) : '--');
             setVal('cfg-headsManualMl', cfg.headsManualMl || 0); // Сессия 14: явный объём голов
             setVal('cfg-chekwifi', cfg.chekwifi);
             
@@ -1980,7 +1981,7 @@
                 let v = currentData.cfg ? currentData.cfg.asVolume : '??';
                 
                 // Сессия 14: редактируемый объём голов прямо в диалоге старта.
-                // Шаг 50, диапазон 0..3000, 0 = авто (10% от АС). В методе KSS значение не используется.
+                // Шаг 50, диапазон 0..3000, 0 = авто по инженерной доле. В методе KSS значение не используется.
                 let h = currentData.cfg ? (currentData.cfg.headsManualMl || 0) : 0;
                 let hNote = (currentData.cfg && currentData.cfg.headsTypeKSS) ? '<span class="text-gray-400">метод KSS — не используется</span>' : '';
                 
@@ -1992,7 +1993,7 @@
                     '<div class="flex items-center gap-2 mb-1 flex-wrap"><span class="font-bold text-white">Головы: <span class="text-yellow-400">' + h + ' ml</span></span>' +
                     '<button onclick="adjCfg(&quot;headsManualMl&quot;, -50)" class="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-white rounded">&minus;</button>' +
                     '<button onclick="adjCfg(&quot;headsManualMl&quot;, 50)" class="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-white rounded">+</button>' +
-                    '<span class="text-xs text-gray-400">0 = авто (10% от АС) ' + hNote + '</span></div>' +
+                    '<span class="text-xs text-gray-400">0 = авто (' + (Number.isFinite(currentData.cfg?.eng?.headsShareStd) ? +(currentData.cfg.eng.headsShareStd * 100).toFixed(3) : '--') + '% от АС) ' + hNote + '</span></div>' +
                     '<p class="text-xs text-gray-400 mt-2">Если значения неверны, нажмите "ОТМЕНА", измените в Настройках и нажмите "ДАЛЕЕ" в шапке.</p>' +
                     '</div>';
                 

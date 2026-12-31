@@ -140,6 +140,7 @@ struct SystemStatus {
     int rectVolumeTarget = 0;        // Объем текущего под-этапа (мл)
 
     String bodyMethodName = "";      // "Шпора" или "Стандарт"
+    float pressureCorrection = 0.0f; // Поправка, применённая движком к порогам царги, °C
     float bodySpeedCalc = 0.0f;   // По настройкам до снижений, мл/ч
     float bodySpeed = 0.0f;          // Текущая скорость тела (мл/час)
     float bodyVolDone = 0.0f;        // Накопленный объём тела (мл)

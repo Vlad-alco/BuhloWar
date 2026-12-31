@@ -82,6 +82,9 @@ void handleLoadProfileProbe(const SystemConfig& cfg) {
 }
 """
     # А15. Формируем поля настроек и пересчитываем MIDTERM кодом HTTP-обработчика.
+    for fragment in ("cfg.headsTargetMl()", "String(status.pressureCorrection, 4)", "String(status.bodySpeedCalc, 1)"):
+        if network.count(fragment) != 2:
+            raise ValueError("Проверить оба канала статуса: " + fragment)
     cfg_fn = extract(network, r"^String AppNetwork::buildCfgJson\(const SystemConfig& cfg\)\s*\{.*?^\}")
     fields = extract(cfg_fn, r'^ +json \+= .*?\\"emergencyTime\\".*?^ +json \+= .*?\\"speedBodyCorr\\"[^\n]+')
     settings = extract(network, r"^void AppNetwork::handleApiSettings\(\)\s*\{.*?^\}")
@@ -125,6 +128,8 @@ bool wifiDue(bool ap, unsigned long now, unsigned long lastCheckTime) {
     writer = extract(network, r"^void AppNetwork::handleSaveProfile\(\)\s*\{.*?^\}")
     if any(key in writer for key in ("speedGolovyBase", "speedTeloBase", "distHeadsSpeed", "minBodySpeed")):
         raise ValueError("Инженерные скорости попали в профиль")
+    if any(key in writer for key in ('headsShareStd', 'headsShareKssSpit', 'headsShareKssStd', 'headsShareKssAkatelo', 'pressureCoeff')):
+        raise ValueError("Инженерные поля попали в профиль")
     if "shporaCorr" in writer or "shporaStabMs" in writer:
         raise ValueError("Инженерные параметры Шпоры попали в профиль")
     if "chekwifi" in writer:
@@ -220,6 +225,7 @@ CASES = [
       for mode in ("blank", "valid", "old", "corr", "nan", "pause", "both")],
     *[("A17", f"after.{method}.base{base}_{corr}", RECT, "1", None)
       for method in ("nc","shpora") for base in (300,500,700) for corr in (80,100)],
+    *[("A17", f"after.shpora.limits.press{coef}", RECT, "1", None) for coef in (20,28,40)],
     *[("A17", f"after.shpora.limits.timer{ms}_{factor}", RECT, "1", None)
       for ms in (0, 10000, 60000, 65536, 300000) for factor in (0, 105, 113, 150)],
     *[("A17", "after.shpora.limits." + mode, RECT, "1", None)
@@ -544,7 +550,7 @@ def range_checks(tmp, exe):
         for code, cfg, corr in (first, second):
             if mode in {"settings", "profile", "active"} and code != 200:
                 raise ValueError(f"{mode} {payload} вернул {code}, проверить обработку отказа")
-            engineering = ("shporaCorr","shporaStabMs","speedGolovyBase","speedTeloBase","distHeadsSpeed","minBodySpeed")
+            engineering = ("shporaCorr","shporaStabMs","speedGolovyBase","speedTeloBase","distHeadsSpeed","minBodySpeed","headsShareStd","headsShareKssSpit","headsShareKssStd","headsShareKssAkatelo","pressureCoeff","goal")
             if key in engineering:
                 values.append(corr[engineering.index(key)])
             elif key in ("midterm", "midterm_abv"):
@@ -688,6 +694,19 @@ def range_checks(tmp, exe):
                 body = {} if value is None else {key:value}
                 target = initial if mode == "profile" or not body else min(hi,max(lo,value))
                 yield "A17", f"{mode}.{key}.{value}", read(mode,body,key), [target]*2, None
+    for key, lo, hi, initial, unit in [('headsShareStd', 0.05, 0.2, 0.1, 100), ('headsShareKssSpit', 0.01, 0.1, 0.02, 100), ('headsShareKssStd', 0.01, 0.1, 0.03, 100), ('headsShareKssAkatelo', 0.05, 0.3, 0.15, 100), ('pressureCoeff', 0.02, 0.04, 0.028, 1)]:
+        for mode in ("settings", "profile"):
+            for value in (-1,0,round(lo-(.001 if hi < .05 else 1/unit),6),lo,initial,hi,round(hi+(.001 if hi < .05 else 1/unit),6),None):
+                if value is not None and unit == 1 and hi >= 1: value = int(value)
+                body = {} if value is None else {key:value}
+                target = initial if mode == "profile" or not body else min(hi,max(lo,value))
+                yield "A17", f"{mode}.{key}.{value}", read(mode,body,key), [target]*2, None
+    for mode in ("settings","profile"):
+        for value in (None, 1, 321, 2999):
+            body = {} if value is None else {"headsManualMl":value}
+            yield "A17", f"{mode}.manual.{value}", read(mode,body,"headsManualMl"), [value or 0]*2, None
+    for case, expected in enumerate((500,600,321,1000,1500,1500)):
+        yield "A17", f"headsGoal.{case}", read("headsGoal",case,"goal"), [expected]*2, None
     for key, initial, lo, hi, inputs in (
         ("shporaCorr", 1.13, 1.05, 1.50, [-1, 0, 1, 1.04, 1.05, 1.13, 1.50, 1.51]),
         ("shporaStabMs", 60000, 10000, 300000, [-1, 0, 9999, 10000, 60000, 65535, 65536, 65537, 131072, 196608, 262144, 300000, 300001])):
@@ -764,10 +783,11 @@ def range_checks(tmp, exe):
             for start, target in cases:
                 yield "A17", f"lcd.{mode}.{start}", read(mode, start, key), [target] * 2, None
 
+    menu_cases["manual"] = ("headsManualMl", [(0,0),(3000,3000),(-321,271),(321,371)])
     pages = json.loads(execute(["node", str(HERE / "web.cjs"), "range"], ROOT))
     rows = pages["index_landscape_knob.html"]["engineering"]
-    for i, ((key, shown, body), target) in enumerate(zip(rows, [1.05,1.50,1.12,1.14,10,300,50,70,10,200,45,55,100,2000,475,525,10,200,45,55,100,800,250,350], strict=True)):
-        sent = target * (1000 if key == "shporaStabMs" else 1)
+    for i, ((key, shown, body), target) in enumerate(zip(rows, [1.05,1.50,1.12,1.14,10,300,50,70,10,200,45,55,100,2000,475,525,10,200,45,55,100,800,250,350,5,20,9,11,1,10,1,3,1,10,2,4,5,30,14,16,0.02,0.04,0.027,0.029], strict=True)):
+        sent = target / 100 if key.startswith("headsShare") else target * (1000 if key == "shporaStabMs" else 1)
         yield "A17", f"engineering.{key}.{i}", [shown, body, read("settings", body, key)], [target, {key:sent}, [sent]*2], None
     for file in ("index.html", "index_landscape_knob.html"):
         for i, (cycle, h, d, body, eh, ed) in enumerate(pages[file]["thresholds"]):
