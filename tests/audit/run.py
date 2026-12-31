@@ -188,10 +188,21 @@ CASES = [
       for valve in ("nc", "no", "shpora")
       for mode in ("repeat", "wait", "pair", "stale", "delta", "high", "stop", "finish", "next", "alarm")],
     # Независимые критерии при выходе из отказа: HISTER раньше DELTA и два новых замера.
+    *[("A17", "mig.limits." + row, ONCE, "1", None) for row in (
+        "18.18.18.12.3.0.0", "18.13.18.12.3.0.0", "18.24.18.12.3.0.0",
+        "18.12.18.12.3.0.0", "24.18.24.18.3.0.0", "10.5.18.6.3.0.0",
+        "510.20.500.18.3.0.0", "18.18.18.12.3.1.0", "18.18.18.12.2.1.0",
+        "18.18.18.12.3.0.1")],
     ("A17", "after.shpora.nc.cycleMethod", RECT, "1/0", None),
     ("A17", "after.shpora.no.cycleMethod", RECT, "0/1", None),
-    ("A17", "after.shpora.priority", RECT, "0/0", "1/1"),
-    ("A17", "after.shpora.minimum", RECT, "1/0", "0/1"),
+    ("A17", "after.shpora.priority", RECT, "0/0", None),
+    *[("A17", "after.shpora.limits." + mode, RECT, "1", None)
+      for mode in ("early", "earlyAbove", "exact", "lateAbove", "pressure", "reduce", "floor")],
+    *[("A17", f"after.{method}.switch.{mode}", RECT, "1", None)
+      for method in ("nc", "shpora") for mode in ("keep", "lcd", "settings", "profile")],
+    *[("A17", "after.shpora.switch.valve." + mode, RECT, "1", None)
+      for mode in ("lcd", "settings", "profile")],
+    ("A17", "after.shpora.minimum", RECT, "1/0", None),
     ("A26", "after.shpora.first", RECT, "0/0", "1/1"),
     *[("A06", f"ref.{valve}.{mode}", RECT, "1", None)
       for valve in ("nc", "no", "shpora")
@@ -518,6 +529,35 @@ def range_checks(tmp, exe):
         assert len(rows) == 2 and (mode == "midLcd" or all(row[0] == 200 for row in rows))
         return [(tenth(cfg["midterm"]), tenth(cfg["midterm_abv"])) for _, cfg, _ in rows]
 
+    def thresholds(mode, cycle, h, d, first=0, second=0, body=None):
+        data = json.dumps([cycle, h, d, first, second, body or {}], separators=(",", ":"))
+        rows = execute([str(exe), "range." + mode, data], tmp).splitlines()
+        return [(round(json.loads(row)[1]["histeresis"], 2), round(json.loads(row)[1]["delta"], 2)) for row in rows]
+
+    yield "A17", "bounds.all", thresholds("bounds", 3, 24, 6), [(0.24, 0.06)] * 2, None
+    for cycle in (1, 3):
+        for h, d, first, second, eh, ed in [
+            (24, 6, -10, 3, 18, 12), (24, 6, 2, -20, 24, 18),
+            (18, 12, 10, 1, 24, 18), (24, 18, -1, -10, 18, 12),
+            (120, 6, 10, 0, 126, 6), (120, 6, -10, 0, 114, 6), (498, 6, 20, 0, 500, 6),
+        ]:
+            yield "A17", f"rect.{cycle}.{h}.{first}.{second}", thresholds("rectPair", cycle, h, d, first, second), [(eh/100, ed/100)] * 2, None
+        for mode in ("webPair", "profilePair"):
+            for h, d, body, eh, ed in [
+                (18, 12, {"delta": .13}, 18, 12), (24, 18, {"histeresis": .23}, 24, 18),
+                (24, 18, {"histeresis": .05}, 24, 18), (18, 6, {"delta": .24}, 18, 12),
+                (18, 6, {"delta": .18, "histeresis": .24}, 24, 18),
+                (24, 6, {"delta": .25, "histeresis": 5.01}, 500, 18),
+                (24, 6, {"histeresis": .18, "delta": .18}, 18, 12),
+                (24, 6, {"delta": .18, "histeresis": .18}, 18, 12),
+                (24, 6, {"delta": .13, "histeresis": .18}, 18, 12),
+                (24, 6, {"histeresis": .18, "delta": .25}, 18, 12),
+                (24, 6, {"delta": .01, "histeresis": .10}, 18, 6),
+                (24, 18, {"histeresis": .18, "delta": .12}, 18, 12),
+                (24, 6, {"histeresis": 5.01}, 500, 6), (24, 6, {"delta": .05}, 24, 6),
+            ]:
+                yield "A17", f"{mode}.{cycle}.{body}", thresholds(mode, cycle, h, d, body=body), [(eh/100, ed/100)] * 2, None
+
     for temp, abv in [(78.5, 94.4), (98, 28.7), (97, 35)]:
         payload = {"midterm": temp, "midterm_abv": abv}
         yield "A17", f"profile.pair.{temp}", pair("midProfile", payload), [(temp, abv)] * 2, None
@@ -635,6 +675,9 @@ def range_checks(tmp, exe):
 
     pages = json.loads(execute(["node", str(HERE / "web.cjs"), "range"], ROOT))
     for file in ("index.html", "index_landscape_knob.html"):
+        for i, (cycle, h, d, body, eh, ed) in enumerate(pages[file]["thresholds"]):
+            result = thresholds("webPair", cycle, h, d, body=body)
+            yield "A17", f"{file}.thresholds.{i}", result, [(eh/100, ed/100)] * 2, None
         for group, key, steps in [
             ("tempPair", "midterm", [(-78.5, 78.5), (78.5, 78.6), (97, 97.1), (97.9, 98), (98, 98)]),
             ("abvPair", "midterm_abv", [(-28.7, 28.7), (28.7, 28.8), (34.9, 35), (94.3, 94.4), (94.4, 94.4)])

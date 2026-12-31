@@ -650,6 +650,52 @@ function rangeProbe(file) {
         result[key] ??= ctx.pendingCfg?.[key] ?? ctx.currentData.cfg[key];
     }
     // Проверяем реальную кнопку и показанное значение вплоть до края диапазона.
+    // А17. Проверяем реальную разметку, черновик пары и состав запроса.
+    result.thresholds = [];
+    const moves = {};
+    for (const [letter, key] of [['H','histeresis'], ['D','delta']]) {
+        for (const sign of ['+', '-']) {
+            const pattern = "adjCfg\\('" + key + "',\\s*" + (sign === '-' ? '-' : '') + "0\\.06\\)";
+            moves[letter + sign] = one(html, new RegExp(pattern, 'g'));
+        }
+    }
+    for (const cycleLim of [1,3]) {
+        for (const [h,d,actions,eh,ed] of [
+            [24,6,'H- D+ D+ D+',18,12], [24,6,'D+ D+ H- H-',24,18],
+            [18,12,'H+ D+',24,18], [24,18,'D- H-',18,12],
+            [120,6,'H+',126,6], [120,6,'H-',114,6], [498,6,'H+ H+',500,6],
+            [18,12,'H- D+',18,12], [24,18,'H- D+',24,18], [19,12,'D+',19,13]
+        ]) {
+            const nodes = {'cfg-histeresis':{}, 'cfg-delta':{}};
+            let body;
+            const ctx = vm.createContext({
+                currentData:{cfg:{cycleLim,bodyValveNC:true,histeresis:h/100,delta:d/100}},
+                pendingCfg:null, savingCfg:{}, cloudMode:false, updateCloudModeUI(){},
+                document:{getElementById:id => nodes[id]},
+                fetch(url, req) {
+                    assert.equal(url,'/api/settings');
+                    body = JSON.parse(req.body);
+                    return new Promise(() => {});
+                }
+            });
+            vm.runInContext([...functions,...actions.split(' ').map(a=>moves[a]),'saveSettings()'].join('\n'),ctx,{timeout:1000});
+            assert.equal(Number(nodes['cfg-histeresis'].textContent),eh/100);
+            assert.equal(Number(nodes['cfg-delta'].textContent),ed/100);
+            const expected = {};
+            if (eh !== h) expected.histeresis = eh/100;
+            if (ed !== d) expected.delta = ed/100;
+            assert.deepEqual(body, Object.keys(expected).length ? expected : undefined);
+            result.thresholds.push([cycleLim,h,d,body || {},eh,ed]);
+        }
+    }
+    // Для штатной опоры проверяем видимость обоих порогов на шкале царги.
+    if (file !== 'index.html') {
+        const scale = one(html, /const tsar=currentData\.tsar\|\|0;\s*const rtsarM=currentData\.rtsarM\|\|0;[\s\S]*?if\(rangeW<0\.1\)rangeW=0\.1;/g);
+        for (const histeresis of [.18,.24,1.2,5]) {
+            const ctx = {currentData:{rtsarM:78,tsar:78},cfg:{delta:.12,histeresis},stage:'TELO'};
+            assert.ok(vm.runInNewContext(scale+'\nrangeMin < baseVal && deltaVal < hystVal && hystVal < rangeMax && hystVal === 78 + cfg.histeresis',ctx));
+        }
+    }
     const mixer = [1,5,6,10,299,300];
     const corrections = [-9,-10,10,-100,100,199,200];
     // Фактический расчёт индикатора тела при штатной базе 500 мл/ч на кВт.

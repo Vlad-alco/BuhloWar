@@ -103,8 +103,8 @@ private:
     if (!ram) return;
     SystemConfig& cfg = config->getConfig();
     switch(itemIndex) {
-      case 3: cfg.histeresis = value; break;
-      case 4: cfg.delta = value; break;
+      case 3: cfg.histeresis = SettingRanges::boundHister(value, cfg.delta); break;
+      case 4: cfg.delta = SettingRanges::boundDelta(value, cfg.histeresis); break;
     }
   }
 
@@ -178,8 +178,11 @@ public:
       if (item.isBool) {
         tempEditValue = (tempEditValue == 0) ? 1 : 0;
       } else if (item.isFloat) {
-        tempEditFloat += item.step;
-        if (tempEditFloat > item.maxVal) tempEditFloat = item.maxVal;
+        // А17. Берём соседний порог заново при каждом нажатии.
+        const float next = tempEditFloat + item.step;
+        tempEditFloat = selectedItem == 3
+            ? SettingRanges::boundHister(next, getCurrentValueFloat(4))
+            : SettingRanges::boundDelta(next, getCurrentValueFloat(3));
       } else {
         tempEditValue += (int)item.step;
         // А17. Учитываем и старые значения за пределами диапазона.
@@ -203,8 +206,11 @@ public:
       if (item.isBool) {
         tempEditValue = (tempEditValue == 0) ? 1 : 0;
       } else if (item.isFloat) {
-        tempEditFloat -= item.step;
-        if (tempEditFloat < item.minVal) tempEditFloat = item.minVal;
+        // А17. Берём соседний порог заново при каждом нажатии.
+        const float next = tempEditFloat - item.step;
+        tempEditFloat = selectedItem == 3
+            ? SettingRanges::boundHister(next, getCurrentValueFloat(4))
+            : SettingRanges::boundDelta(next, getCurrentValueFloat(3));
       } else {
         tempEditValue -= (int)item.step;
         // А17. Учитываем и старые значения за пределами диапазона.

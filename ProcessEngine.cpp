@@ -2066,6 +2066,19 @@ void ProcessEngine::handleTelo() {
     if (isShpora) {
         // === МЕТОД 2: ШПОРА (Только NC) ===
         
+        // А17. При скачке через оба порога завершаем отбор до счётчика и команды снижения.
+        // Реакция на Залёт
+        // Сессия 16: гвард teloRefCaptured — см. комментарий выше (референс ещё
+        // не зафиксирован — Залёт определить невозможно, ложных срабатываний нет).
+        if (teloRefCaptured && data.isTsarValid() && data.tsar.value >= (rtsarM + cfg.histeresis + pressureCorrection)) {
+            // Вариант А: Закрываем всё при Залёте
+            finishTelo(cfg);
+            // === ЛОГИРОВАНИЕ ЗАЛЁТА ===
+            logger.log("TELO: HYSTERESIS BREACH! T=" + String(data.tsar.value, 2) + "C");
+            // =========================
+            return;
+        }
+
         // Реакция на Delta
         // Сессия 16: до захвата опорной температуры (первые teloRefDelayMin мин)
         // порог не имеет смысла — не от чего считать отклонение. Пока
@@ -2115,18 +2128,6 @@ void ProcessEngine::handleTelo() {
                            " ml/h (reduction #" + String(shporaReductionCount) + ", time: " + String(hours) + "h " + String(mins) + "m)");
                 // ========================================================
             }
-        }
-
-        // Реакция на Залёт
-        // Сессия 16: гвард teloRefCaptured — см. комментарий выше (референс ещё
-        // не зафиксирован — Залёт определить невозможно, ложных срабатываний нет).
-        if (teloRefCaptured && data.isTsarValid() && data.tsar.value >= (rtsarM + cfg.histeresis + pressureCorrection)) {
-            // Вариант А: Закрываем всё при Залёте
-            finishTelo(cfg);
-            // === ЛОГИРОВАНИЕ ЗАЛЁТА ===
-            logger.log("TELO: HYSTERESIS BREACH! T=" + String(data.tsar.value, 2) + "C");
-            // =========================
-            return;
         }
 
         // === ПРОВЕРКА МИНИМАЛЬНОЙ СКОРОСТИ ===

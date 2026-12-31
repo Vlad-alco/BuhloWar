@@ -157,8 +157,17 @@ struct SettingsUpdate {
     if (mixerOffTime) cfg.mixerOffTime = SettingRanges::mixerOff.bounded(*mixerOffTime);
     if (tsaLimit) cfg.tsaLimit = *tsaLimit;
     if (cycleLim) cfg.cycleLim = SettingRanges::cycle.bounded(*cycleLim);
-    if (histeresis) cfg.histeresis = *histeresis;
-    if (delta) cfg.delta = *delta;
+    // А17. Проверяем одиночную правку по действующему соседнему порогу.
+    // Два переданных поля рассматриваем вместе, без зависимости от порядка в JSON.
+    if (histeresis && delta) {
+      cfg.histeresis = *histeresis;
+      cfg.delta = *delta;
+      SettingRanges::boundRectPair(cfg.histeresis, cfg.delta);
+    } else if (histeresis) {
+      cfg.histeresis = SettingRanges::boundHister(*histeresis, cfg.delta);
+    } else if (delta) {
+      cfg.delta = SettingRanges::boundDelta(*delta, cfg.histeresis);
+    }
     if (useHeadValve) cfg.useHeadValve = *useHeadValve;
     if (bodyValveNC) cfg.bodyValveNC = *bodyValveNC;
     if (headsTypeKSS) cfg.headsTypeKSS = *headsTypeKSS;

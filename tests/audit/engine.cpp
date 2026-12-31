@@ -295,6 +295,43 @@ static void storageProbe(const string& scenario) {
 static void migrationProbe(const string& scenario) {
     auto& cfg = configManager.getConfig();
     auto& out = std::cout;
+    // А17. Проверяем запись исправленной пары, сохранность остальных полей и второй запуск.
+    if (scenario.rfind("limits.", 0) == 0) {
+        int h, d, eh, ed, version, both, fail;
+        assert(sscanf(scenario.c_str(), "limits.%d.%d.%d.%d.%d.%d.%d",
+                      &h, &d, &eh, &ed, &version, &both, &fail) == 7);
+        EEPROM.write(ADDR_CONFIG_VERSION, 3);
+        configManager.writeFloat(ADDR_HISTERESIS, eh / 100.f);
+        configManager.writeFloat(ADDR_DELTA, ed / 100.f);
+        configManager.writeInt(ADDR_VALVE_BODY_CAP, 317);
+        configManager.writeInt(ADDR_ENG_CALIB_FLUSH_SEC, version == 2 ? 15 : 27);
+        configManager.writeInt(ADDR_MIDTERM, 920);
+        configManager.writeInt(ADDR_MIDTERM_ABV, both ? 560 : 350);
+        const auto expected = EEPROM.bytes;
+        EEPROM.write(ADDR_CONFIG_VERSION, version);
+        configManager.writeFloat(ADDR_HISTERESIS, h / 100.f);
+        configManager.writeFloat(ADDR_DELTA, d / 100.f);
+        if (both) configManager.writeInt(ADDR_MIDTERM_ABV, 0);
+        const auto original = EEPROM.bytes;
+        EEPROM.persisted = original;
+        EEPROM.trace = true;
+        if (fail) {
+            EEPROM.failCommit = true;
+            configManager.begin();
+            assert(configManager.startupReview().failed && EEPROM.persisted == original);
+            assert(cfg.histeresis == eh / 100.f && cfg.delta == ed / 100.f);
+            EEPROM.failCommit = false;
+        }
+        for (int pass = 0; pass < 2; ++pass) {
+            EEPROM.bytes = EEPROM.persisted;
+            configManager.begin();
+            assert(!configManager.startupReview().failed);
+            assert(cfg.histeresis == eh / 100.f && cfg.delta == ed / 100.f);
+            assert(EEPROM.persisted == expected && EEPROM.bytes == expected);
+            assert(EEPROM.snapshots.size() == (original == expected ? 0 : 1));
+        }
+        out << 1; return;
+    }
     if (scenario == "midTable") {
         // Проверяем всю сетку температур и крепости при штатном давлении.
         int temps = 0, strengths = 0;
@@ -830,6 +867,53 @@ static void rangeProbe(const string& mode, const char* payload) {
             assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
         }
         profileRequest(&http, payload);
+    } else if (mode == "bounds") {
+        // Все пары из базовых диапазонов и четыре действия с допустимой парой.
+        int pairs = 0, clicks = 0;
+        for (int h = 18; h <= 500; ++h) for (int d = 6; d <= 18; ++d) {
+            const float hf = h / 100.f, df = d / 100.f;
+            const bool valid = h - d >= 6;
+            assert((SettingRanges::boundHister(hf, df) == hf) == valid);
+            assert((SettingRanges::boundDelta(df, hf) == df) == valid);
+            ++pairs;
+            if (!valid) continue;
+            for (int step : {-6, 6}) {
+                assert(SettingRanges::boundHister(hf + step / 100.f, df) ==
+                       std::clamp(h + step, std::max(18, d + 6), 500) / 100.f);
+                assert(SettingRanges::boundDelta(df + step / 100.f, hf) ==
+                       std::clamp(d + step, 6, std::min(18, h - 6)) / 100.f);
+                clicks += 2;
+            }
+        }
+        assert(pairs == 6279 && clicks == 25032);
+    } else if (mode == "rectPair" || mode == "webPair" || mode == "profilePair") {
+        int cycle, h, d, first, second;
+        assert(sscanf(payload, "[%d,%d,%d,%d,%d,", &cycle, &h, &d, &first, &second) == 5);
+        cfg.cycleLim = cycle;
+        cfg.bodyValveNC = true;
+        cfg.histeresis = h / 100.f;
+        cfg.delta = d / 100.f;
+        configManager.saveConfig();
+        if (mode == "rectPair") {
+            // Отдельно подтверждаем каждую настройку и перечитываем сохранённую пару.
+            for (int clicks : {first, second}) {
+                if (!clicks) continue;
+                RectSetupMenu rectMenu(&lcd, &configManager);
+                editItem(rectMenu, std::abs(clicks) >= 10 ? 3 : 4,
+                         std::abs(clicks) >= 10 ? clicks / 10 : clicks, false);
+                configManager.loadConfig();
+            }
+        } else {
+            const string text(payload);
+            const String body = text.substr(text.find('{'), text.rfind('}') - text.find('{') + 1).c_str();
+            if (mode == "profilePair") profileRequest(&http, body);
+            else {
+                http.body = body;
+                settingsRequest(&http, [](){});
+            }
+            assert(http.code == 200);
+        }
+        assert(cfg.cycleLim == cycle && cfg.bodyValveNC);
     } else if (mode == "midProfile") {
         // Пара из профиля сохраняется без потери точности после смены настроек.
         SettingsUpdate(payload, true).applyMidterm(cfg, configManager);
@@ -1782,6 +1866,13 @@ int main(int argc, char** argv) {
         const bool shpora = test.find(".shpora.") != string::npos;
         cfg.bodyValveNC = test.find(".no.") == string::npos;
         cfg.cycleLim = shpora ? 1 : 3;
+        // А17. Фиксированные условия для проверки обоих порогов.
+        const bool threshold = test.find(".limits.") != string::npos;
+        if (threshold) {
+            cfg.speedTeloBase = 500;
+            cfg.shporaCorr = 1.13f;
+            cfg.minBodySpeed = mode == "floor" ? 450 : 300;
+        }
         cfg.teloRefDelayMin = restabilize && mode == "delay" ? 5 : 0;
         if (restabilize) cfg.reklapTime = 1;
         cfg.speedBodyCorr = 100;
@@ -1823,6 +1914,69 @@ int main(int argc, char** argv) {
             assert(engine.teloRefCaptured && engine.teloBmeReferenceCaptured);
             assert(logger.count("TELO: Reference captured") == 1);
         };
+        // А17. Вводим показание непосредственно в обработчик без округления датчиком.
+        if (threshold) {
+            engine.rtsarM = 78.0f;
+            data.pressure = pressure;
+            engine.lastShporaAdjustTime = millis() - (mode.find("early") == 0 ? 59000 : 60000);
+            logger.messages.clear();
+            const bool reduce = mode == "reduce";
+            const bool floor = mode == "floor";
+            const int closeBefore = outputs.bodyValveCloseMs;
+            if (mode == "pressure") {
+                data.pressure += 10;
+                cfg.pressureCoeff = 0.03f;
+            }
+            // При росте давления прежние 78,24 уже ниже скорректированного HISTER.
+            if (mode == "pressure") {
+                data.tsar.value = 78.24f;
+                engine.handleTelo();
+                assert(engine.currentStage == Stage::TELO && !engine.shporaReductionCount);
+            }
+            data.tsar.value = reduce || floor ? 78.06f : mode == "pressure" ? 78.55f :
+                mode.find("Above") != string::npos ? 78.40f : 78.24f;
+            engine.handleTelo();
+            if (reduce) {
+                assert(engine.currentStage == Stage::TELO && taking());
+                assert(std::abs(engine.speedShpora - 500.f / 1.13f) < .01f);
+                assert(outputs.bodyValveCloseMs > closeBefore);
+                data.tsar.value = 78.24f;
+                engine.handleTelo();
+            }
+            assert(engine.currentStage == Stage::FINISHING_WORK && !taking());
+            assert(engine.shporaReductionCount == (reduce ? 1 : 0));
+            assert(logger.count("Delta breach") == (reduce ? 1 : 0));
+            assert(logger.count("HYSTERESIS BREACH") == (floor ? 0 : 1));
+            assert(logger.count("Next reduction would drop") == (floor ? 1 : 0));
+            if (!reduce) assert(outputs.bodyValveCloseMs == closeBefore);
+            out << 1; return 0;
+        }
+        // А17. Смена метода не изменяет настройки температур.
+        if (test.find(".switch.") != string::npos) {
+            const bool valve = test.find(".valve.") != string::npos;
+            const bool keep = mode == "keep";
+            const bool nextShpora = keep ? shpora : !shpora;
+            if (mode == "lcd") {
+                RectSetupMenu rectMenu(&lcd, &configManager);
+                editItem(rectMenu, valve ? 7 : 2, valve ? 1 : shpora ? 2 : -2, false);
+            } else if (!keep) {
+                const String payload = valve ? R"({"bodyValveNC":false})" :
+                    shpora ? R"({"cycleLim":3})" : R"({"cycleLim":1})";
+                if (mode == "profile") profileRequest(&http, payload);
+                else {
+                    http.body = payload;
+                    settingsRequest(&http, [](){});
+                }
+                assert(http.code == 200);
+            }
+            engine.update();
+            assert(engine.currentStage == Stage::TELO && cfg.histeresis == .24f && cfg.delta == .06f);
+            assert(state.bodyMethodName == (nextShpora ? "Шпора" : "Стандарт"));
+            data.tsar.value = ref + .40f;
+            engine.update();
+            assert(engine.currentStage == (nextShpora || valve ? Stage::FINISHING_WORK : Stage::NASEBYA));
+            out << 1; return 0;
+        }
         // К моменту восстановления минимальный интервал между снижениями истёк.
         tick(60000);
         assert(taking() && !engine.shporaReductionCount);

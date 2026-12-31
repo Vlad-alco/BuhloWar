@@ -235,10 +235,19 @@ void ConfigManager::migrateSettings() {
     before[i] = EEPROM.read(i);
     if (before[i] != 0xFF) empty = false;
   }
-  // Формат 3 уже перенесён. Повторно проверяем только пару смены тары.
+  // А17. Исправление старой пары включаем в ту же запись, что MIDTERM и перенос формата.
+  const float savedH = readFloat(ADDR_HISTERESIS, 0.24f);
+  const float savedD = readFloat(ADDR_DELTA, 0.06f);
+  float h = savedH, d = savedD;
+  SettingRanges::boundRectPair(h, d);
+  const bool rectChanged = h != savedH || d != savedD;
+  if (h != savedH) writeFloat(ADDR_HISTERESIS, h);
+  if (d != savedD) writeFloat(ADDR_DELTA, d);
+
+  // В формате 3 не трогаем старые ячейки слива. Без изменений запись не нужна.
   if (version == 3) {
     review.midtermOnly = true;
-    if (!reviewMidterm()) return;
+    if (!reviewMidterm() && !rectChanged) return;
   } else {
     const int oldFlush = readInt(ADDR_ENG_CALIB_FLUSH_SEC, -1);
     // Старое число могло означать и секунды, и производительность клапана.
@@ -336,6 +345,8 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   currentConfig.histeresis = readFloat(ADDR_HISTERESIS, 0.24);
   currentConfig.correlation = readFloat(ADDR_CORRELATION, 1.13);
   currentConfig.delta = readFloat(ADDR_DELTA, 0.06);
+  // При отказе записи в памяти остаётся исходная пара, в работе соблюдаем зазор.
+  SettingRanges::boundRectPair(currentConfig.histeresis, currentConfig.delta);
   
   // Настройки дистилляции/ректификации
   currentConfig.razgonTemp = readInt(ADDR_RAZGON_TEMP, 30);

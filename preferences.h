@@ -2,6 +2,7 @@
 #define PREFERENCES_H
 
 #include <Arduino.h>
+#include <cmath>
 #include <EEPROM.h>  // Стандартная EEPROM
 #include "common.h"
 
@@ -17,6 +18,36 @@ namespace SettingRanges {
   };
 
   // А17. Начальные значения структуры. Чтение пустой памяти отдельно задано в А18.
+  // А17. Сравниваем сотые доли градуса, чтобы разница 0,24 − 0,18 не теряла шаг.
+  constexpr Integer hysteresis{18, 500, 6, 24};
+  constexpr Integer delta{6, 18, 6, 6};
+
+  inline int hundredths(float value, const Integer& range) {
+    if (!std::isfinite(value)) return range.initial;
+    if (value <= range.low / 100.0f) return range.low;
+    if (value >= range.high / 100.0f) return range.high;
+    return (int)roundf(value * 100.0f);
+  }
+
+  // При правке одного поля второе остаётся неизменным в обоих методах RECT.
+  inline float boundHister(float value, float d) {
+    const int low = hundredths(d, delta) + 6;
+    const int h = hundredths(value, hysteresis);
+    return (h < low ? low : h) / 100.0f;
+  }
+
+  inline float boundDelta(float value, float h) {
+    const int high = hundredths(h, hysteresis) - 6;
+    const int d = hundredths(value, delta);
+    return (d > high ? high : d) / 100.0f;
+  }
+
+  // А17. Когда приходят оба поля, сохраняем порог завершения в его базовых границах.
+  inline void boundRectPair(float& h, float& d) {
+    h = hundredths(h, hysteresis) / 100.0f;
+    d = boundDelta(d, h);
+  }
+
   constexpr Integer midTemp{785, 980, 1, 920};  // Десятые °C при 760 мм рт. ст.
   constexpr Integer midAbv{287, 944, 1, 560};   // Десятые процента в отборе
   constexpr Integer razgon{30, 80, 1, 78};
