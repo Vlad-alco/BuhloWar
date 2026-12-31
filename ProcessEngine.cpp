@@ -1423,7 +1423,7 @@ void ProcessEngine::handleDistBakstop() {
     // При ответе из диалога статус ещё содержит время ожидания смены тары.
     // Задержку контактора отсчитываем только от фактического входа в BAKSTOP.
     const unsigned long elapsed = (millis() - stageStartTime) / 1000UL;
-    if (elapsed >= configManager->getConfig().bakstopDelaySec || skipStageRequested)
+    if (elapsed >= activeBakstopSec || skipStageRequested)
         changeStage(Stage::FINISHING_WORK);
 }
 
@@ -1497,6 +1497,8 @@ void ProcessEngine::handleNasebya() {
                 }
                 // Принудительный переход при высокой температуре не означает нормализацию.
                 if (data.tsar.value < threshold) logger.log("TSAR normalized. Resuming TELO.");
+                // Принудительный возврат выше порога сохраняет прежний порядок новой фиксации.
+                else teloRefCaptured = false;
                 // Сброс таймера расчёта объёма: без этого первый dt_h
                 // после NASEBYA охватит всё время "на себя" (клапан был закрыт),
                 // и фантомный объём (скорость × время_NASEBYA) прибавится к bodyVolDone
@@ -1945,13 +1947,12 @@ void ProcessEngine::handleTelo() {
         // на тело. Отбор тела при этом идёт с начальной скоростью, объём
         // копится. teloRefDelayMin = 0 -> захват на первом же обороте ниже
         // (пройдёт проверка таймера мгновенно) — прежнее поведение.
-        teloRefTimerStart = millis();  // Этап 2.1: задержка захвата опоры — сим-время
-        teloRefCaptured = false;
-        // Референс давления захватывается ВМЕСТЕ с температурой (через задержку):
-        // поправка давления применяется к порогам rtsarM + delta/histeresis,
-        // поэтому оба референса должны быть согласованы по времени.
-        teloBmeReferenceCaptured = false;
-        teloBmeWasAvailable = currentStatus.bmeAvailable;
+        // А26. Обычный возврат сохраняет обе исходные опоры и время их фиксации.
+        if (!teloRefCaptured) {
+            teloRefTimerStart = stageStartTime;
+            teloBmeReferenceCaptured = false;
+            teloBmeWasAvailable = currentStatus.bmeAvailable;
+        }
         // =========================================================
         
         bodyOpenCor = cfg.bodyOpenSec * koff;
@@ -1978,7 +1979,7 @@ void ProcessEngine::handleTelo() {
                  + " (cycleLim=" + String(cfg.cycleLim)
                  + ", bodyValveNC=" + String(cfg.bodyValveNC ? "true" : "false") + ")");
         // rtsarM ещё не зафиксирован — покажем план захвата
-        logger.log("  rtsarM: pending (capture in " + String(cfg.teloRefDelayMin) + " min)"
+        if (!teloRefCaptured) logger.log("  rtsarM: pending (capture in " + String(activeRefDelayMin) + " min)"
                  + "  BME: " + String(currentStatus.bmeAvailable ? "OK" : "NOT AVAILABLE"));
         logger.log("  bodyOpenCor: " + String(bodyOpenCor, 1) + "s"
                  + "  Initial Speed: " + String(speedShpora * (cfg.bodyValveNC ? cfg.speedBodyCorr / 100.0f : 1.0f), 1) + "ml/h");
@@ -2011,7 +2012,7 @@ void ProcessEngine::handleTelo() {
     // cfg.teloRefDelayMin минут (0 = сразу, прежнее поведение).
     // Кламп локальной копии: отрицательное значение из EEPROM/профиля
     // не превратится в огромный unsigned-интервал (захват бы никогда не случился).
-    int refDelayMin = cfg.teloRefDelayMin;
+    int refDelayMin = activeRefDelayMin;
     if (refDelayMin < 0) refDelayMin = 0;
     if (!teloRefCaptured && data.isTsarValid() && millis() - teloRefTimerStart >= (unsigned long)refDelayMin * 60000UL) {
         teloRefCaptured = true;
@@ -2280,11 +2281,11 @@ void ProcessEngine::handleFinishingWork() {
      // === НОВОЕ: Расчет остатка времени для веб-интерфейса ===
     // Если прошло меньше 300 сек, вычисляем разницу. Иначе 0.
     SystemConfig& cfgFin2 = configManager->getConfig();
-    currentStatus.finishingRemainSec = (elapsedSec < cfgFin2.coolingDurationSec) ? (cfgFin2.coolingDurationSec - elapsedSec) : 0;
+    currentStatus.finishingRemainSec = (elapsedSec < activeCoolingSec) ? (activeCoolingSec - elapsedSec) : 0;
     // ======================================================
-    if (elapsedSec >= cfgFin2.coolingDurationSec || skipStageRequested) {
-        if (skipStageRequested && elapsedSec < cfgFin2.coolingDurationSec) {
-            logger.log("FINISHING: cooling skipped by operator (elapsed " + String(elapsedSec) + "s of " + String(cfgFin2.coolingDurationSec) + "s)");
+    if (elapsedSec >= activeCoolingSec || skipStageRequested) {
+        if (skipStageRequested && elapsedSec < activeCoolingSec) {
+            logger.log("FINISHING: cooling skipped by operator (elapsed " + String(elapsedSec) + "s of " + String(activeCoolingSec) + "s)");
         }
         // === Сессия 20: БЕЗОПАСНОСТЬ ИНДУКЦИИ (одобрено автором) ===
         // При нагреве индукцией (heaterType=1) система НЕ управляет нагревом —
@@ -2434,6 +2435,10 @@ void ProcessEngine::changeStage(Stage newStage) {
     returnBlocked = false;
     previousStage = currentStage;
     currentStage = newStage;
+    // Снимок делаем при переходе, до следующего прохода обработчика.
+    if (newStage == Stage::BAKSTOP) activeBakstopSec = configManager->getConfig().bakstopDelaySec;
+    if (newStage == Stage::TELO && !teloRefCaptured)
+        activeRefDelayMin = configManager->getConfig().teloRefDelayMin;
     stageStartTime = millis();  // Этап 2.1: таймер этапа в сим-времени
     // === Сессия 20: флаг ручного перехода одноразовый — при смене этапа гасим,
     // чтобы он не «протёк» в следующий этап и не вызвал каскад пропусков ===
@@ -2441,7 +2446,8 @@ void ProcessEngine::changeStage(Stage newStage) {
     if (newStage != Stage::RAZGON) razgonMixerStarted = false;
     currentStatus.stageName = getStageName(newStage);
     if (finishing) {
-        currentStatus.finishingRemainSec = configManager->getConfig().coolingDurationSec;
+        activeCoolingSec = configManager->getConfig().coolingDurationSec;
+        currentStatus.finishingRemainSec = activeCoolingSec;
         currentStatus.processTimeSec = (stageStartTime - processStartTime) / 1000;
         currentStatus.stageTimeSec = 0;
         if (stopReceipt) {

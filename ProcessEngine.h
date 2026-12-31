@@ -126,6 +126,10 @@ private:
     int shporaReductionCount = 0; // Количество снижений скорости в Шпоре
     unsigned long processStartTime = 0;
     unsigned long stageStartTime = 0;
+    // Длительности уже начатых отсчётов не зависят от следующих правок.
+    int activeCoolingSec = 300;
+    int activeBakstopSec = 5;
+    int activeRefDelayMin = 5;
     
     enum class Stage {
         IDLE,

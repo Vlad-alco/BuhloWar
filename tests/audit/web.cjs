@@ -632,6 +632,12 @@ function engineeringProbe(html) {
         ['headsShareKssStd',1,0.01,[-1, 10, -3, 3]],
         ['headsShareKssAkatelo',1,0.01,[-5, 30, -15, 15]],
         ['pressureCoeff',0.001,1.0,[-0.02, 0.04, -0.028, 0.028]],
+        ['coolingDurationSec',30,1.0,[-60, 600, -300, 300]],
+        ['bakstopDelaySec',1,1.0,[0, 30, -5, 5]],
+        ['calibDrySec',5,1.0,[-5, 30, -10, 10]],
+        ['calibCapacitySec',10,1.0,[-30, 120, -60, 60]],
+        ['calibFlushSec',5,1.0,[-5, 60, -15, 15]],
+        ['teloRefDelayMin',1,1.0,[0, 60, -5, 5]],
     ]) for (const value of cases) {
         const node = {};
         const ctx = {currentData:{cfg:{eng:{[field]:Math.abs(value)*unit}}},cloudMode:false,
@@ -642,7 +648,7 @@ function engineeringProbe(html) {
                 rows.push([field, Number(node.textContent), JSON.parse(req.body)]);
                 return new Promise(() => {});
             }};
-        const action = "adjEng('" + field + "'," + (value < 0 ? -step : step) + (unit === 0.01 ? ",-100" : "") + ")";
+        const action = "adjEng('" + field + "'," + (value <= 0 ? -step : step) + (unit === 0.01 ? ",-100" : "") + ")";
         assert.equal(html.split('onclick="' + action + '"').length, 2);
         vm.runInNewContext(script + '\nopenEngMenu();' + action + ';saveEngMenu();',ctx,{timeout:1000});
     }

@@ -189,10 +189,10 @@ struct SettingsUpdate {
     if (headsShareKssStd) cfg.headsShareKssStd = limitFloat(*headsShareKssStd, 0.01f, 0.1f);
     if (headsShareKssAkatelo) cfg.headsShareKssAkatelo = limitFloat(*headsShareKssAkatelo, 0.05f, 0.3f);
     if (pressureCoeff) cfg.pressureCoeff = limitFloat(*pressureCoeff, 0.02f, 0.04f);
-    if (coolingDurationSec) cfg.coolingDurationSec = *coolingDurationSec;
-    if (bakstopDelaySec) cfg.bakstopDelaySec = *bakstopDelaySec;
-    if (calibDrySec) cfg.calibDrySec = *calibDrySec;
-    if (calibCapacitySec) cfg.calibCapacitySec = *calibCapacitySec;
+    if (coolingDurationSec) cfg.coolingDurationSec = limit(*coolingDurationSec, 60, 600);
+    if (bakstopDelaySec) cfg.bakstopDelaySec = limit(*bakstopDelaySec, 0, 30);
+    if (calibDrySec) cfg.calibDrySec = limit(*calibDrySec, 5, 30);
+    if (calibCapacitySec) cfg.calibCapacitySec = limit(*calibCapacitySec, 30, 120);
     if (calibFlushSec) cfg.calibFlushSec = limit(*calibFlushSec, 5, 60);
     if (teloRefDelayMin) cfg.teloRefDelayMin = limit(*teloRefDelayMin, 0, 60);
     if (cloudUrl) cloudUrl->toCharArray(cfg.cloudUrl, sizeof(cfg.cloudUrl));

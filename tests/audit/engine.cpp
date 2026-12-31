@@ -1193,7 +1193,8 @@ static void rangeProbe(const string& mode, const char* payload) {
         }
         std::cout << "[" << http.code << "," << menuJson() << ",[" << cfg.shporaCorr << "," << cfg.shporaStabMs
                   << "," << cfg.speedGolovyBase << "," << cfg.speedTeloBase << "," << cfg.distHeadsSpeed << "," << cfg.minBodySpeed
-                  << "," << cfg.headsShareStd << "," << cfg.headsShareKssSpit << "," << cfg.headsShareKssStd << "," << cfg.headsShareKssAkatelo << "," << cfg.pressureCoeff << "," << cfg.headsTargetMl() << "]" << "]\n";
+                  << "," << cfg.headsShareStd << "," << cfg.headsShareKssSpit << "," << cfg.headsShareKssStd << "," << cfg.headsShareKssAkatelo << "," << cfg.pressureCoeff << "," << cfg.headsTargetMl()
+                  << "," << cfg.coolingDurationSec << "," << cfg.bakstopDelaySec << "," << cfg.calibDrySec << "," << cfg.calibCapacitySec << "," << cfg.calibFlushSec << "," << cfg.teloRefDelayMin  << "]" << "]\n";
     };
     report();
     EEPROM.bytes = EEPROM.persisted;
@@ -2455,6 +2456,22 @@ int main(int argc, char** argv) {
         engine.update();
         assert(engine.currentStage == Stage::TELO && !engine.teloRefCaptured);
         const auto start = engine.teloRefTimerStart;
+        if (mode == "shorter" || mode == "longer") {
+            cfg.teloRefDelayMin = mode == "shorter" ? 0 : 60;
+            clockms = start + 59999;
+            data.tsar.readAt = millis();
+            engine.handleTelo();
+            assert(!engine.teloRefCaptured);
+            ++clockms;
+            engine.handleTelo();
+            assert(engine.teloRefCaptured);
+            const float ref = engine.rtsarM;
+            cfg.teloRefDelayMin = 5;
+            data.tsar.value -= .125f;
+            engine.handleTelo();
+            assert(engine.rtsarM == ref && logger.count("TELO: Reference captured") == 1);
+            out << 1; return 0;
+        }
         const auto& loss = state.sensorLoss;
         auto taking = [&]() {
             return cfg.bodyValveNC ? outputs.isBodyValveCycling() : outputs.isBodyValveOpen();
@@ -3911,6 +3928,51 @@ int main(int argc, char** argv) {
         assert(!engine.processRunning && !configManager.isProcessRunning());
         out << 1;
         return 0;
+    }
+    // Снимки длительностей на старте и точное истечение по модельным часам.
+    if (test.rfind("endTime.",0) == 0) {
+        int delay, cool;
+        assert(sscanf(test.c_str(),"endTime.%d.%d",&delay,&cool)==2);
+        cfg.bakstopDelaySec = delay;
+        cfg.coolingDurationSec = cool;
+        engine.changeStage(Stage::BAKSTOP);
+        cfg.bakstopDelaySec = delay == 0 ? 30 : 0;
+        if (delay) {
+            clockms = engine.stageStartTime + delay*1000 - 1;
+            engine.handleDistBakstop();
+            assert(engine.currentStage == Stage::BAKSTOP);
+            ++clockms;
+        }
+        engine.handleDistBakstop();
+        assert(engine.currentStage == Stage::FINISHING_WORK && state.finishingRemainSec == cool);
+        cfg.coolingDurationSec = cool == 60 ? 600 : 60;
+        clockms = engine.stageStartTime + cool*1000 - 1;
+        engine.handleFinishingWork();
+        assert(state.finishingRemainSec == 1 && outputs.isWaterValveOpen());
+        ++clockms;
+        engine.handleFinishingWork();
+        assert(!engine.processRunning && !outputs.isWaterValveOpen());
+        out << 1; return 0;
+    }
+    if (test.rfind("calTime.",0) == 0) {
+        int item,valve,sec;
+        assert(sscanf(test.c_str(),"calTime.%d.%d.%d",&item,&valve,&sec)==3);
+        engine.changeStage(Stage::VALVE_CAL);
+        auto& menu = *engine.valveCalMenu;
+        auto& w = menu.getWizardState();
+        const Cmd starts[] = {Cmd::CALIB_START_DRY,Cmd::CALIB_START_FLUSH,Cmd::CALIB_START_CAPACITY};
+        int* timers[] = {&cfg.calibDrySec,&cfg.calibFlushSec,&cfg.calibCapacitySec};
+        *timers[item] = sec;
+        engine.handleCommand(starts[item],valve);
+        *timers[item] = sec == 30 ? 60 : 30;
+        assert(w.isTestRunning && w.testDurationSec == sec);
+        clockms = w.testStartTime + sec*1000 - 1;
+        menu.update();
+        assert(w.isTestRunning);
+        ++clockms;
+        menu.update();
+        assert(!w.isTestRunning);
+        out << 1; return 0;
     }
     if (test.rfind("abort", 0) == 0) {
         const int n = std::stoi(test.substr(5));
