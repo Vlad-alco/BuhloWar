@@ -48,6 +48,7 @@ enum class CalibStep {
 
 // === СОСТОЯНИЕ МАСТЕРА КАЛИБРОВКИ ===
 struct CalibWizardState {
+  int measurementId = 0; // Ноль до первого завершённого замера.
   CalibValve valve = CalibValve::HEADS;    // HEADS / BODY_NC / BODY_NO
   CalibStep step = CalibStep::IDLE;
   bool launchedByProcess = false;           // true = авто (LCD+Web sync), false = ручной Web only
@@ -76,6 +77,7 @@ private:
   
   // Состояние мастера
   CalibWizardState wizard;
+  int lastMeasurementId = 0; // Не сбрасывать при отмене или смене клапана.
   
   bool exitConfirmed = false;
   
@@ -654,6 +656,10 @@ public:
           
           case CalibStep::CAPACITY: {
             // Замер завершён → ввод объёма
+            // Случайное начало после перезагрузки, затем новый номер на каждую попытку.
+            if (!lastMeasurementId) lastMeasurementId = esp_random() % 2147483647u;
+            lastMeasurementId = lastMeasurementId == 2147483647 ? 1 : lastMeasurementId + 1;
+            wizard.measurementId = lastMeasurementId;
             wizard.step = CalibStep::INPUT_VOLUME;
             currentState = CalibState::WIZARD_INPUT;
             // Мерная ёмкость даёт мл, прежняя производительность хранится в мл/мин.

@@ -210,7 +210,7 @@ CASES = [
     *[("A17", f"endTime.{delay}.{cool}", ("DIST",), "1", None)
       for delay in (0,5,30) for cool in (60,300,600)],
     *[("A17", f"capInput.{valve}.{ml}", RECT, "1", None)
-      for valve in (1,2,3) for ml in (0,1,4,9,10,30,499,500,501)],
+      for valve in (1,2,3) for ml in (0,1,4,9,10,30,31,499,500,501)],
     *[("A17", f"calTime.{item}.{valve}.{sec}", RECT, "1", None)
       for item, periods in enumerate(((5,10,30),(5,15,60),(30,60,120)))
       for valve in (1,2,3) for sec in periods],

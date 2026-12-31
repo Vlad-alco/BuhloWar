@@ -350,9 +350,9 @@ async function probe(file, landscape) {
         const buttons = [{},{},{}], panel = {style:{}};
         let sent = 0;
         const wizardCtx = vm.createContext({
-            currentData:{}, calibWizard:{step:0}, _getValveNum:()=>1,
+            currentData:{}, calibWizard:{step:0,measurementId:987}, _getValveNum:()=>1,
             document:{querySelectorAll:()=>buttons,getElementById:id=>id==='calib-wizard-panel'?panel:null},
-            fetch:async()=>{sent++;return {ok:true};}
+            fetch:async(url,opt)=>{assert.equal(JSON.parse(opt.body).measurementId,987);sent++;return {ok:true};}
         });
         for (const fn of ['valveWizardAllowed','updateValveButtons','_calibSend'])
             vm.runInContext(source(html,fn),wizardCtx);

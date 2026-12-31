@@ -4075,19 +4075,32 @@ int main(int argc, char** argv) {
             menu.update();
         }
         assert(w.step == CalibStep::INPUT_VOLUME && !w.enteredVolume && !w.sanityWarn);
-        assert(engine.handleCommand(Cmd::CALIB_SET_VOLUME,30,valve%3+1)==EngineResponse::ERROR_INVALID_STATE && EEPROM.persisted==old);
+        assert(engine.handleCommand(Cmd::CALIB_SET_VOLUME,30,valve%3+1,w.measurementId)==EngineResponse::ERROR_INVALID_STATE && EEPROM.persisted==old);
         if (ml) {
             menu.handleUpButton();
             assert(w.enteredVolume == 1);
             w.enteredVolume = ml;
         }
-        if (ml==30) {
+        if (ml==30 || ml==31) {
+            int first = w.measurementId;
+            assert(first>0);
+            assert(engine.handleCommand(Cmd::CALIB_REDOMEASURE,0,valve,first)==EngineResponse::OK);
+            menu.handleSetButton();
+            clockms = w.testStartTime + w.testDurationSec*1000;
+            menu.update();
+            assert(w.step==CalibStep::INPUT_VOLUME && w.measurementId>0 && w.measurementId!=first);
+            for (auto cmd : {Cmd::CALIB_SET_VOLUME,Cmd::CALIB_REDOMEASURE,Cmd::CALIB_SAVE_ANYWAY})
+                assert(engine.handleCommand(cmd,ml,valve,first)==EngineResponse::ERROR_INVALID_STATE);
+            assert(EEPROM.persisted==old && w.step==CalibStep::INPUT_VOLUME);
             http.body = String("{\"cmd\":\"CALIB_SET_VOLUME\",\"valve\":")+String(valve)+",\"volume\":30}";
+            CommandEndpoint{}.handleApiCommand();
+            assert(http.code==400 && queue.empty());
+            http.body = String("{\"cmd\":\"CALIB_SET_VOLUME\",\"valve\":")+String(valve)+",\"volume\":"+String(ml)+",\"measurementId\":"+String(w.measurementId)+"}";
             CommandEndpoint{}.handleApiCommand();
             assert(http.code==200 && queue.size()==1 && queue.back().measuredValve==valve);
             auto msg=queue.back();
             engine.executeQueued(msg);
-            assert(engine.handleCommand(msg.command,msg.param,msg.measuredValve)==EngineResponse::ERROR_INVALID_STATE);
+            assert(engine.handleCommand(msg.command,msg.param,msg.measuredValve,msg.measurementId)==EngineResponse::ERROR_INVALID_STATE);
         } else menu.handleSetButton();
         int expected = 122+valve;
         if (ml<=0 || ml>500) {

@@ -171,6 +171,7 @@ struct SystemStatus {
     // === СОСТОЯНИЕ МАСТЕРА КАЛИБРОВКИ КЛАПАНОВ ===
     struct CalibWizard {
         int valve = 0;           // 0=none, 1=heads, 2=body_nc, 3=body_no
+        int measurementId = 0;
         int step = 0;            // 0=idle, 1=dry_run, 2=flush(Этап 2.2), 3=capacity, 4=input_volume, 5=result
         bool isRunning = false;  // true = идёт таймер (пролив / слив / capacity)
         int remainingSec = 0;    // Оставшиеся секунды
@@ -327,6 +328,7 @@ struct CommandMessage {
     uint32_t generation = 0;
     UiCommand command;
     int param = 0;
+    int measurementId = 0;
     int measuredValve = 0; // Номер клапана передаём вместе с объёмом до исполнения.
     
     CommandMessage() : command(UiCommand::NONE), param(0) {}

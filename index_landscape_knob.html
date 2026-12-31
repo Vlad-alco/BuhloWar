@@ -4162,7 +4162,7 @@
         function showCalibStep(step){_hideAllCalibSteps();const elId=stepToElId[step]||('calib-step-'+step);const stepEl=document.getElementById(elId);if(stepEl){stepEl.style.display='';calibWizard.step=step;}}
         function _getValveNum(){return calibWizard.valve==='heads'?1:(calibWizard.valve==='body_nc'?2:3);}
         function _calibSend(cmd,extra){if (!valveWizardAllowed()) return;
-            return fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({cmd,valve:_getValveNum()},extra||{}))}).then(async response => {
+            return fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({cmd,valve:_getValveNum(), measurementId:calibWizard.measurementId},extra||{}))}).then(async response => {
                 if (!response.ok) alert('Команда не принята. ' + await response.text());
                 return response;
             });}
@@ -4246,7 +4246,8 @@
                 if(cw.step===5&&cw.capacity>0){const re=document.getElementById('calib-result-cap');if(re)re.textContent=Math.round(cw.capacity);updateValveCalibrationStatus();}
                 calibWizard.step=cw.step;calibWizard.valve={1:'heads',2:'body_nc',3:'body_no'}[cw.valve]||'';
                 // Новый замер начинается с пустого поля, без подстановки мл/мин.
-                if (cw.step === 4 && calibWizard._lastInputStep !== 4) {
+                if (cw.step === 4 && (calibWizard._lastInputStep !== 4 || calibWizard.measurementId !== cw.measurementId)) {
+                    calibWizard.measurementId = cw.measurementId;
                     calibWizard._lastInputStep = 4;
                     calibWizard.volume = 0;
                     const el = document.getElementById('calib-volume');

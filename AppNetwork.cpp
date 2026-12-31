@@ -842,6 +842,7 @@ void AppNetwork::handleApiStatus() {
     // === СОСТОЯНИЕ МАСТЕРА КАЛИБРОВКИ ===
     json += ",\"calibWizard\":{";
     json += "\"valve\":" + String(status.calibWizard.valve) + ",";
+    json += "\"measurementId\":" + String(status.calibWizard.measurementId) + ",";
     json += "\"step\":" + String(status.calibWizard.step) + ",";
     json += "\"isRunning\":" + String(status.calibWizard.isRunning ? "true" : "false") + ",";
     json += "\"remainingSec\":" + String(status.calibWizard.remainingSec) + ",";
@@ -1043,16 +1044,17 @@ void AppNetwork::handleApiCommand() {
         const auto action = parsed.getString("cmd");
         const auto valve = parsed.getInt("valve");
         const auto volume = parsed.getInt("volume");
-        if (reason.length() || !action || !valve || *valve < 1 || *valve > 3 ||
+        const auto measurementId = parsed.getInt("measurementId");
+        if (!measurementId || *measurementId <= 0 || reason.length() || !action || !valve || *valve < 1 || *valve > 3 ||
             (*action != "CALIB_SET_VOLUME" && *action != "CALIB_SAVE_ANYWAY" && *action != "CALIB_REDOMEASURE") ||
             (*action == "CALIB_SET_VOLUME" && (!volume || *volume < 0 || *volume > 9999))) {
             logger.log("CALIB: неверная команда замера");
-            server->send(400, "text/plain; charset=utf-8", "Проверьте клапан и объём");
+            server->send(400, "text/plain; charset=utf-8", "Обновите страницу и проверьте замер, клапан и объём");
             return;
         }
         const UiCommand cmd = *action == "CALIB_SET_VOLUME" ? UiCommand::CALIB_SET_VOLUME :
             *action == "CALIB_SAVE_ANYWAY" ? UiCommand::CALIB_SAVE_ANYWAY : UiCommand::CALIB_REDOMEASURE;
-        accepted = submitLocal(cmd, volume.value_or(0), id, *valve);
+        accepted = submitLocal(cmd, volume.value_or(0), id, *valve, *measurementId);
     }
     else if (body.indexOf("\"cmd\":\"IDENTIFY_") > 0) {
         if      (body.indexOf("TSAR") > 0) sendCmd(UiCommand::IDENTIFY_TSAR);

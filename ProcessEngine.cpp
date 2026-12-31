@@ -201,6 +201,7 @@ void ProcessEngine::update() {
         // Копируем состояние в статус для Web
         CalibWizardState& ws = valveCalMenu->getWizardState();
         currentStatus.calibWizard.valve = (int)ws.valve + 1;  // 0-based to 1-based
+        currentStatus.calibWizard.measurementId = ws.measurementId;
         currentStatus.calibWizard.step = (int)ws.step;
         currentStatus.calibWizard.isRunning = ws.isTestRunning;
         currentStatus.calibWizard.totalSec = ws.testDurationSec;
@@ -584,7 +585,7 @@ void ProcessEngine::executeQueued(const CommandMessage& msg) {
     // Для отклонённого ответа вызывающий получит обычный код ошибки.
     const bool finishRequest = stop || msg.command == UiCommand::SENSOR_FINISH;
     if (finishRequest) stopReceipt = msg.receipt;
-    const EngineResponse result = handleCommand(msg.command, msg.param, msg.measuredValve);
+    const EngineResponse result = handleCommand(msg.command, msg.param, msg.measuredValve, msg.measurementId);
     if (msg.receipt && (!finishRequest || stopReceipt)) {
         msg.receipt->result.store(cooling ? 100 : int(result));
     }
@@ -637,7 +638,7 @@ EngineResponse ProcessEngine::answerSensorLoss(UiCommand command, int questionId
     return result;
 }
 
-EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int measuredValve) {
+EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int measuredValve, int measurementId) {
     // СТОП имеет приоритет над диалогами, включая любой экран мастера.
     if (processRunning && (command == UiCommand::START_DIST || command == UiCommand::START_RECT))
         return EngineResponse::ERROR_BUSY;
@@ -747,10 +748,11 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
         command == UiCommand::CALIB_REDOMEASURE) {
         if (!valveCalMenu) return EngineResponse::ERROR_INVALID_STATE;
         const auto& w = valveCalMenu->getWizardState();
-        if (w.isTestRunning || w.step != CalibStep::INPUT_VOLUME || measuredValve != int(w.valve)+1 ||
+        if (measurementId <= 0 || measurementId != w.measurementId ||
+            w.isTestRunning || w.step != CalibStep::INPUT_VOLUME || measuredValve != int(w.valve)+1 ||
             (command == UiCommand::CALIB_SAVE_ANYWAY && !w.sanityWarn) ||
             (command == UiCommand::CALIB_SET_VOLUME && w.sanityWarn)) {
-            logger.log("CALIB: отказ, неверный клапан или шаг замера");
+            logger.log("CALIB: отказ, неверный клапан, шаг или номер замера");
             return EngineResponse::ERROR_INVALID_STATE;
         }
     }
