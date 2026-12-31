@@ -59,6 +59,9 @@ private:
   }
   
   void setCurrentValue(int itemIndex, int value) {
+    // А16. Меню и веб меняют общие поля по очереди.
+    SettingsLock ram(configMutex);
+    if (!ram) return;
     SystemConfig& cfg = config->getConfig();
     switch(itemIndex) {
       case 0: cfg.emergencyTime = value; break;

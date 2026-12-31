@@ -213,11 +213,30 @@ struct ConfigReview {
   void add(const char* line, const String& explanation);
 };
 
+struct SettingsUpdate;
+extern SemaphoreHandle_t eepromMutex;
+
+// А16. Если нужны обе защиты, сначала берём память, потом конфигурацию.
+// Деструктор освобождает только успешно занятую блокировку, в том числе при отказе.
+class SettingsLock {
+  SemaphoreHandle_t handle;
+public:
+  explicit SettingsLock(SemaphoreHandle_t mutex, uint32_t wait = portMAX_DELAY)
+      : handle(mutex && xSemaphoreTake(mutex, wait) ? mutex : 0) {}
+  ~SettingsLock() { if (handle) xSemaphoreGive(handle); }
+  SettingsLock(const SettingsLock&) = delete;
+  SettingsLock& operator=(const SettingsLock&) = delete;
+  explicit operator bool() const { return handle != 0; }
+};
+
 class ConfigManager {
 private:
   SystemConfig currentConfig;
   ConfigReview review;
   void migrateSettings();
+  void markSettingsSaved();
+  bool writeFullConfig(SystemConfig& snapshot, bool saveAddresses);
+  bool stopWritePending = false;  // Только основной цикл. СТОП не ждёт веб-запись.
   
 public:
   ConfigManager() {}
@@ -231,7 +250,8 @@ public:
   // Этап 4 (C2): потокобезопасная копия конфига для задачи на другом ядре.
   // Копируется под мьютексом — читающий поток не увидит «половину» записи.
   bool getConfigCopy(SystemConfig& out);
-  bool setConfig(const SystemConfig& newConfig);
+  bool saveChanges(const SettingsUpdate& changes);
+  void flushStoppedProcess();
   
   bool startProcess(ProcessType process);
   void stopProcess();

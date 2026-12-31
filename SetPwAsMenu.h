@@ -126,9 +126,14 @@ public:
       }
     } else {
       // Сохранение
-      SystemConfig& cfg = config->getConfig();
-      if (selectedItem == 0) cfg.power = (float)tempEditValue;
-      if (selectedItem == 1) cfg.asVolume = (float)tempEditValue;
+      {
+        // А16. Меню и веб меняют общие поля по очереди.
+        SettingsLock ram(configMutex);
+        if (!ram) return;
+        SystemConfig& cfg = config->getConfig();
+        if (selectedItem == 0) cfg.power = (float)tempEditValue;
+        if (selectedItem == 1) cfg.asVolume = (float)tempEditValue;
+      }
       
       config->saveConfig();       // Сохраняем power, asVolume (основные настройки)
       config->saveRectConfig();    // Сохраняем RECT-специфичные настройки

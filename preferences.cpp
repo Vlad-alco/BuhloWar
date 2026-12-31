@@ -1,4 +1,5 @@
 #include "preferences.h"
+#include "SettingsUpdate.h"
 #include <math.h>
 
 // Определение глобальной переменной
@@ -274,12 +275,25 @@ void ConfigManager::begin() {
     review.add("EEPROM open failed", "Ошибка открытия памяти настроек");
     return;
   }
-  migrateSettings();
+  // При загрузке сеть ещё не запущена. Используем общий порядок доступа и здесь.
+  {
+    SettingsLock storage(eepromMutex);
+    if (!storage || !configMutex) {
+      review.failed = true;
+      review.add("Config lock failed", "Нет защиты настроек при загрузке");
+      return;
+    }
+    migrateSettings();
+  }
   loadConfig();
   Serial.println("ConfigManager initialized with EEPROM");
 }
 
 void ConfigManager::loadConfig(bool restoreProcess) {
+  SettingsLock storage(eepromMutex);
+  if (!storage) return;
+  SettingsLock ram(configMutex);
+  if (!ram) return;
   // Основные настройки
   currentConfig.heaterType = readInt(ADDR_HEATER_TYPE, 0);
   currentConfig.power = readInt(ADDR_POWER, 3500);
@@ -402,104 +416,120 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   Serial.println("Config loaded from EEPROM");
 }
 
+// Метка успешной записи не должна изменяться во время копирования настроек.
+void ConfigManager::markSettingsSaved() {
+  SettingsLock ram(configMutex);
+  if (!ram) return;
+  currentConfig.localChangeTimestamp = millis();
+  currentConfig.configChangedLocally = true;
+}
+
 void ConfigManager::saveConfig() {
+  SettingsLock storage(eepromMutex);
+  if (!storage) return;
+  SystemConfig snapshot;
+  if (!getConfigCopy(snapshot)) return;
+  writeFullConfig(snapshot, true);
+}
+
+// А16. Одна запись охватывает все настройки DIST и RECT, кроме состояния процесса.
+bool ConfigManager::writeFullConfig(SystemConfig& snapshot, bool saveAddresses) {
   // Основные настройки
-  writeInt(ADDR_HEATER_TYPE, currentConfig.heaterType);
-  writeInt(ADDR_POWER, currentConfig.power);
-  writeInt(ADDR_AS_VOLUME, currentConfig.asVolume);
+  writeInt(ADDR_HEATER_TYPE, snapshot.heaterType);
+  writeInt(ADDR_POWER, snapshot.power);
+  writeInt(ADDR_AS_VOLUME, snapshot.asVolume);
   // Сессия 14: явный объём голов (мл), 0 = авто
-  writeInt(ADDR_HEADS_MANUAL_ML, currentConfig.headsManualMl);
-  writeInt(ADDR_TSA_LIMIT, currentConfig.tsaLimit);
-  writeFloat(ADDR_HISTERESIS, currentConfig.histeresis);
-  writeFloat(ADDR_CORRELATION, currentConfig.correlation);
-  writeFloat(ADDR_DELTA, currentConfig.delta);
+  writeInt(ADDR_HEADS_MANUAL_ML, snapshot.headsManualMl);
+  writeInt(ADDR_TSA_LIMIT, snapshot.tsaLimit);
+  writeFloat(ADDR_HISTERESIS, snapshot.histeresis);
+  writeFloat(ADDR_CORRELATION, snapshot.correlation);
+  writeFloat(ADDR_DELTA, snapshot.delta);
   
   // Настройки дистилляции/ректификации
-  writeInt(ADDR_RAZGON_TEMP, currentConfig.razgonTemp);
-  writeInt(ADDR_CYCLE_LIM, currentConfig.cycleLim);
-  writeBool(ADDR_USE_HEAD_VALVE, currentConfig.useHeadValve);
-  writeBool(ADDR_HEADS_TYPE_KSS, currentConfig.headsTypeKSS);
-  writeBool(ADDR_BODY_VALVE_NC, currentConfig.bodyValveNC);
-  writeInt(ADDR_BAK_STOP_TEMP, currentConfig.bakStopTemp);
-  writeBool(ADDR_FULL_PWR, currentConfig.fullPwr);
+  writeInt(ADDR_RAZGON_TEMP, snapshot.razgonTemp);
+  writeInt(ADDR_CYCLE_LIM, snapshot.cycleLim);
+  writeBool(ADDR_USE_HEAD_VALVE, snapshot.useHeadValve);
+  writeBool(ADDR_HEADS_TYPE_KSS, snapshot.headsTypeKSS);
+  writeBool(ADDR_BODY_VALVE_NC, snapshot.bodyValveNC);
+  writeInt(ADDR_BAK_STOP_TEMP, snapshot.bakStopTemp);
+  writeBool(ADDR_FULL_PWR, snapshot.fullPwr);
   
   // Настройки миксера
-  writeInt(ADDR_MIXER_ON_TIME, currentConfig.mixerOnTime);
-  writeInt(ADDR_MIXER_OFF_TIME, currentConfig.mixerOffTime);
-  writeBool(ADDR_MIXER_ENABLED, currentConfig.mixerEnabled);
+  writeInt(ADDR_MIXER_ON_TIME, snapshot.mixerOnTime);
+  writeInt(ADDR_MIXER_OFF_TIME, snapshot.mixerOffTime);
+  writeBool(ADDR_MIXER_ENABLED, snapshot.mixerEnabled);
   
   // Сохраняем совместимость старых настроек при полной записи (А14).
-  writeInt(ADDR_HEAD_OPEN_SEC, currentConfig.headOpenSec);
-  writeInt(ADDR_HEAD_CLOSE_SEC, currentConfig.headCloseSec);
-  writeInt(ADDR_BODY_OPEN_SEC, currentConfig.bodyOpenSec);
-  writeInt(ADDR_BODY_CLOSE_SEC, currentConfig.bodyCloseSec);
+  writeInt(ADDR_HEAD_OPEN_SEC, snapshot.headOpenSec);
+  writeInt(ADDR_HEAD_CLOSE_SEC, snapshot.headCloseSec);
+  writeInt(ADDR_BODY_OPEN_SEC, snapshot.bodyOpenSec);
+  writeInt(ADDR_BODY_CLOSE_SEC, snapshot.bodyCloseSec);
   
   // Безопасность
-  writeInt(ADDR_EMERGENCY_TIME, currentConfig.emergencyTime);
-  writeInt(ADDR_NASEB_TIME, currentConfig.nasebTime);
-  writeInt(ADDR_REKLAP_TIME, currentConfig.reklapTime);
-  writeInt(ADDR_BOX_MAX_TEMP, currentConfig.boxMaxTemp);
+  writeInt(ADDR_EMERGENCY_TIME, snapshot.emergencyTime);
+  writeInt(ADDR_NASEB_TIME, snapshot.nasebTime);
+  writeInt(ADDR_REKLAP_TIME, snapshot.reklapTime);
+  writeInt(ADDR_BOX_MAX_TEMP, snapshot.boxMaxTemp);
   
   // А16: эти три поля сохраняют только startProcess и stopProcess.
   
   // Служебные переменные
-  writeBool(ADDR_SYNC_IN_PROGRESS, currentConfig.syncInProgress);
+  writeBool(ADDR_SYNC_IN_PROGRESS, snapshot.syncInProgress);
 
   // --- НОВЫЕ ПЕРЕМЕННЫЕ ---
-  writeInt(ADDR_CHEKWIFI, currentConfig.chekwifi);
-  writeBool(ADDR_VALVE_USE, currentConfig.valveuse);
-  writeInt(ADDR_MIDTERM, currentConfig.midterm);          // x10 (Сессия 10)
-  writeInt(ADDR_MIDTERM_ABV, currentConfig.midterm_abv);  // x10 (Сессия 10)
-  writeBool(ADDR_CALIBRATION, currentConfig.calibration);
+  writeInt(ADDR_CHEKWIFI, snapshot.chekwifi);
+  writeBool(ADDR_VALVE_USE, snapshot.valveuse);
+  writeInt(ADDR_MIDTERM, snapshot.midterm);          // x10 (Сессия 10)
+  writeInt(ADDR_MIDTERM_ABV, snapshot.midterm_abv);  // x10 (Сессия 10)
+  writeBool(ADDR_CALIBRATION, snapshot.calibration);
   
-  writeInt(ADDR_VALVE_HEAD_CAP, currentConfig.valve_head_capacity);
-  writeInt(ADDR_VALVE_BODY_CAP, currentConfig.valve_body_capacity);
-  writeInt(ADDR_VALVE0_BODY_CAP, currentConfig.valve0_body_capacity);
+  writeInt(ADDR_VALVE_HEAD_CAP, snapshot.valve_head_capacity);
+  writeInt(ADDR_VALVE_BODY_CAP, snapshot.valve_body_capacity);
+  writeInt(ADDR_VALVE0_BODY_CAP, snapshot.valve0_body_capacity);
   
   // === НОВЫЕ ПАРАМЕТРЫ КАЛИБРОВКИ КЛАПАНОВ ===
-  writeInt(ADDR_MIN_OPEN_TIME, currentConfig.minOpenTime);
-  writeInt(ADDR_SPEED_HEAD_CORR, currentConfig.speedHeadCorr);
-  writeInt(ADDR_SPEED_BODY_CORR, currentConfig.speedBodyCorr);
+  writeInt(ADDR_MIN_OPEN_TIME, snapshot.minOpenTime);
+  writeInt(ADDR_SPEED_HEAD_CORR, snapshot.speedHeadCorr);
+  writeInt(ADDR_SPEED_BODY_CORR, snapshot.speedBodyCorr);
   // ==========================================
   
   // === ОБЛАЧНЫЕ НАСТРОЙКИ ===
-  writeBool(ADDR_CLOUD_ENABLED, currentConfig.cloudEnabled);
-  writeString(ADDR_CLOUD_URL, currentConfig.cloudUrl, sizeof(currentConfig.cloudUrl));
-  writeString(ADDR_CLOUD_API_KEY, currentConfig.cloudApiKey, sizeof(currentConfig.cloudApiKey));
+  writeBool(ADDR_CLOUD_ENABLED, snapshot.cloudEnabled);
+  writeString(ADDR_CLOUD_URL, snapshot.cloudUrl, sizeof(snapshot.cloudUrl));
+  writeString(ADDR_CLOUD_API_KEY, snapshot.cloudApiKey, sizeof(snapshot.cloudApiKey));
   // =========================
 
   // === ИНЖЕНЕРНОЕ МЕНЮ ===
-  writeInt(ADDR_ENG_SPEED_GOL_base, currentConfig.speedGolovyBase);
-  writeInt(ADDR_ENG_SPEED_TELO_base, currentConfig.speedTeloBase);
-  writeInt(ADDR_ENG_DIST_HEADS_SPEED, currentConfig.distHeadsSpeed);
-  writeFloat(ADDR_ENG_SHPORA_CORR, currentConfig.shporaCorr);
-  writeInt(ADDR_ENG_SHPORA_STAB_MS, currentConfig.shporaStabMs);
-  writeInt(ADDR_ENG_MIN_BODY_SPEED, currentConfig.minBodySpeed);
-  writeFloat(ADDR_ENG_HEADS_SHARE_STD, currentConfig.headsShareStd);
-  writeFloat(ADDR_ENG_HEADS_SHARE_KSS_SPIT, currentConfig.headsShareKssSpit);
-  writeFloat(ADDR_ENG_HEADS_SHARE_KSS_STD, currentConfig.headsShareKssStd);
-  writeFloat(ADDR_ENG_HEADS_SHARE_KSS_AKATELO, currentConfig.headsShareKssAkatelo);
-  writeFloat(ADDR_ENG_PRESSURE_COEFF, currentConfig.pressureCoeff);
-  writeInt(ADDR_ENG_COOLING_SEC, currentConfig.coolingDurationSec);
-  writeInt(ADDR_ENG_BAKSTOP_DELAY, currentConfig.bakstopDelaySec);
-  writeInt(ADDR_ENG_CALIB_DRY_SEC, currentConfig.calibDrySec);
-  writeInt(ADDR_ENG_CALIB_CAP_SEC, currentConfig.calibCapacitySec);
-  writeInt(ADDR_ENG_CALIB_FLUSH_SEC, currentConfig.calibFlushSec); // Этап 2.2: слив линии
-  writeInt(ADDR_ENG_TELO_REF_DELAY, currentConfig.teloRefDelayMin); // Сессия 16
+  writeInt(ADDR_ENG_SPEED_GOL_base, snapshot.speedGolovyBase);
+  writeInt(ADDR_ENG_SPEED_TELO_base, snapshot.speedTeloBase);
+  writeInt(ADDR_ENG_DIST_HEADS_SPEED, snapshot.distHeadsSpeed);
+  writeFloat(ADDR_ENG_SHPORA_CORR, snapshot.shporaCorr);
+  writeInt(ADDR_ENG_SHPORA_STAB_MS, snapshot.shporaStabMs);
+  writeInt(ADDR_ENG_MIN_BODY_SPEED, snapshot.minBodySpeed);
+  writeFloat(ADDR_ENG_HEADS_SHARE_STD, snapshot.headsShareStd);
+  writeFloat(ADDR_ENG_HEADS_SHARE_KSS_SPIT, snapshot.headsShareKssSpit);
+  writeFloat(ADDR_ENG_HEADS_SHARE_KSS_STD, snapshot.headsShareKssStd);
+  writeFloat(ADDR_ENG_HEADS_SHARE_KSS_AKATELO, snapshot.headsShareKssAkatelo);
+  writeFloat(ADDR_ENG_PRESSURE_COEFF, snapshot.pressureCoeff);
+  writeInt(ADDR_ENG_COOLING_SEC, snapshot.coolingDurationSec);
+  writeInt(ADDR_ENG_BAKSTOP_DELAY, snapshot.bakstopDelaySec);
+  writeInt(ADDR_ENG_CALIB_DRY_SEC, snapshot.calibDrySec);
+  writeInt(ADDR_ENG_CALIB_CAP_SEC, snapshot.calibCapacitySec);
+  writeInt(ADDR_ENG_CALIB_FLUSH_SEC, snapshot.calibFlushSec); // Этап 2.2: слив линии
+  writeInt(ADDR_ENG_TELO_REF_DELAY, snapshot.teloRefDelayMin); // Сессия 16
   // =========================
 
-  // Сохраняем адреса датчиков
-  saveSensorAddress(ADDR_TSA_ADDRESS, currentConfig.tsaAddress);
-  saveSensorAddress(ADDR_AQUA_ADDRESS, currentConfig.aquaAddress);
-  saveSensorAddress(ADDR_TSAR_ADDRESS, currentConfig.tsarAddress);
-  saveSensorAddress(ADDR_TANK_ADDRESS, currentConfig.tankAddress);
-  
-  EEPROM.commit();
-  
-  currentConfig.localChangeTimestamp = millis();
-  currentConfig.configChangedLocally = true;
-  
+  // Веб и профили не управляют привязкой датчиков. Не пишем их адреса из сети.
+  if (saveAddresses) {
+    saveSensorAddress(ADDR_TSA_ADDRESS, snapshot.tsaAddress);
+    saveSensorAddress(ADDR_AQUA_ADDRESS, snapshot.aquaAddress);
+    saveSensorAddress(ADDR_TSAR_ADDRESS, snapshot.tsarAddress);
+    saveSensorAddress(ADDR_TANK_ADDRESS, snapshot.tankAddress);
+  }
+  if (!EEPROM.commit()) return false;
+  markSettingsSaved();
   Serial.println("Full config saved to EEPROM");
+  return true;
 }
 
 // А15. Уставка относится к 760 мм рт. ст. Фактическое давление учитывает движок.
@@ -511,51 +541,57 @@ void ConfigManager::setMidtermTemperature(SystemConfig& cfg, int tenths) {
 }
 
 void ConfigManager::saveDistConfig() {
-  writeInt(ADDR_RAZGON_TEMP, currentConfig.razgonTemp);
-  writeInt(ADDR_BAK_STOP_TEMP, currentConfig.bakStopTemp);
+  SettingsLock storage(eepromMutex);
+  if (!storage) return;
+  SystemConfig snapshot;
+  if (!getConfigCopy(snapshot)) return;
+  writeInt(ADDR_RAZGON_TEMP, snapshot.razgonTemp);
+  writeInt(ADDR_BAK_STOP_TEMP, snapshot.bakStopTemp);
   // А15. Сохраняем подтверждённый выбор DIST вместе с остальными полями этого меню.
-  writeBool(ADDR_FULL_PWR, currentConfig.fullPwr);
-  writeInt(ADDR_HEATER_TYPE, currentConfig.heaterType);
-  writeBool(ADDR_MIXER_ENABLED, currentConfig.mixerEnabled);
-  writeInt(ADDR_MIXER_ON_TIME, currentConfig.mixerOnTime);
-  writeInt(ADDR_MIXER_OFF_TIME, currentConfig.mixerOffTime);
+  writeBool(ADDR_FULL_PWR, snapshot.fullPwr);
+  writeInt(ADDR_HEATER_TYPE, snapshot.heaterType);
+  writeBool(ADDR_MIXER_ENABLED, snapshot.mixerEnabled);
+  writeInt(ADDR_MIXER_ON_TIME, snapshot.mixerOnTime);
+  writeInt(ADDR_MIXER_OFF_TIME, snapshot.mixerOffTime);
   
   // Сохраняем новые настройки DIST
-  writeBool(ADDR_VALVE_USE, currentConfig.valveuse);
-  writeInt(ADDR_MIDTERM, currentConfig.midterm);          // x10 (Сессия 10)
-  writeInt(ADDR_MIDTERM_ABV, currentConfig.midterm_abv);  // x10 (Сессия 10)
-  EEPROM.commit();
-  currentConfig.localChangeTimestamp = millis();
-  currentConfig.configChangedLocally = true;
+  writeBool(ADDR_VALVE_USE, snapshot.valveuse);
+  writeInt(ADDR_MIDTERM, snapshot.midterm);          // x10 (Сессия 10)
+  writeInt(ADDR_MIDTERM_ABV, snapshot.midterm_abv);  // x10 (Сессия 10)
+  if (!EEPROM.commit()) return;
+  markSettingsSaved();
   Serial.println("Dist config saved to EEPROM");
 }
 
 void ConfigManager::saveRectConfig() {
-  writeInt(ADDR_TSA_LIMIT, currentConfig.tsaLimit);
-  writeInt(ADDR_RAZGON_TEMP, currentConfig.razgonTemp);
-  writeInt(ADDR_CYCLE_LIM, currentConfig.cycleLim);
-  writeFloat(ADDR_HISTERESIS, currentConfig.histeresis);
-  writeFloat(ADDR_DELTA, currentConfig.delta);
-  writeInt(ADDR_HEATER_TYPE, currentConfig.heaterType);
-  writeBool(ADDR_USE_HEAD_VALVE, currentConfig.useHeadValve);
-  writeBool(ADDR_BODY_VALVE_NC, currentConfig.bodyValveNC);
-  writeBool(ADDR_SYNC_IN_PROGRESS, currentConfig.syncInProgress);
-  writeBool(ADDR_HEADS_TYPE_KSS, currentConfig.headsTypeKSS);
+  SettingsLock storage(eepromMutex);
+  if (!storage) return;
+  SystemConfig snapshot;
+  if (!getConfigCopy(snapshot)) return;
+  writeInt(ADDR_TSA_LIMIT, snapshot.tsaLimit);
+  writeInt(ADDR_RAZGON_TEMP, snapshot.razgonTemp);
+  writeInt(ADDR_CYCLE_LIM, snapshot.cycleLim);
+  writeFloat(ADDR_HISTERESIS, snapshot.histeresis);
+  writeFloat(ADDR_DELTA, snapshot.delta);
+  writeInt(ADDR_HEATER_TYPE, snapshot.heaterType);
+  writeBool(ADDR_USE_HEAD_VALVE, snapshot.useHeadValve);
+  writeBool(ADDR_BODY_VALVE_NC, snapshot.bodyValveNC);
+  writeBool(ADDR_SYNC_IN_PROGRESS, snapshot.syncInProgress);
+  writeBool(ADDR_HEADS_TYPE_KSS, snapshot.headsTypeKSS);
   
   // Сохраняем новые настройки RECT
-  writeBool(ADDR_CALIBRATION, currentConfig.calibration);
-  writeInt(ADDR_VALVE_HEAD_CAP, currentConfig.valve_head_capacity);
-  writeInt(ADDR_VALVE_BODY_CAP, currentConfig.valve_body_capacity);
-  writeInt(ADDR_VALVE0_BODY_CAP, currentConfig.valve0_body_capacity);
+  writeBool(ADDR_CALIBRATION, snapshot.calibration);
+  writeInt(ADDR_VALVE_HEAD_CAP, snapshot.valve_head_capacity);
+  writeInt(ADDR_VALVE_BODY_CAP, snapshot.valve_body_capacity);
+  writeInt(ADDR_VALVE0_BODY_CAP, snapshot.valve0_body_capacity);
   // Сохраняем интервалы старой EEPROM в секундах для повторного чтения (А14).
-  writeInt(ADDR_HEAD_OPEN_SEC, currentConfig.headOpenSec);
-  writeInt(ADDR_HEAD_CLOSE_SEC, currentConfig.headCloseSec);
-  writeInt(ADDR_BODY_OPEN_SEC, currentConfig.bodyOpenSec);
-  writeInt(ADDR_BODY_CLOSE_SEC, currentConfig.bodyCloseSec);
+  writeInt(ADDR_HEAD_OPEN_SEC, snapshot.headOpenSec);
+  writeInt(ADDR_HEAD_CLOSE_SEC, snapshot.headCloseSec);
+  writeInt(ADDR_BODY_OPEN_SEC, snapshot.bodyOpenSec);
+  writeInt(ADDR_BODY_CLOSE_SEC, snapshot.bodyCloseSec);
   
-  EEPROM.commit();
-  currentConfig.localChangeTimestamp = millis();
-  currentConfig.configChangedLocally = true;
+  if (!EEPROM.commit()) return;
+  markSettingsSaved();
   Serial.println("Rect config saved to EEPROM");
 }
 
@@ -578,56 +614,79 @@ bool ConfigManager::getConfigCopy(SystemConfig& out) {
   return true;
 }
 
-bool ConfigManager::setConfig(const SystemConfig& newConfig) {
-  // А16: состояние принадлежит движку, даже если веб начал правку до запуска.
-  SystemConfig merged = newConfig;
-  if (!configMutex || !xSemaphoreTake(configMutex, pdMS_TO_TICKS(50))) return false;
-  merged.activeProcess = currentConfig.activeProcess;
-  merged.processRunning = currentConfig.processRunning;
-  merged.processStartTime = currentConfig.processStartTime;
-  currentConfig = merged;
-  xSemaphoreGive(configMutex);
-  return true;
+// Разбор запроса завершён до входа. Применяем только его поля к последним данным.
+// Во время записи на носитель configMutex свободен для движка и меню.
+bool ConfigManager::saveChanges(const SettingsUpdate& changes) {
+  SettingsLock storage(eepromMutex, pdMS_TO_TICKS(50));
+  if (!storage) return false;
+  SystemConfig snapshot;
+  {
+    SettingsLock ram(configMutex, pdMS_TO_TICKS(50));
+    if (!ram) return false;
+    changes.apply(currentConfig, *this);
+    snapshot = currentConfig;
+  }
+  return writeFullConfig(snapshot, false);
 }
 
 bool ConfigManager::startProcess(ProcessType process) {
-  // Не начинаем процесс, если его нельзя зарегистрировать.
-  if (!configMutex || !xSemaphoreTake(configMutex, 0)) return false;
-  if (currentConfig.processRunning) {
-    xSemaphoreGive(configMutex);
-    Serial.println("Cannot start process: another process is running");
+  // Не запускаем процесс, если нельзя зарегистрировать его в памяти.
+  SettingsLock storage(eepromMutex, 0);
+  if (!storage) return false;
+  const unsigned long started = millis();
+  {
+    SettingsLock ram(configMutex, 0);
+    if (!ram || currentConfig.processRunning) return false;
+    currentConfig.activeProcess = process;
+    currentConfig.processRunning = true;
+    currentConfig.processStartTime = started;
+  }
+  writeInt(ADDR_ACTIVE_PROCESS, process);
+  writeBool(ADDR_PROCESS_RUNNING, true);
+  writeULong(ADDR_PROCESS_START_TIME, started);
+  if (!EEPROM.commit()) {
+    // Не оставляем в буфере признак пуска, который не состоялся.
+    writeInt(ADDR_ACTIVE_PROCESS, PROCESS_NONE);
+    writeBool(ADDR_PROCESS_RUNNING, false);
+    writeULong(ADDR_PROCESS_START_TIME, 0);
+    SettingsLock ram(configMutex);
+    if (ram) {
+      currentConfig.activeProcess = PROCESS_NONE;
+      currentConfig.processRunning = false;
+      currentConfig.processStartTime = 0;
+    }
     return false;
   }
-  
-  currentConfig.activeProcess = process;
-  currentConfig.processRunning = true;
-  currentConfig.processStartTime = millis();
-  xSemaphoreGive(configMutex);  // Запись EEPROM вне защиты копии.
-  
-  writeInt(ADDR_ACTIVE_PROCESS, currentConfig.activeProcess);
-  writeBool(ADDR_PROCESS_RUNNING, currentConfig.processRunning);
-  writeULong(ADDR_PROCESS_START_TIME, currentConfig.processStartTime);
-  EEPROM.commit();
-  
+  stopWritePending = false;
   Serial.print("Process started: ");
   Serial.println(process);
   return true;
 }
 
 void ConfigManager::stopProcess() {
-  // Ждём только копирования в RAM. Без мьютекса веб-запись и запуск закрыты.
-  if (configMutex) xSemaphoreTake(configMutex, portMAX_DELAY);
-  currentConfig.processRunning = false;
-  currentConfig.activeProcess = PROCESS_NONE;
-  currentConfig.processStartTime = 0;
-  if (configMutex) xSemaphoreGive(configMutex);
-  
-  writeInt(ADDR_ACTIVE_PROCESS, currentConfig.activeProcess);
-  writeBool(ADDR_PROCESS_RUNNING, currentConfig.processRunning);
-  writeULong(ADDR_PROCESS_START_TIME, currentConfig.processStartTime);
-  EEPROM.commit();
-  
+  {
+    SettingsLock ram(configMutex);
+    if (!ram) return;
+    currentConfig.processRunning = false;
+    currentConfig.activeProcess = PROCESS_NONE;
+    currentConfig.processStartTime = 0;
+  }
+  stopWritePending = true;
+  flushStoppedProcess();
   Serial.println("Process stopped");
+}
+
+// Состояние уже остановлено. Если веб пишет EEPROM, уступаем до следующего такта.
+// Новый успешно зарегистрированный пуск отменяет старую отложенную запись.
+void ConfigManager::flushStoppedProcess() {
+  if (!stopWritePending) return;
+  SettingsLock storage(eepromMutex, 0);
+  if (!storage) return;
+  stopWritePending = false;
+  writeInt(ADDR_ACTIVE_PROCESS, PROCESS_NONE);
+  writeBool(ADDR_PROCESS_RUNNING, false);
+  writeULong(ADDR_PROCESS_START_TIME, 0);
+  if (!EEPROM.commit()) Serial.println("[Config] Failed to store stopped state");
 }
 
 ProcessType ConfigManager::getActiveProcess() {
@@ -655,6 +714,8 @@ void ConfigManager::saveSensorAddress(int address, uint8_t* addr) {
 // А08. Изменяем только восемь байтов. При отказе восстанавливаем буфер
 // EEPROM, чтобы следующее сохранение настроек не записало отвергнутый адрес.
 bool ConfigManager::commitSensorAddress(int address, uint8_t* addr) {
+  SettingsLock storage(eepromMutex);
+  if (!storage) return false;
   uint8_t previous[8];
   loadSensorAddress(address, previous);
   saveSensorAddress(address, addr);

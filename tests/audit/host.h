@@ -54,8 +54,8 @@ struct String : string {
     String(char c) : string(1, c) {}
     template<class T, std::enable_if_t<std::is_arithmetic_v<T>, int> = 0>
     String(T x, int = 2) : string(std::to_string(x)) {}
-    String substring(int a, int b = 10000) { return substr(a, b - a); }
-    template<class T> int indexOf(T item, int start = 0) {
+    String substring(int a, int b = 10000) const { return substr(a, b - a); }
+    template<class T> int indexOf(T item, int start = 0) const {
         auto i = find(item, start);
         return i == npos ? -1 : int(i);
     }

@@ -401,7 +401,11 @@ bool SensorManager::saveCandidate() {
         memcpy(sd.address, candidate, 8);
         sd.isCalibrated = true;
     }
-    memcpy(fields[i], candidate, 8);
+    { // А16. Снимок для веба должен содержать целый адрес.
+        SettingsLock ram(configMutex);
+        if (!ram) return false;
+        memcpy(fields[i], candidate, 8);
+    }
     result = SEARCH_SAVED;
     logger.log(String("DS18B20: saved slot=") + String(i) + " " + previous + " -> " + addressText(candidate));
     return true;

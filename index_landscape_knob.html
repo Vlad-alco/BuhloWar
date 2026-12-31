@@ -2306,21 +2306,19 @@
         // eng-значения на устройстве устаревшим снимком) введён снимок правок
         // pendingCfg: опрос /api/status теперь ВСЕГДА обновляет currentData.cfg,
         // несохранённые правки живут в pendingCfg, инженерное меню читает живые данные.
+        // До ответа возврат к старому значению тоже является новой правкой.
+        let savingCfg = {};
         let pendingCfg = null, userClosedSetPwAs = false, lastStage = '', calibWizardShownForStage = false;
         // Сессия 20: открыт ли диалог подтверждения «ДАЛЕЕ» — на время его жизни
         // checkModals() не трогает диалоговую панель (иначе опрос перезаписал бы её)
         let nextConfirmOpen = false;
 
-        // Ленивое создание снимка правок: копия currentData.cfg на момент ПЕРВОЙ
-        // правки (±/тумблер без автосохранения). Кнопка СОХРАНИТЬ опубликует именно
-        // этот снимок (WYSIWYG: сохраняется то, что видно на экране).
-        function getEditCfg(){
-            if(!pendingCfg){
-                try{ pendingCfg = JSON.parse(JSON.stringify(currentData.cfg||{})); }
-                catch(e){ pendingCfg = Object.assign({}, currentData.cfg||{}); }
-            }
+        // А16. В черновике только изменённые поля. Остальные всегда берём с платы.
+        function getEditCfg() {
+            if (!pendingCfg) pendingCfg = {};
             return pendingCfg;
         }
+
         // Preserve final volumes after finish (cleared on new process start)
         let syncInProgress = false, lastCommandTime = 0;
         let calibWizard = { valve:'', step:0, volume:0, timerInterval:null, _lastInputStep:0 };
@@ -2881,14 +2879,8 @@
                 if(newData.sig===undefined)currentData.sig=undefined;
                 applySafety(newData);
                 sensorPanel(newData);
-                // Сессия 19: cfg обновляется с устройства ВСЕГДА (заморозки больше нет).
-                // Если есть снимок правок pendingCfg — переносим в него только те поля,
-                // которые устройство изменило САМО (калибровка клапанов пишет capacity
-                // в EEPROM напрямую, минуя UI) — иначе СОХРАНИТЬ откатил бы их старым снимком.
-                if(newData.cfg){
-                    currentData.cfg=newData.cfg;
-                    if(pendingCfg)['valve_head_capacity','valve_body_capacity','valve0_body_capacity'].forEach(k=>{if(newData.cfg[k]!==undefined)pendingCfg[k]=newData.cfg[k];});
-                }
+                // А16. Обновляем и обычные поля, и результаты калибровки.
+                if (newData.cfg) currentData.cfg = newData.cfg;
                 // Sync calib wizard from ESP32
                 if(newData.calibWizard){currentData.calibWizard=newData.calibWizard;updateCalibWizardUI();}
                 // === Логи: накопительный буфер (см. updateLogConsole выше) ===
@@ -3587,10 +3579,8 @@
 
         function updateConfigDisplay(){
             if(!currentData.cfg)return;
-            // Сессия 19: пока есть несохранённые правки — рисуем их (pendingCfg),
-            // иначе — живые значения с устройства. Сам currentData.cfg при этом
-            // всегда остаётся свежим (инженерное меню читает именно его).
-            const cfg=pendingCfg||currentData.cfg;
+            // Накладываем местные правки на последнее принятое состояние.
+            const cfg = pendingCfg ? {...currentData.cfg, ...pendingCfg} : currentData.cfg;
             const sv=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=v;};
             const sb=(id,v,t,f)=>{const e=document.getElementById(id);if(e){e.textContent=v?t:f;e.className='bool-toggle '+(v?'on':'off');}};
             sv('cfg-emergencyTime',cfg.emergencyTime);sv('cfg-nasebTime',cfg.nasebTime);sv('cfg-reklapTime',cfg.reklapTime);
@@ -3841,13 +3831,10 @@
 
         function adjCfg(key,delta){
             if(!currentData.cfg)return;
-            // Сессия 19: правки без автосохранения идут в снимок pendingCfg
-            // (СОХРАНИТЬ опубликует именно то, что видно). Автосохраняемые поля
-            // (power, asVolume, headsManualMl и др. из cfgAutoSave) пишутся сразу
-            // в живой currentData.cfg и отправляются POST'ом одного поля —
-            // замораживать для них нечего, поэтому снимок они не создают.
+            // Автосохранение отправляет одно поле и не попадает в черновик.
             const autoSave=cfgAutoSave.includes(key);
             const cfg=autoSave?currentData.cfg:getEditCfg();
+            if (!autoSave && !(key in cfg)) cfg[key] = currentData.cfg[key];
             const range = cfgRanges[key];
             if(key==='histeresis'||key==='delta'){
                 cfg[key]=parseFloat((cfg[key]+delta).toFixed(2));
@@ -3860,18 +3847,18 @@
                 cfg[key]+=delta;
                 if(range)cfg[key]=Math.max(range[0],Math.min(range[1],cfg[key]));
             }
-            // Автосохраняемое поле зеркалим в снимок, если он уже существует
-            // (иначе СОХРАНИТЬ опубликовал бы старое значение этого поля из снимка)
-            if(autoSave&&pendingCfg)pendingCfg[key]=cfg[key];
+            if (!autoSave && !(key in savingCfg) && cfg[key] === currentData.cfg[key]) delete cfg[key];
             updateConfigDisplay();
             if(autoSave)autoSaveSetting(key,cfg[key]);
         }
 
         function toggleCfg(key){
             if(!currentData.cfg)return;
-            // Сессия 19: тумблеры не автосохраняемые — правка идёт в снимок pendingCfg
-            const cfg=getEditCfg();
-            cfg[key]=(cfg[key]==1||cfg[key]===true)?0:1;
+            const draft = getEditCfg();
+            const value = draft[key] ?? currentData.cfg[key];
+            const next = value == 1 ? 0 : 1;
+            if (!(key in savingCfg) && next === Number(currentData.cfg[key])) delete draft[key];
+            else draft[key] = next;
             updateConfigDisplay();
         }
 
@@ -3886,16 +3873,30 @@
             setTimeout(()=>{t.classList.remove('show');},2000);
         }
 
-        function saveSettings(type){
-            if(!currentData.cfg)return;
-            // Сессия 19: публикуем снимок правок pendingCfg (если правок не было —
-            // текущий живой cfg). Раньше публиковался currentData.cfg, который при
-            // «заморозке» мог быть устаревшим и откатывал значения на устройстве
-            // (в т.ч. значения, сохранённые инженерным меню).
-            const payload=pendingCfg||currentData.cfg;
-            let url='/api/settings';if(cloudMode&&cloudApiUrl)url=cloudApiUrl+'?settings=1';
-            fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
-                .then(r=>r.text()).then(()=>{pendingCfg=null;showSaveToast();syncData();}).catch(()=>{});
+        function saveSettings(type) {
+            if (!currentData.cfg || !pendingCfg) return;
+            const payload = {...pendingCfg};
+            if (!Object.keys(payload).length) return;
+            savingCfg = payload;
+            const url = cloudMode && cloudApiUrl ? cloudApiUrl + '?settings=1' : '/api/settings';
+            fetch(url, {
+                method: 'POST', headers: {'Content-Type':'application/json'},
+                body: JSON.stringify(payload)
+            }).then(response => {
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                return response.text();
+            }).then(() => {
+                // Не стираем новые правки, сделанные в ожидании ответа.
+                if (pendingCfg) {
+                    for (const key of Object.keys(payload)) {
+                        if (pendingCfg[key] === payload[key]) delete pendingCfg[key];
+                    }
+                    if (!Object.keys(pendingCfg).length) pendingCfg = null;
+                }
+                showSaveToast();
+                syncData();
+            }).catch(() => alert("Ошибка сохранения. Правки сохранены в форме."))
+              .finally(() => { if (savingCfg === payload) savingCfg = {}; });
         }
 
         // Разрешение даёт только принятый снимок контроллера. Температуры видны всегда.
@@ -4313,7 +4314,7 @@
             // страницах настроек не мог откатить инженерные значения старым снимком,
             // а повторное открытие меню показывало актуальное ещё до ближайшего опроса.
             const engObj=(currentData.cfg.eng=currentData.cfg.eng||{});
-            Object.keys(payload).forEach(k=>{engObj[k]=payload[k];if(pendingCfg&&pendingCfg.eng)pendingCfg.eng[k]=payload[k];});
+            Object.keys(payload).forEach(k=>{engObj[k]=payload[k];});
             showSaveToast();
             closeEngMenu();
             syncData();

@@ -204,19 +204,31 @@ private:
     switch(wizard.valve) {
       case CalibValve::HEADS: {
         int cap = (int)(wizard.calculatedCapacity + 0.5f);
-        cfg.valve_head_capacity = cap;
+        { // А16. Освобождаем настройки до печати и записи EEPROM.
+          SettingsLock ram(configMutex);
+          if (!ram) return;
+          cfg.valve_head_capacity = cap;
+        }
         Serial.printf("[Calib] Save HEADS capacity: %d ml/min\n", cap);
         break;
       }
       case CalibValve::BODY_NC: {
         int cap = (int)(wizard.calculatedCapacity + 0.5f);
-        cfg.valve_body_capacity = cap;
+        { // А16. Освобождаем настройки до печати и записи EEPROM.
+          SettingsLock ram(configMutex);
+          if (!ram) return;
+          cfg.valve_body_capacity = cap;
+        }
         Serial.printf("[Calib] Save BODY NC capacity: %d ml/min\n", cap);
         break;
       }
       case CalibValve::BODY_NO: {
         int cap = (int)(wizard.calculatedCapacity + 0.5f);
-        cfg.valve0_body_capacity = cap;
+        { // А16. Освобождаем настройки до печати и записи EEPROM.
+          SettingsLock ram(configMutex);
+          if (!ram) return;
+          cfg.valve0_body_capacity = cap;
+        }
         Serial.printf("[Calib] Save BODY NO capacity: %d ml/min\n", cap);
         break;
       }

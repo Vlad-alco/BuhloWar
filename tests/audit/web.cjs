@@ -41,7 +41,7 @@ async function probe(file, landscape) {
     const ctx = vm.createContext({
         cloudMode: false, cloudApiUrl: 'mock', currentData: {}, syncInProgress: false,
         lastCommandTime: 0, prevSafetyCode: 0, prevTsaAlarmState: false,
-        pendingCfg: null, preservedHeadsVolDone: 0, preservedBodyVolDone: 0,
+        pendingCfg: null, savingCfg: {}, preservedHeadsVolDone: 0, preservedBodyVolDone: 0,
         preservedHeadsTotalTarget: 0, preservedAsVolume: 0,
         API_COMMAND: 'cmd', API_STATUS: 'status', getCloudStatusUrl: () => 'remote',
         getCloudCommandUrl: () => 'send/', Date: {now: () => now}, AbortController,
@@ -452,7 +452,7 @@ async function probe(file, landscape) {
             return new Promise(noop); // запрос передаётся обработчику на стенде C++
         };
         for (const draft of [false, true]) {
-            ctx.pendingCfg = null;
+            ctx.pendingCfg = null; ctx.savingCfg = {};
             payload = null;
             const update = cfg => read(false, 0, 25, 30, 0, {stage:'IDLE', process:0, cfg:{...cfg}});
             await update(before);
@@ -463,8 +463,49 @@ async function probe(file, landscape) {
             ctx.updateConfigDisplay();
             ctx.saveSettings();
             assert.ok(payload);
+            assert.deepEqual(JSON.parse(payload), {mixerEnabled:0});
             values[draft ? 'draft' : 'fresh'] = {payload, shown:nodes['cfg-razgonTemp'].textContent};
         }
+        // Чистая форма, отменённая правка и автосохранение при открытом черновике.
+        ctx.pendingCfg = null; ctx.savingCfg = {};
+        payload = null;
+        ctx.saveSettings();
+        ctx.toggleCfg('mixerEnabled');
+        ctx.toggleCfg('mixerEnabled');
+        ctx.saveSettings();
+        assert.equal(payload, null);
+        const ranges = landscape ? one(html, /^        const cfgRanges = \{[\s\S]*?^        const cfgAutoSave = \[[^\n]*;/gm) : '';
+        vm.runInContext([ranges,source(html,'adjCfg'),source(html,'autoSaveSetting')].join('\n'), ctx);
+        ctx.toggleCfg('mixerEnabled');
+        ctx.currentData.cfg.speedHeadCorr = 100;
+        ctx.adjCfg('speedHeadCorr', 1);
+        assert.deepEqual(JSON.parse(payload), {speedHeadCorr:101});
+        ctx.saveSettings();
+        assert.deepEqual(JSON.parse(payload), {mixerEnabled:0});
+        if (!landscape) {
+            vm.runInContext(source(html,'editCloudField'), ctx);
+            ctx.editCloudField('cloudApiKey','***');
+            ctx.editCloudField('cloudUrl','https://example.invalid');
+            ctx.saveSettings();
+            assert.deepEqual(JSON.parse(payload), {mixerEnabled:0, cloudUrl:'https://example.invalid'});
+            ctx.editCloudField('cloudApiKey','test-only');
+            ctx.saveSettings();
+            assert.equal(JSON.parse(payload).cloudApiKey, 'test-only');
+        }
+        // Ошибка сохраняет форму. Запоздалый успех не должен стереть новую температуру.
+        let resolve;
+        ctx.alert = ctx.showSaveToast = ctx.syncData = noop;
+        ctx.fetch = () => new Promise(done => { resolve = done; });
+        ctx.saveSettings();
+        resolve({ok:false,status:503});
+        await new Promise(setImmediate);
+        assert.equal(ctx.pendingCfg.mixerEnabled, 0);
+        ctx.saveSettings();
+        ctx.adjCfg('razgonTemp', 1);
+        ctx.toggleCfg('mixerEnabled'); // возврат к исходному значению после отправки
+        resolve({ok:true,text:async () => 'OK'});
+        await new Promise(setImmediate);
+        assert.deepEqual({...ctx.pendingCfg}, {razgonTemp:80,mixerEnabled:1});
         return values;
     }
     for (const cloud of [false, true]) {
@@ -547,7 +588,7 @@ async function probe(file, landscape) {
 // А15. Контролы настроек и содержимое локального POST без браузера и сети.
 function menuProbe(file, samples) {
     const html = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
-    const functions = source(html, 'updateConfigDisplay') + '\n' + source(html, 'saveSettings');
+    const functions = ['getEditCfg', 'toggleCfg', 'updateConfigDisplay', 'saveSettings'].map(n => source(html,n)).join('\n');
     const result = {};
     for (const [name, cfg] of Object.entries(samples)) {
         const nodes = {};
@@ -558,7 +599,7 @@ function menuProbe(file, samples) {
         let payload;
         const noop = () => {};
         const ctx = vm.createContext({
-            currentData: {cfg}, pendingCfg: null, cloudMode: false,
+            currentData: {cfg}, pendingCfg: null, savingCfg: {}, cloudMode: false,
             updateCloudModeUI: noop, console: {log: noop, error: noop},
             document: {getElementById: id => nodes[id]},
             fetch(url, request) {
@@ -568,7 +609,7 @@ function menuProbe(file, samples) {
                 return new Promise(noop); // только подготовка запроса
             }
         });
-        vm.runInContext(functions + '\nupdateConfigDisplay();saveSettings();', ctx, {timeout: 1000});
+        vm.runInContext(functions + "\nupdateConfigDisplay();toggleCfg('mixerEnabled');saveSettings();", ctx, {timeout: 1000});
         assert.ok(payload);
         result[name] = {payload, full: nodes['btn-fullPwr'].textContent,
             pair: nodes['cfg-midterm'].textContent + '/' + nodes['cfg-midterm_abv'].textContent};
@@ -588,7 +629,7 @@ function rangeProbe(file) {
         mixerOffTime: 300, power: 100, cycleLim: 1, speedBodyCorr: 10, minOpenTime: 1500
     })) {
         const ctx = vm.createContext({
-            currentData: {cfg: {[key]: value}}, pendingCfg: null, cloudMode: false,
+            currentData: {cfg: {[key]: value}}, pendingCfg: null, savingCfg: {}, cloudMode: false,
             updateCloudModeUI() {}, document: {getElementById: () => null},
             console: {log() {}, error() {}},
             fetch(url, request) {
@@ -606,7 +647,7 @@ function rangeProbe(file) {
             ctx.saveSettings();
             assert.ok(result.payload);
         }
-        result[key] ??= (ctx.pendingCfg || ctx.currentData.cfg)[key];
+        result[key] ??= ctx.pendingCfg?.[key] ?? ctx.currentData.cfg[key];
     }
     return result;
 }

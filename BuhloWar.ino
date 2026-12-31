@@ -50,6 +50,7 @@ SemaphoreHandle_t sdMutex = nullptr;
 // configMutex — копирование/запись SystemConfig между ядрами
 SemaphoreHandle_t statusMutex = nullptr;
 SemaphoreHandle_t configMutex = nullptr;
+SemaphoreHandle_t eepromMutex = nullptr;  // А16. Общий буфер EEPROM обоих ядер.
 // ==========================================
 
 bool needMainMenuRedraw = false;
@@ -148,7 +149,8 @@ void setup() {
   // === МЬЮТЕКСЫ ОБЩИХ ДАННЫХ (этап 4, C2) — создаются ДО начала задач ===
   statusMutex = xSemaphoreCreateMutex();   // Снимки SystemStatus (Web/процесс)
   configMutex = xSemaphoreCreateMutex();   // Копии SystemConfig (Web/процесс)
-  Serial.println(statusMutex && configMutex ? "[System] Shared-data mutexes created OK"
+  eepromMutex = xSemaphoreCreateMutex();
+  Serial.println(statusMutex && configMutex && eepromMutex ? "[System] Shared-data mutexes created OK"
                                             : "[ERROR] Shared-data mutex creation FAILED!");
   // =====================================================================
   
@@ -496,7 +498,9 @@ void loop() {
 
   trace.network = esp_timer_get_time();
   // 2. Потом ДВИЖОК (обработал команду, обновил температуры, сформировал строки line0-line3)
-  processEngine.update(); 
+  processEngine.update();
+  // Отложена только запись уже состоявшейся остановки, если память была занята.
+  configManager.flushStoppedProcess();
 
   trace.engine = esp_timer_get_time();
   // 2.5 Облачная синхронизация

@@ -1,5 +1,6 @@
 // Каждый сценарий запускается в своём процессе. Размеры и распиновка взяты из проекта.
 #include "Arduino.h"
+#include <optional>
 // Только стенду нужен доступ к внутренним этапам и признакам. Файлы проекта не правим.
 #define private public
 #include "ProcessEngine.cpp"
@@ -17,7 +18,7 @@ bool needMainMenuRedraw = false;
 #include "menu_rect_setup.h"
 #include "menu_settings.h"
 #include "menu_sensors.h"
-SemaphoreHandle_t statusMutex = 1, configMutex = 1;
+SemaphoreHandle_t statusMutex = 1, configMutex = 1, eepromMutex = 3;
 QueueHandle_t commandQueue = 1;
 using Stage = ProcessEngine::Stage;
 using Cmd = UiCommand;
@@ -571,7 +572,7 @@ static void menuProbe(const string& scenario, const char* payload) {
 }
 
 // А16. Управляем порядком событий, не запускаем потоки и не измеряем время на ESP32.
-// Непосредственно после getConfigCopy из веб-обработчика выполняем второе действие.
+// После разбора полей, перед их применением выполняем второе действие.
 static void overlapProbe(const string& scenario, const char* arg) {
     auto& cfg = configManager.getConfig();
     cfg.mixerEnabled = true;
@@ -581,6 +582,7 @@ static void overlapProbe(const string& scenario, const char* arg) {
     EEPROM.write(ADDR_CONFIG_VERSION, 2);
     configManager.saveConfig();
     auto reload = [&]() {
+        EEPROM.bytes = EEPROM.persisted;
         cfg = SystemConfig{};
         configManager.loadConfig();
     };
@@ -624,7 +626,51 @@ static void overlapProbe(const string& scenario, const char* arg) {
         std::cout << "/" << cfg.razgonTemp << "/" << cfg.mixerEnabled;
         return;
     }
-    if (scenario == "busyRead" || scenario == "busyWrite") {
+    if (scenario == "sameField") {
+        save(R"({"mixerEnabled":false,"razgonTemp":81})", local);
+        std::cout << cfg.razgonTemp;
+        reload();
+        std::cout << "/" << cfg.razgonTemp;
+        return;
+    }
+    if (scenario == "busyStorage" || scenario == "failedStart") {
+        if (scenario == "busyStorage") {
+            blockedMutex = eepromMutex;
+            http.body = patch;
+            settingsRequest(&http, none);
+            assert(http.code == 503 && cfg.mixerEnabled);
+        } else EEPROM.failCommit = true;
+        assert(engine.handleCommand(Cmd::START_DIST, 0) == EngineResponse::ERROR_BUSY);
+        assert(!powered() && !engine.processRunning && !cfg.processRunning);
+        blockedMutex = -1;
+        EEPROM.failCommit = false;
+        configManager.saveConfig();
+        reload();
+        std::cout << cfg.processRunning << "/" << powered();
+        return;
+    }
+    if (scenario == "delayedStop" || scenario == "newStart") {
+        start(false);
+        blockedMutex = eepromMutex;
+        cancel();
+        assert(!cfg.processRunning && EEPROM.persisted[ADDR_PROCESS_RUNNING]);
+        blockedMutex = -1;
+        if (scenario == "newStart") start(true);
+        configManager.flushStoppedProcess();
+        reload();
+        std::cout << cfg.processRunning << "/" << (cfg.activeProcess == PROCESS_RECT);
+        return;
+    }
+    if (scenario == "finish") {
+        start(false);
+        save(patch, [&]() {
+            engine.handleCommand(Cmd::STOP_PROCESS, 0);
+            assert(engine.currentStage == Stage::FINISHING_WORK && !powered());
+            tick(cfg.coolingDurationSec * 1000UL);
+            engine.handleFinishingWork();
+            assert(!engine.processRunning && !powered());
+        });
+    } else if (scenario == "busyRead" || scenario == "busyWrite") {
         http.body = patch;
         if (scenario == "busyRead") blockedMutex = configMutex;
         settingsRequest(&http, [&]() { blockedMutex = configMutex; });
@@ -634,17 +680,16 @@ static void overlapProbe(const string& scenario, const char* arg) {
         std::cout << !cfg.processRunning << "/" << !engine.processRunning;
         return;
     }
-    if (scenario == "slowCommit") {
+    else if (scenario == "slowCommit") {
         EEPROM.commitDelayMs = 37;  // На плате запись не мгновенна.
         start(true);
     }
     else if (scenario == "calibration") {
-        SystemConfig old;
-        assert(configManager.getConfigCopy(old));
         start(true);
-        old.valve_head_capacity = 789;
-        assert(configManager.setConfig(old));
-        configManager.saveRectConfig();
+        auto& menu = *engine.valveCalMenu;
+        menu.wizard.valve = CalibValve::HEADS;
+        menu.wizard.calculatedCapacity = 789;
+        menu.saveCapacity();
         assert(cfg.valve_head_capacity == 789);
     }
     else if (scenario == "before") { start(false); save(patch, none); }
@@ -663,12 +708,10 @@ static void overlapProbe(const string& scenario, const char* arg) {
             return;
         }
     } else if (scenario == "profile") {
-        // Только участок применения уже разобранного профиля.
-        SystemConfig profile;
-        configManager.getConfigCopy(profile);
-        profile.mixerEnabled = false;
+        local();
         start(false);
-        handleLoadProfileProbe(profile);
+        profileRequest(&http, R"({"mixerEnabled":false,"processRunning":false,"activeProcess":0})");
+        assert(http.code == 200 && !cfg.mixerEnabled && cfg.razgonTemp == 79);
     } else throw std::invalid_argument(scenario);
     auto matches = [&]() {
         return cfg.processRunning == engine.processRunning &&
@@ -677,6 +720,7 @@ static void overlapProbe(const string& scenario, const char* arg) {
     };
     std::cout << engine.processRunning << "/" << cfg.processRunning << "/" << matches();
     reload();
+    if (scenario == "profile") assert(!cfg.mixerEnabled && cfg.razgonTemp == 79);
     std::cout << "/" << matches();
     if (scenario == "restart") {
         assert(engine.activeProcess == PROCESS_RECT);

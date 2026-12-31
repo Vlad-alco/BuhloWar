@@ -78,6 +78,9 @@ private:
   }
 
   void setCurrentValue(int itemIndex, int value) {
+    // А16. Меню и веб меняют общие поля по очереди.
+    SettingsLock ram(configMutex);
+    if (!ram) return;
     SystemConfig& cfg = config->getConfig();
     switch(itemIndex) {
       case 0: cfg.tsaLimit = value; break;
@@ -95,6 +98,9 @@ private:
   }
 
   void setCurrentValueFloat(int itemIndex, float value) {
+    // А16. Меню и веб меняют общие поля по очереди.
+    SettingsLock ram(configMutex);
+    if (!ram) return;
     SystemConfig& cfg = config->getConfig();
     switch(itemIndex) {
       case 3: cfg.histeresis = value; break;

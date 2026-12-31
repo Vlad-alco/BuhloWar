@@ -69,19 +69,22 @@ void emitCodes(SafetyState value) {
     std::cout << json;
 }
 """
-    # А13. Исполняем фрагменты сохранения и перечитывания с заданным входным cfg.
-    # До setConfig находятся разбор HTTP/JSON и чтение SD, их здесь не моделируем.
-    for name in ("handleApiSettings", "handleLoadProfile"):
-        handler = extract(network, rf"^void AppNetwork::{name}\(\)\s*\{{.*?^\}}")
-        sequence = extract(handler, r"^ +if \(!configManager->setConfig\(cfg\)\).*?(?=^ +Serial.println)")
-        wrapper += (f"\nvoid {name}Probe(SystemConfig cfg) {{\n"
-                    "    FakeServer http; auto* server = &http; auto* configManager = &::configManager;\n" + sequence + "\n}\n")
+    # А13. Подготовленные значения уже в живых настройках. Обе ветви пишут через saveChanges.
+    wrapper += """
+void handleApiSettingsProbe(const SystemConfig& cfg) {
+    assert(&cfg == &configManager.getConfig());
+    assert(configManager.saveChanges(SettingsUpdate("{}", false)));
+}
+void handleLoadProfileProbe(const SystemConfig& cfg) {
+    SettingsUpdate change("{}", true);
+    change.mixerEnabled = cfg.mixerEnabled;
+    assert(configManager.saveChanges(change));
+}
+"""
     # А15. Формируем поля настроек и пересчитываем MIDTERM кодом HTTP-обработчика.
     cfg_fn = extract(network, r"^String AppNetwork::buildCfgJson\(const SystemConfig& cfg\)\s*\{.*?^\}")
     fields = extract(cfg_fn, r'^ +json \+= .*?\\"emergencyTime\\".*?^ +json \+= .*?\\"speedBodyCorr\\"[^\n]+')
     settings = extract(network, r"^void AppNetwork::handleApiSettings\(\)\s*\{.*?^\}")
-    get_float = extract(settings, r"^ +auto getFloat = .*?^    \};")
-    convert = extract(settings, r"^ +const float midtermRefPressure = .*?(?=^ +cfg\.heaterType = )")
     wrapper += """
 String menuJson() {
     SystemConfig cfg;
@@ -93,11 +96,11 @@ String menuJson() {
     return json;
 }
 void applyMidterm(SystemConfig& cfg, String body) {
-    auto* configManager = &::configManager;
-    auto constrain = [](int v, int lo, int hi) { return std::clamp(v, lo, hi); };
-""" + get_float + "\n" + convert + "\n}\n"
-    # А16. В копии обработчика вставляем управляемое событие после получения снимка.
-    snapshot = 'if (!configManager->getConfigCopy(cfg)) {\n        server->send(503, "text/plain", "Config busy");\n        return;\n    }'
+    SettingsUpdate(body, false).applyMidterm(cfg, configManager);
+}
+"""
+    # А16. Между разбором запроса и его применением выполняем действие на корпусе.
+    snapshot = 'const SettingsUpdate changes(body, false);'
     if settings.count(snapshot) != 1:
         raise ValueError("Проверить место получения настроек в handleApiSettings")
     wrapper += settings.replace("void AppNetwork::handleApiSettings() {", """
@@ -115,7 +118,7 @@ void profileRequest(FakeServer* server, String content) {
     auto* configManager = &::configManager;
     auto constrain = [](int v, int lo, int hi) { return std::clamp(v, lo, hi); };
     String filename = "test";
-""" + extract(profile, r"^    SystemConfig cfg;.*?^\}") + "\n"
+""" + extract(profile, r"^    const SettingsUpdate changes\(content, true\);.*?^\}") + "\n"
     # А14. Дисплей и строки журнала из фактической загрузки, без запуска сети.
     wrapper += "\nnamespace migrationScreen {\n" + extract(ino, r"^static void showConfigReview\(\) \{.*?^\}") + "\n"
     wrapper += "void logReview() {\n" + extract(ino, r"^  const auto& review = configManager.startupReview\(\);\n  if \(review.count\).*?^  if \(!review.failed\).*?;") + "\n}\n}\n"
@@ -449,12 +452,17 @@ def overlap_checks(tmp, exe):
         for case in ("fresh", "draft"):
             row = pages[file][case]
             key = file + "." + case
-            yield "A16", key + ".shown", str(row["shown"]), "79", "78" if case == "draft" else None
-            yield "A16", key + ".saved", run("browser", row["payload"]), "79/0/79/0", (
-                "78/0/78/0" if case == "draft" else None)
+            yield "A16", key + ".shown", str(row["shown"]), "79", None
+            yield "A16", key + ".saved", run("browser", row["payload"]), "79/0/79/0", None
     for name, target, known in [
         ("patch", "79/0/79/0", None),
-        ("duringEdit", "79/0/79/0", "78/0/78/0"),
+        ("duringEdit", "79/0/79/0", None),
+        ("sameField", "81/81", None),
+        ("busyStorage", "0/0", None),
+        ("failedStart", "0/0", None),
+        ("delayedStop", "0/0", None),
+        ("newStart", "1/1", None),
+        ("finish", "0/0/1/1", None),
         ("busyRead", "1/1", None),
         ("busyWrite", "1/1", None),
         ("slowCommit", "1/1/1/1", None),
