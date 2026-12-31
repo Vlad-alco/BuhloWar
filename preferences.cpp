@@ -313,7 +313,7 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   currentConfig.fullPwr = readBool(ADDR_FULL_PWR, true);
   
   // Настройки миксера
-  currentConfig.mixerOnTime = readInt(ADDR_MIXER_ON_TIME, 30);
+  currentConfig.mixerOnTime = readInt(ADDR_MIXER_ON_TIME, SettingRanges::mixerOn.initial);
   currentConfig.mixerOffTime = readInt(ADDR_MIXER_OFF_TIME, SettingRanges::mixerOff.initial);
   currentConfig.mixerEnabled = readBool(ADDR_MIXER_ENABLED, true);
   

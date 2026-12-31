@@ -500,7 +500,7 @@ def range_checks(tmp, exe):
             old["valve_head_capacity"] = 145
             yield "A17", f"{mode}.legacy.{value}", read(mode, old, "valve_head_capacity"), [145, 145], None
         for key, lo, hi, protected in [
-            ("mixerOffTime", 1, 300, True),
+            ("mixerOnTime", 1, 300, True), ("mixerOffTime", 1, 300, True),
             ("power", 100, 7000, False), ("asVolume", 1000, 10000, False),
             ("cycleLim", 1, 5, False), ("razgonTemp", 40, 99, False),
             ("minOpenTime", 50, 2000, False), ("speedHeadCorr", 10, 200, False),
@@ -525,6 +525,7 @@ def range_checks(tmp, exe):
         for value in (-5, 2, 299, 305):
             target = min(300, max(1, value))
             yield "A17", f"{mode}.pause.{value}", read(mode, {"mixerOffTime": value}, "mixerOffTime"), [target] * 2, None
+            yield "A17", f"{mode}.work.{value}", read(mode, {"mixerOnTime": value}, "mixerOnTime"), [target] * 2, None
         yield "A17", mode + ".pause", read(mode, {"mixerOffTime": 295}, "mixerOffTime"), [295] * 2, None
 
     for v in (0, 1.04, 1.05, 1.50, 1.51):
@@ -532,9 +533,12 @@ def range_checks(tmp, exe):
         actual = read("settings", {"shporaCorr": v}, "shporaCorr")
         yield "A17", f"settings.shporaCorr.{v}", actual, [target] * 2, None if v == target else [v] * 2
     yield "A17", "profile.water", read("active", {"power": 4200}, "power"), [3500] * 2, [4200] * 2
+    yield "A17", "work.blank", read("blankOn", {}, "mixerOnTime"), [30, 30], None
     yield "A17", "pause.blank", read("blankPause", {}, "mixerOffTime"), [300, 300], None
     yield "A17", "lcd.mixer", read("mixer", {}, "mixerOffTime"), [295] * 2, None
-    for start, target in [(1, 1), (5, 1), (6, 1), (10, 15), (299, 300), (300, 300)]:
+    mixer_steps = [(1, 1), (5, 1), (6, 1), (10, 15), (299, 300), (300, 300)]
+    for start, target in mixer_steps:
+        yield "A17", f"lcd.work.{start}", read("work", start, "mixerOnTime"), [target] * 2, None
         yield "A17", f"lcd.pause.{start}", read("pause", start, "mixerOffTime"), [target] * 2, None
     for mode in ("general", "stage"):
         for step in (-1, 1):
@@ -544,11 +548,12 @@ def range_checks(tmp, exe):
 
     pages = json.loads(execute(["node", str(HERE / "web.cjs"), "range"], ROOT))
     for file in ("index.html", "index_landscape_knob.html"):
-        for start, target in [(1, 1), (5, 1), (6, 1), (10, 15), (299, 300), (300, 300)]:
-            row = pages[file]["pause"][str(start)]
-            yield "A17", f"{file}.pause.{start}", row["shown"], target, None
-            if start != target:
-                yield "A17", f"{file}.pause.saved.{start}", read("settings", row["body"], "mixerOffTime"), [target] * 2, None
+        for group, field in (("pause", "mixerOffTime"), ("work", "mixerOnTime")):
+            for start, target in mixer_steps:
+                row = pages[file][group][str(start)]
+                yield "A17", f"{file}.{group}.{start}", row["shown"], target, None
+                if start != target:
+                    yield "A17", f"{file}.{group}.saved.{start}", read("settings", row["body"], field), [target] * 2, None
         payload = json.loads(pages[file]["payload"])
         saved = read("settings", payload, "mixerOffTime")
         yield "A17", file + ".saved", saved, [295, 295], None

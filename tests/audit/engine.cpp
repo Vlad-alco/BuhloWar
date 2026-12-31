@@ -736,7 +736,10 @@ static void rangeProbe(const string& mode, const char* payload) {
     cfg.midterm_abv = 560;
     EEPROM.write(ADDR_CONFIG_VERSION, 2);
     // Верхнюю границу тоже нужно отличить от пропущенного поля.
-    if (mode == "settings" || mode == "profile") cfg.mixerOffTime = 87;
+    if (mode == "settings" || mode == "profile") {
+        cfg.mixerOffTime = 87;
+        cfg.mixerOnTime = 82;
+    }
     configManager.saveConfig();
     configManager.writeInt(ADDR_ACTIVE_TEST, 123);
     if (mode == "settings") {
@@ -749,17 +752,20 @@ static void rangeProbe(const string& mode, const char* payload) {
             assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
         }
         profileRequest(&http, payload);
-    } else if (mode == "blankPause") {
-        assert(cfg.mixerOffTime == 300);
-        for (int i = 0; i < 4; ++i) EEPROM.write(ADDR_MIXER_OFF_TIME + i, 0xFF);
+    } else if (mode == "blankPause" || mode == "blankOn") {
+        assert(cfg.mixerOffTime == 300 && cfg.mixerOnTime == 30);
+        const int address = mode == "blankOn" ? ADDR_MIXER_ON_TIME : ADDR_MIXER_OFF_TIME;
+        for (int i = 0; i < 4; ++i) EEPROM.write(address + i, 0xFF);
         assert(EEPROM.commit());
-        cfg.mixerOffTime = 87;
+        cfg.mixerOffTime = cfg.mixerOnTime = 87;
         configManager.loadConfig();
-    } else if (mode == "pause") {
+    } else if (mode == "pause" || mode == "work") {
         DistSetupMenu dist(&lcd, &configManager);
-        cfg.mixerOffTime = std::stoi(payload);
+        const bool on = mode == "work";
+        int& seconds = on ? cfg.mixerOnTime : cfg.mixerOffTime;
+        seconds = std::stoi(payload);
         configManager.saveConfig();
-        editItem(dist, 8, cfg.mixerOffTime >= 10 ? 1 : -1, false);
+        editItem(dist, on ? 7 : 8, seconds >= 10 ? 1 : -1, false);
     } else if (mode == "mixer") {
         DistSetupMenu dist(&lcd, &configManager);
         assert(cfg.mixerOffTime == 300);
@@ -790,6 +796,23 @@ static void rangeProbe(const string& mode, const char* payload) {
     EEPROM.bytes = EEPROM.persisted;
     cfg = SystemConfig{};
     configManager.loadConfig();
+    // А17. После 5 → 1 проверяем и выход модели по записанным секундам.
+    if (mode == "work" && std::stoi(payload) == 5) {
+        assert(cfg.mixerOnTime == 1 && cfg.mixerOffTime == 300);
+        outputs.startMixerCycling(cfg.mixerOnTime, cfg.mixerOffTime);
+        const auto start = clockms;
+        auto checkMixer = [&](unsigned elapsed, bool expected) {
+            clockms = start + elapsed;
+            outputs.update();
+            assert(outputs.isMixerOn() == expected && !powered());
+        };
+        checkMixer(0, true);
+        checkMixer(999, true);
+        checkMixer(1000, false);
+        checkMixer(300999, false);
+        checkMixer(301000, true);
+        outputs.stopMixer();
+    }
     report();
 }
 

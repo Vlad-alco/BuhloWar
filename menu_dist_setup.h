@@ -38,7 +38,8 @@ private:
     {"FULL PWR", 0, 1, 1, ""},        // 4 (Bool)
     {"VALVE USE", 0, 1, 1, ""},       // 5 (Bool)
     {"MIXER EN", 0, 1, 1, ""},        // 6 (Bool)
-    {"MIXER ON", 1, 300, 5, "s"},     // 7 (Секунды)
+    {"MIXER ON", SettingRanges::mixerOn.low, SettingRanges::mixerOn.high,
+                 SettingRanges::mixerOn.step, "s"},  // 7 (Секунды)
     {"MIXER OFF", SettingRanges::mixerOff.low, SettingRanges::mixerOff.high,
                   SettingRanges::mixerOff.step, "s"}  // 8 (Секунды)
   };
@@ -73,7 +74,7 @@ private:
       case 4: cfg.fullPwr = (value == 1); break;
       case 5: cfg.valveuse = (value == 1); break;
       case 6: cfg.mixerEnabled = (value == 1); break;
-      case 7: cfg.mixerOnTime = value; break;
+      case 7: cfg.mixerOnTime = SettingRanges::mixerOn.bounded(value); break;
       case 8: cfg.mixerOffTime = SettingRanges::mixerOff.bounded(value); break;
     }
   }

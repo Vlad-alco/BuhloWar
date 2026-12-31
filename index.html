@@ -2257,8 +2257,8 @@
             } else {
                  cfg[key] += delta;
             }
-            // А17. Пауза мешалки от 1 до 300 секунд, последний шаг до границы короче.
-            if (key === 'mixerOffTime') cfg[key] = Math.max(1, Math.min(300, cfg[key]));
+            // А17. Работа и пауза мешалки от 1 до 300 секунд, последний шаг до границы короче.
+            if (key === 'mixerOnTime' || key === 'mixerOffTime') cfg[key] = Math.max(1, Math.min(300, cfg[key]));
             // Ограничения диапазона для коррекции скорости (0-200%)
             if (key === 'speedHeadCorr' || key === 'speedBodyCorr') {
                 if (cfg[key] < 0) cfg[key] = 0;

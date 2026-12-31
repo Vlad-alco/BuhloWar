@@ -153,7 +153,7 @@ struct SettingsUpdate {
     if (fullPwr) cfg.fullPwr = *fullPwr;
     if (valveuse) cfg.valveuse = *valveuse;
     if (mixerEnabled) cfg.mixerEnabled = *mixerEnabled;
-    if (mixerOnTime) cfg.mixerOnTime = *mixerOnTime;
+    if (mixerOnTime) cfg.mixerOnTime = SettingRanges::mixerOn.bounded(*mixerOnTime);
     if (mixerOffTime) cfg.mixerOffTime = SettingRanges::mixerOff.bounded(*mixerOffTime);
     if (tsaLimit) cfg.tsaLimit = *tsaLimit;
     if (cycleLim) cfg.cycleLim = *cycleLim;

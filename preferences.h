@@ -16,6 +16,7 @@ namespace SettingRanges {
     }
   };
 
+  constexpr Integer mixerOn{1, 300, 5, 30};    // Работа мешалки в секундах
   constexpr Integer mixerOff{1, 300, 5, 300};  // Пауза мешалки в секундах
 }
 
@@ -130,7 +131,7 @@ struct SystemConfig {
   int bakStopTemp = 99;
   
   // Настройки миксера
-  int mixerOnTime = 30;
+  int mixerOnTime = SettingRanges::mixerOn.initial;
   int mixerOffTime = SettingRanges::mixerOff.initial;
   bool mixerEnabled = true;
   
