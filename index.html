@@ -480,7 +480,7 @@
                             <div class="mb-2 border-b border-gray-700 pb-2">
                                 <div class="flex justify-between items-center">
                                     <span class="text-gray-500 font-bold text-xs">ТЕЛО: <span id="mon-body-total" class="text-amber">--</span>/<span id="mon-body-done" class="text-green">--</span> мл</span>
-                                    <span class="text-green font-bold text-xs"><span id="mon-body-speed-calc">--</span>/<span id="mon-body-speed-real" class="text-cyan">--</span> мл/ч</span>
+                                    <span class="text-green font-bold text-xs"><span title="По настройкам / Текущая, расчётные скорости" id="mon-body-speed-calc">--</span>/<span id="mon-body-speed-real" class="text-cyan">--</span> мл/ч</span>
                                 </div>
                                 <div class="flex justify-between items-center mt-1">
                                     <span class="text-[10px] text-gray-400">Коррекция:</span>
@@ -1257,6 +1257,7 @@
                 currentData.rectTimeRemaining = newData.rectTimeRemaining;
                 currentData.rectVolumeTarget = newData.rectVolumeTarget;
                 currentData.bodyMethodName = newData.bodyMethodName;
+                currentData.bodySpeedCalc = newData.bodySpeedCalc;
                 currentData.bodySpeed = newData.bodySpeed;
                 currentData.bodyCycle = newData.bodyCycle;
                 currentData.headsSpeed = newData.headsSpeed;
@@ -1633,11 +1634,8 @@
             const bodyDoneEl = document.getElementById('mon-body-done');
 
             if (stage == 'TELO' || stage == 'NASEBYA') {
-                // Расчётная скорость (базовая * коррекция)
-                const power = cfg.power || 3000;
-                const speedBodyCorr = (cfg.speedBodyCorr >= 0 && cfg.speedBodyCorr <= 200) ? cfg.speedBodyCorr : 100;
-                const bodySpeedCalc = Math.round(500 * (power / 1000) * (speedBodyCorr / 100));
-                bodySpeedCalcEl.textContent = bodySpeedCalc;
+                // Обе расчётные скорости поступают от ESP32.
+                bodySpeedCalcEl.textContent = Number.isFinite(currentData.bodySpeedCalc) ? Math.round(currentData.bodySpeedCalc) : '--';
                 bodySpeedRealEl.textContent = Math.round(currentData.bodySpeed || 0);
                 bodyMethodEl.textContent = currentData.bodyMethodName || "--";
                 let cycleVal = currentData.bodyCycle || 0;

@@ -977,7 +977,7 @@ bool ProcessEngine::startProcess(ProcessType type) {
     rectVolumes = type == PROCESS_RECT;
     bodyVolDone = headsVolSub = 0;
     currentStatus.bodyVolDone = currentStatus.headsVolDone = currentStatus.headsVolSub = 0;
-    currentStatus.bodySpeed = currentStatus.headsSpeed = currentStatus.headsSpeedCalc = 0;
+    currentStatus.bodySpeedCalc = currentStatus.bodySpeed = currentStatus.headsSpeed = currentStatus.headsSpeedCalc = 0;
     currentStatus.bodyCycle = currentStatus.headsVolTarget = currentStatus.rectVolumeTarget = 0;
     currentStatus.processTimeSec = currentStatus.stageTimeSec = currentStatus.finishingRemainSec = 0;
     currentStatus.rectTimeRemaining = 0;
@@ -1589,7 +1589,7 @@ void ProcessEngine::countHeads() {
         else {
             // Standard/AkaTelo: используем эталонную скорость
             // speedGolovy уже рассчитана как 50 * koff для голов
-            // speedTelo рассчитана как 500 * koff для тела
+            // speedTelo рассчитана по инженерной базе и мощности
             if (currentGolovyStage == GolovyStage::KSS_STANDARD || 
                 currentGolovyStage == GolovyStage::ST_MAIN) {
                 accumSpeed = speedGolovy * corrFactor;
@@ -1953,7 +1953,9 @@ void ProcessEngine::handleTelo() {
         // =========================================================
         
         bodyOpenCor = cfg.bodyOpenSec * koff;
-        speedShpora = 500.0 * koff; 
+        // В импульсном режиме оба метода начинают с одной базы. НО остаётся ручным.
+        speedTelo = cfg.speedTeloBase * koff;
+        speedShpora = cfg.bodyValveNC ? speedTelo : 500.0f * koff;
         lastShporaAdjustTime = millis();  // Этап 2.1: сим-время
         // Пункт 2 аудита (С48, «да» автора): объём тела сбрасываем ТОЛЬКО при
         // первичном входе в ТЕЛО — когда пришли из GOLOVY_OK (подтверждение
@@ -1977,7 +1979,7 @@ void ProcessEngine::handleTelo() {
         logger.log("  rtsarM: pending (capture in " + String(cfg.teloRefDelayMin) + " min)"
                  + "  BME: " + String(currentStatus.bmeAvailable ? "OK" : "NOT AVAILABLE"));
         logger.log("  bodyOpenCor: " + String(bodyOpenCor, 1) + "s"
-                 + "  Initial Speed: " + String(speedShpora, 1) + "ml/h");
+                 + "  Initial Speed: " + String(speedShpora * (cfg.bodyValveNC ? cfg.speedBodyCorr / 100.0f : 1.0f), 1) + "ml/h");
         // ==============================
 
         // ФИКС C1: помечаем, что вход в этап ТЕЛО обработан.
@@ -1990,6 +1992,16 @@ void ProcessEngine::handleTelo() {
         previousStage = Stage::TELO;
         
         
+    }
+
+    // А17/А23. При смене базы или мощности сохраняем долю уже выполненных
+    // снижений. За предыдущий интервал ниже начисляется прежняя команда.
+    if (cfg.bodyValveNC) {
+        const float base = cfg.speedTeloBase * (cfg.power / 1000.0f);
+        if (base != speedTelo) {
+            speedShpora = speedTelo > 0 ? base * (speedShpora / speedTelo) : base;
+            speedTelo = base;
+        }
     }
 
     // 1b. Сессия 16: отложенный захват опорных значений ТЕЛО.
@@ -2158,7 +2170,7 @@ void ProcessEngine::handleTelo() {
         // Выводим только при изменении
         if (openMs != teloLastOpenMs || closeMs != teloLastCloseMs) {
             Serial.printf("[TELO] Shpora: open=%ums, close=%ums, speed=%.1f ml/h\n", 
-                openMs, closeMs, speedShpora);
+                openMs, closeMs, targetSpeed);
             teloLastOpenMs = openMs;
             teloLastCloseMs = closeMs;
         }
@@ -2740,8 +2752,10 @@ void ProcessEngine::updateRectWebInfo() {
         bool isShpora = (cfg.cycleLim == 1 && cfg.bodyValveNC);
         currentStatus.bodyMethodName = isShpora ? "Шпора" : "Стандарт";
         
-        // Скорость (speedShpora рассчитана в handleTelo, мл/час) с учётом коррекции
-        currentStatus.bodySpeed = speedShpora * cfg.speedBodyCorr / 100.0f;
+        // Публикуем обе скорости с той же коррекцией, что и у команды клапану.
+        const float correction = cfg.speedBodyCorr / 100.0f;
+        currentStatus.bodySpeedCalc = (cfg.bodyValveNC ? speedTelo : speedShpora) * correction;
+        currentStatus.bodySpeed = isShpora ? speedShpora * correction : currentStatus.bodySpeedCalc;
         
         // headsSpeed на TELO не нужен (не показываем) - не перезаписываем
         
@@ -2761,7 +2775,7 @@ void ProcessEngine::updateRectWebInfo() {
         // Раньше деление шло на базовую скорость без коррекции: при коррекции
         // 80% прогноз времени был занижен в 1.25 раза.
         float remainVol = predictVol - bodyVolDone;
-        float actualSpeed = speedShpora * (cfg.speedBodyCorr / 100.0f);
+        float actualSpeed = currentStatus.bodySpeed;
         if (actualSpeed > 0 && remainVol > 0) {
             float timeHours = remainVol / actualSpeed;
             currentStatus.rectTimeRemaining = (int)(timeHours * 3600.0f);
@@ -2774,7 +2788,7 @@ void ProcessEngine::updateRectWebInfo() {
         // Это позволяет WEB показывать мониторинг тела даже во время стабилизации.
     } else {
         currentStatus.bodyMethodName = "";
-        currentStatus.bodySpeed = 0;
+        currentStatus.bodySpeedCalc = currentStatus.bodySpeed = 0;
         currentStatus.bodyCycle = 0;
     }
 }

@@ -1755,7 +1755,7 @@
                         </div>
                         <div class="calc-row-data">
                             <span class="label">СКОРОСТЬ</span>
-                            <span class="value green"><span id="mon-body-speed-calc">--</span>/<span id="mon-body-speed-real">--</span> мл/ч</span>
+                            <span class="value green"><span title="По настройкам / Текущая, расчётные скорости" id="mon-body-speed-calc">--</span>/<span id="mon-body-speed-real">--</span> мл/ч</span>
                         </div>
                         <div class="calc-row-data">
                             <span class="label">МЕТОД / ЦИКЛ</span>
@@ -2860,7 +2860,7 @@
                 // Copy all data fields
                 ['tsa','tsar','aqua','tank','stage','time','process','str_bak','str_out','str_bak_valid','str_out_valid',
                  'pressure','box_temp','humidity','power','network_mode','online','alarmTimerSec','rectMethodName','rectSubStage',
-                 'rectTimeRemaining','rectVolumeTarget','bodyMethodName','bodySpeed','bodyCycle','headsSpeed','headsSpeedCalc',
+                 'rectTimeRemaining','rectVolumeTarget','bodyMethodName','bodySpeedCalc','bodySpeed','bodyCycle','headsSpeed','headsSpeedCalc',
                  'rtsarM','adPressM','headsTotalTarget','heaterStatus','useHeadValve','bodyValveNC','heaterOn','mixerOn',
                  'waterValveOpen','headsVolDone','headsVolSub','bodyVolDone','headsVolTarget',
                  'webCalibStatus','webCalibSensorName','webSearchId','sig']
@@ -3102,8 +3102,7 @@
 
             // BODY
             if(stage=='TELO'||stage=='NASEBYA'){
-                const pw=cfg.power||3000;const sc=(cfg.speedBodyCorr>=0&&cfg.speedBodyCorr<=200)?cfg.speedBodyCorr:100;
-                hs('mon-body-speed-calc',Math.round(500*(pw/1000)*(sc/100)));
+                hs('mon-body-speed-calc',Number.isFinite(currentData.bodySpeedCalc)?Math.round(currentData.bodySpeedCalc):'--');
                 hs('mon-body-speed-real',Math.round(currentData.bodySpeed||0));
                 hs('mon-body-method',currentData.bodyMethodName||'--');
                 let cv=currentData.bodyCycle||0;let cl=cfg.cycleLim||1;

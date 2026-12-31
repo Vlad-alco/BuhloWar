@@ -624,7 +624,9 @@ function engineeringProbe(html) {
     const rows = [];
     for (const [field, step, unit, cases] of [
         ['shporaCorr',0.01,1,[-1.05,1.50,-1.13,1.13]],
-        ['shporaStabMs',10,1000,[-10,300,-60,60]]
+        ['shporaStabMs',10,1000,[-10,300,-60,60]],
+        ['speedGolovyBase',5,1,[-10,200,-50,50]], ['speedTeloBase',25,1,[-100,2000,-500,500]],
+        ['distHeadsSpeed',5,1,[-10,200,-50,50]], ['minBodySpeed',50,1,[-100,800,-300,300]]
     ]) for (const value of cases) {
         const node = {};
         const ctx = {currentData:{cfg:{eng:{[field]:Math.abs(value)*unit}}},cloudMode:false,
@@ -722,17 +724,20 @@ function rangeProbe(file) {
     }
     const mixer = [1,5,6,10,299,300];
     const corrections = [-9,-10,10,-100,100,199,200];
-    // Фактический расчёт индикатора тела при штатной базе 500 мл/ч на кВт.
     if (file !== 'index.html') result.engineering = engineeringProbe(html);
+    // Веб показывает обе скорости платы без пересчёта по фиксированной базе.
     const calc = file === 'index.html'
-        ? one(html, /const power = cfg\.power \|\| 3000;\s*const speedBodyCorr = [^\n]+\s*const bodySpeedCalc = [^\n]+\s*bodySpeedCalcEl\.textContent = bodySpeedCalc;/g)
-        : one(html, /const pw=cfg\.power\|\|3000;const sc=[^\n]+\s*hs\('mon-body-speed-calc',[^\n]+/g);
+        ? one(html, /bodySpeedCalcEl\.textContent = Number[^\n]+\s*bodySpeedRealEl\.textContent = Math[^\n]+/g)
+        : one(html, /hs\('mon-body-speed-calc',Number[^\n]+\s*hs\('mon-body-speed-real',Math[^\n]+/g);
     function verifyBody(percent) {
-        const node = {};
-        vm.runInNewContext(calc, {cfg:{power:2000,speedBodyCorr:percent}, bodySpeedCalcEl:node,
-            hs(id, value) { if (id === 'mon-body-speed-calc') node.textContent = value; }}, {timeout:1000});
-        assert.equal(Number(node.textContent), 10 * percent);
+        const first = {}, second = {};
+        const currentData = {bodySpeedCalc:7*percent,bodySpeed:5.6*percent};
+        vm.runInNewContext(calc, {currentData,bodySpeedCalcEl:first,bodySpeedRealEl:second,
+            hs(id, value) { (id === 'mon-body-speed-calc' ? first : second).textContent = value; }}, {timeout:1000});
+        assert.equal(Number(first.textContent), 7*percent);
+        assert.equal(Number(second.textContent), Math.round(5.6*percent));
     }
+    verifyBody(100);
     for (const [group, key, cases, step] of [
         ['boxLimit','boxMaxTemp',[-50,50,-60,60,70,-71],1],
         ['tsaLimit','tsaLimit',[-40,40,-45,45,55,-56],1],

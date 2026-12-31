@@ -178,12 +178,12 @@ struct SettingsUpdate {
     if (minOpenTime) cfg.minOpenTime = SettingRanges::minOpen.bounded(*minOpenTime);
     if (speedHeadCorr) cfg.speedHeadCorr = SettingRanges::speedCorr.bounded(*speedHeadCorr);
     if (speedBodyCorr) cfg.speedBodyCorr = SettingRanges::speedCorr.bounded(*speedBodyCorr);
-    if (speedGolovyBase) cfg.speedGolovyBase = *speedGolovyBase;
-    if (speedTeloBase) cfg.speedTeloBase = *speedTeloBase;
-    if (distHeadsSpeed) cfg.distHeadsSpeed = *distHeadsSpeed;
+    if (speedGolovyBase) cfg.speedGolovyBase = limit(*speedGolovyBase, 10, 200);
+    if (speedTeloBase) cfg.speedTeloBase = limit(*speedTeloBase, 100, 2000);
+    if (distHeadsSpeed) cfg.distHeadsSpeed = limit(*distHeadsSpeed, 10, 200);
     if (shporaCorr) cfg.shporaCorr = SettingRanges::boundShpora(*shporaCorr);
     if (shporaStabMs) cfg.shporaStabMs = SettingRanges::shporaPause.bounded(*shporaStabMs);
-    if (minBodySpeed) cfg.minBodySpeed = *minBodySpeed;
+    if (minBodySpeed) cfg.minBodySpeed = limit(*minBodySpeed, 100, 800);
     if (headsShareStd) cfg.headsShareStd = *headsShareStd;
     if (headsShareKssSpit) cfg.headsShareKssSpit = *headsShareKssSpit;
     if (headsShareKssStd) cfg.headsShareKssStd = *headsShareKssStd;

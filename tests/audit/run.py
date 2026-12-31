@@ -123,6 +123,8 @@ bool wifiDue(bool ap, unsigned long now, unsigned long lastCheckTime) {
 """ + interval + "\n        return true;\n    }\n    return false;\n}\n"
     # Из реального формирователя профиля берём обе строки MIDTERM.
     writer = extract(network, r"^void AppNetwork::handleSaveProfile\(\)\s*\{.*?^\}")
+    if any(key in writer for key in ("speedGolovyBase", "speedTeloBase", "distHeadsSpeed", "minBodySpeed")):
+        raise ValueError("Инженерные скорости попали в профиль")
     if "shporaCorr" in writer or "shporaStabMs" in writer:
         raise ValueError("Инженерные параметры Шпоры попали в профиль")
     if "chekwifi" in writer:
@@ -216,6 +218,8 @@ CASES = [
     ("A17", "after.shpora.priority", RECT, "0/0", None),
     *[("A17", "mig.shpora." + mode, ONCE, "1", None)
       for mode in ("blank", "valid", "old", "corr", "nan", "pause", "both")],
+    *[("A17", f"after.{method}.base{base}_{corr}", RECT, "1", None)
+      for method in ("nc","shpora") for base in (300,500,700) for corr in (80,100)],
     *[("A17", f"after.shpora.limits.timer{ms}_{factor}", RECT, "1", None)
       for ms in (0, 10000, 60000, 65536, 300000) for factor in (0, 105, 113, 150)],
     *[("A17", "after.shpora.limits." + mode, RECT, "1", None)
@@ -540,10 +544,13 @@ def range_checks(tmp, exe):
         for code, cfg, corr in (first, second):
             if mode in {"settings", "profile", "active"} and code != 200:
                 raise ValueError(f"{mode} {payload} вернул {code}, проверить обработку отказа")
-            if key in ("midterm", "midterm_abv"):
+            engineering = ("shporaCorr","shporaStabMs","speedGolovyBase","speedTeloBase","distHeadsSpeed","minBodySpeed")
+            if key in engineering:
+                values.append(corr[engineering.index(key)])
+            elif key in ("midterm", "midterm_abv"):
                 values.append(tenth(cfg[key]))
             else:
-                values.append(corr[0] if key == "shporaCorr" else corr[1] if key == "shporaStabMs" else cfg[key])
+                values.append(cfg[key])
         return values
 
     # Ориентиры для сравнения по №14. Спорные границы уточняются в А17.
@@ -674,6 +681,13 @@ def range_checks(tmp, exe):
             yield "A17", f"{mode}.work.{value}", read(mode, {"mixerOnTime": value}, "mixerOnTime"), [target] * 2, None
         yield "A17", mode + ".pause", read(mode, {"mixerOffTime": 295}, "mixerOffTime"), [295] * 2, None
 
+    for key, lo, hi, initial in (("speedGolovyBase",10,200,50), ("speedTeloBase",100,2000,500),
+                                 ("distHeadsSpeed",10,200,50), ("minBodySpeed",100,800,300)):
+        for mode in ("settings", "profile"):
+            for value in (0,lo-1,lo,lo+1,hi-1,hi,hi+1,None):
+                body = {} if value is None else {key:value}
+                target = initial if mode == "profile" or not body else min(hi,max(lo,value))
+                yield "A17", f"{mode}.{key}.{value}", read(mode,body,key), [target]*2, None
     for key, initial, lo, hi, inputs in (
         ("shporaCorr", 1.13, 1.05, 1.50, [-1, 0, 1, 1.04, 1.05, 1.13, 1.50, 1.51]),
         ("shporaStabMs", 60000, 10000, 300000, [-1, 0, 9999, 10000, 60000, 65535, 65536, 65537, 131072, 196608, 262144, 300000, 300001])):
@@ -752,7 +766,7 @@ def range_checks(tmp, exe):
 
     pages = json.loads(execute(["node", str(HERE / "web.cjs"), "range"], ROOT))
     rows = pages["index_landscape_knob.html"]["engineering"]
-    for i, ((key, shown, body), target) in enumerate(zip(rows, [1.05,1.50,1.12,1.14,10,300,50,70], strict=True)):
+    for i, ((key, shown, body), target) in enumerate(zip(rows, [1.05,1.50,1.12,1.14,10,300,50,70,10,200,45,55,100,2000,475,525,10,200,45,55,100,800,250,350], strict=True)):
         sent = target * (1000 if key == "shporaStabMs" else 1)
         yield "A17", f"engineering.{key}.{i}", [shown, body, read("settings", body, key)], [target, {key:sent}, [sent]*2], None
     for file in ("index.html", "index_landscape_knob.html"):

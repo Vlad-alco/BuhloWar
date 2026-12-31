@@ -1179,7 +1179,8 @@ static void rangeProbe(const string& mode, const char* payload) {
             for (auto key : {"headOpenMs","headCloseMs","bodyOpenMs","bodyCloseMs","active_test"})
                 assert(json.find(key) == string::npos);
         }
-        std::cout << "[" << http.code << "," << menuJson() << ",[" << cfg.shporaCorr << "," << cfg.shporaStabMs << "]" << "]\n";
+        std::cout << "[" << http.code << "," << menuJson() << ",[" << cfg.shporaCorr << "," << cfg.shporaStabMs
+                  << "," << cfg.speedGolovyBase << "," << cfg.speedTeloBase << "," << cfg.distHeadsSpeed << "," << cfg.minBodySpeed << "]" << "]\n";
     };
     report();
     EEPROM.bytes = EEPROM.persisted;
@@ -2033,6 +2034,14 @@ int main(int argc, char** argv) {
         cfg.shporaStabMs = 60000;
         // 500 / 1,13 ниже 450. При залёте проверка минимума не должна скрыть причину.
         if (mode == "minimum") cfg.minBodySpeed = 450;
+        int base = 0, percent = 0;
+        if (mode.rfind("base",0) == 0) {
+            assert(sscanf(mode.c_str(), "base%d_%d", &base, &percent) == 2);
+            cfg.speedTeloBase = base;
+            cfg.speedBodyCorr = percent;
+            cfg.minBodySpeed = 100;
+            cfg.shporaCorr = 1.25f;
+        }
         outputs.begin(cfg.bodyValveNC);
         cmd(Cmd::START_RECT);
         engine.update();
@@ -2060,6 +2069,47 @@ int main(int argc, char** argv) {
             assert(engine.teloRefCaptured && engine.teloBmeReferenceCaptured);
             assert(logger.count("TELO: Reference captured") == 1);
         };
+        // Обе скорости, прогноз и реально заданные импульсы при разных базах.
+        if (base) {
+            const float target = base * percent / 100.f;
+            auto verify = [&](float initial, float actual) {
+                int open, closed;
+                engine.calcValveTiming(actual, cfg.valve_body_capacity, open, closed);
+                assert(outputs.bodyValveOpenMs == open && outputs.bodyValveCloseMs == closed);
+                assert(std::abs(state.bodySpeedCalc - initial) < .01f && std::abs(state.bodySpeed - actual) < .01f);
+                const float left = cfg.asVolume * .85f - engine.headsVolDone - engine.bodyVolDone;
+                assert(std::abs(state.rectTimeRemaining - int(left / actual * 3600)) <= 1);
+            };
+            verify(target, target);
+            assert(logger.count("Initial Speed: " + std::to_string(target) + "ml/h") == 1);
+            const float before = engine.bodyVolDone;
+            engine.lastVolCalcTime = millis() - 3600000;
+            engine.handleTelo();
+            assert(std::abs(engine.bodyVolDone - before - target) < .01f);
+            if (base == 500 && percent == 100) {
+                if (shpora) {
+                    engine.lastShporaAdjustTime = millis() - 60000;
+                    data.tsar.value = ref + .1f;
+                    engine.handleTelo();
+                    engine.updateRectWebInfo();
+                    verify(500,400);
+                }
+                data.tsar.value = ref;
+                for (int power : {1000,1400}) {
+                    cfg.speedTeloBase = power == 1000 ? 700 : 500;
+                    cfg.power = power;
+                    engine.handleTelo();
+                    engine.updateRectWebInfo();
+                    verify(700,shpora ? 560 : 700);
+                }
+                cfg.cycleLim = shpora ? 3 : 1;
+                engine.handleTelo();
+                engine.updateRectWebInfo();
+                verify(700,700);
+                assert(std::abs(engine.bodyVolDone - before - target) < .01f);
+            }
+            out << 1; return 0;
+        }
         // А17. Вводим показание непосредственно в обработчик без округления датчиком.
         if (threshold) {
             engine.rtsarM = 78.0f;
