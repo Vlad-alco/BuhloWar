@@ -165,7 +165,7 @@ void SensorManager::updateSensorData() {
             // Считаем только новые чтения. Повторный вывод снимка сюда не попадает.
             if (sd.recovering && ++sd.goodReads >= DS_RECOVERY_READS) sd.recovering = false;
         } else {
-            sd.loseReading();
+            sd.loseReading(raw == DEVICE_DISCONNECTED_C ? "NO LINK" : "INVALID");
             if (uint32_t(now - sd.lastValidRead) > 5000) {
                 // Этап 1: сбрасываем фильтр (медиану), чтобы после
                 // переподключения он не показывал старые температуры.
@@ -428,6 +428,16 @@ bool SensorManager::isReady(SensorIndex index) const {
     const auto& sd = sensorData[index];
     return sd.isCalibrated && sd.isConnected && !sd.recovering && sd.received
         && dsFresh(millis(), sd.lastValidRead);
+}
+
+// Короткие подписи помещаются вместе с именем в строку дисплея.
+const char* SensorManager::startProblem(SensorIndex index) const {
+    if (index >= SENSOR_COUNT || !sensorData[index].isCalibrated) return "NO ADDRESS";
+    const auto& sd = sensorData[index];
+    if (!sd.isConnected) return sd.unavailable;
+    if (!sd.received) return "NO DATA";
+    if (!dsFresh(millis(), sd.lastValidRead)) return "STALE";
+    return "RECOVERING";
 }
 
 void SensorManager::copyReading(SensorIndex index, ::SensorData::TempSensor& dest) const {

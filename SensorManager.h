@@ -59,7 +59,10 @@ private:
         bool received = false;
         bool recovering = false;
         uint8_t goodReads = 0;
-        void loseReading() {
+        // Причина для отказа пуска. Сам допуск по-прежнему определяет isReady().
+        const char* unavailable = "NO DATA";
+        void loseReading(const char* cause = "STALE") {
+            unavailable = cause;
             isConnected = false;
             recovering = true;
             goodReads = 0;
@@ -143,6 +146,7 @@ public:
     float getTemperature(SensorIndex index);
     bool isConnected(SensorIndex index);
     bool isReady(SensorIndex index) const;
+    const char* startProblem(SensorIndex index) const;
 
     // === Этап 1: счётчики качества сигнала (для /api/status и мониторинга) ===
     unsigned long getRejectedTotal(SensorIndex index); // отбросов — всего (гейт убран в С41, всегда 0)

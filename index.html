@@ -2170,7 +2170,11 @@
                 if (typeof code !== 'number' || code < 0) continue;
                 clearTimeout(request.timer);
                 delete waiting[id];
-                const reason = {1:'занято',2:'процесс не запущен',3:data.sensorErrorMsg || 'недоступно на этом этапе',4:'авария'}[code];
+                // Подписи дисплея переводим только для сообщения оператора.
+                const detail = data.sensorErrorMsg?.replace(/NO ADDRESS|NO LINK|NO DATA|INVALID|STALE|RECOVERING/g,
+                    key => ({'NO ADDRESS':'не определён','NO LINK':'нет связи','NO DATA':'нет измерения',
+                        INVALID:'недостоверное измерение',STALE:'измерение устарело',RECOVERING:'проверка восстановления'})[key]);
+                const reason = {1:'занято',2:'процесс не запущен',3:detail || 'недоступно на этом этапе',4:'авария'}[code];
                 if (reason) commandNotice(request.label + ' — ' + reason);
                 else if (currentData.unknownId === id) {
                     currentData.unknownId = null;

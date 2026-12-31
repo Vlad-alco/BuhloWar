@@ -1273,6 +1273,32 @@ int main(int argc, char** argv) {
         std::ofstream("system.log", std::ios::binary | std::ios::trunc);
         logger.record = true;
     }
+    // А18. Проверяем чтение новой платы до ввода и подтверждения оператором.
+    if(test=="blank18"){
+        EEPROM.bytes.fill(255);
+        EEPROM.persisted=EEPROM.bytes;
+        auto checkDefaults=[](){
+            const auto& c=configManager.getConfig();
+            assert(!configManager.startupReview().failed);
+            assert(c.razgonTemp==30 && !c.bodyValveNC && c.bakStopTemp==40 && c.valveuse);
+            assert(c.midterm==920 && c.midterm_abv==560 && c.calibFlushSec==15);
+        };
+        configManager.begin();
+        checkDefaults();
+        configManager.loadConfig();
+        checkDefaults();
+        configManager.saveConfig();
+        EEPROM.bytes=EEPROM.persisted;
+        configManager.getConfig()=SystemConfig{};
+        configManager.begin();
+        checkDefaults();
+        std::cout << 1;
+        return 0;
+    }
+    if(test.rfind("slot18.",0)==0){
+        std::ofstream("system.log", std::ios::binary | std::ios::trunc);
+        logger.record=true;
+    }
     const bool rect = string(argv[2]) == "RECT";
     auto& cfg = configManager.getConfig();
     cfg = SystemConfig{};
@@ -1325,8 +1351,45 @@ int main(int argc, char** argv) {
     outputs.begin(cfg.bodyValveNC);
     engine.begin(&lcd, &sensors, &outputs, &configManager);
     if (test.rfind("slot18.",0)==0) {
+        int mode=test.back()-'0';
+        if(mode==5 || mode==6){
+            temp[2]=mode==5?150:-127;
+            sm->updateSensorData();
+            if(mode==6){temp[2]=22; sm->updateSensorData();}
+        }
+        if(mode==7) sm->sensorData[2].lastValidRead=clockms-DS_MAX_AGE_MS;
         auto result=engine.handleCommand(string(argv[2])=="RECT"?Cmd::START_RECT:Cmd::START_DIST,0);
         assert((result==EngineResponse::SHOW_WATER_TEST)==(test.back()=='4'));
+        struct Screen {
+            string rows[4];
+            int y=0;
+            void setCursor(int x,int row){assert(x==0 && row<4); y=row;}
+            void print(const char* line){rows[y]=line; assert(rows[y].size()==20);}
+        } display;
+        engine.getStatus().showStartError(display);
+        for(unsigned i=0;i<engine.SENSOR_EVENTS;i++) engine.flushSensorEvent();
+        std::ifstream file("system.log",std::ios::binary);
+        string log((std::istreambuf_iterator<char>(file)),{});
+        const char* names[]={"TSA","TANK","TSAR","AQUA"};
+        const char* reasons[]={"NO ADDRESS","NO ADDRESS","NO ADDRESS","NO LINK","","INVALID","RECOVERING","STALE"};
+        const int count=mode<2?4:mode==4?0:1;
+        for(int i=0;i<count;i++){
+            string label=string(count==1?"TSAR":names[i])+" "+reasons[mode];
+            assert(display.rows[i].find(label)==0);
+            string event="START BLOCKED: "+label;
+            assert(log.find(event)!=string::npos && log.find(event)==log.rfind(event));
+        }
+        if(mode==6){
+            for(int n=2;n<=3;n++){
+                clockms+=1000;
+                sm->lastConversionStart=clockms;
+                sm->updateSensorData();
+                assert(sm->isReady(SENSOR_TSAR)==(n==3));
+            }
+            assert(!memcmp(sm->sensorData[2].address,cfg.tsarAddress,8));
+            assert(engine.handleCommand(rect?Cmd::START_RECT:Cmd::START_DIST,0)==EngineResponse::SHOW_WATER_TEST);
+            assert(!engine.getStatus().sensorErrorMsg.length());
+        }
         assert(!powered());
         std::cout << 1;
         return 0;

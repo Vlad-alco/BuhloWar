@@ -126,7 +126,27 @@ struct SystemStatus {
 
     // Блокировка запуска процесса (заполняется при отказе checkSensorsReady)
     SensorLossState sensorLoss;
-    String sensorErrorMsg = "";        // Список датчиков с проблемой, например "TSA TANK"
+    String sensorErrorMsg = "";
+    // Разделитель есть только у списка отказов. Поиск и прочие сообщения остаются целыми.
+    template<class Display> void showStartError(Display& lcd) const {
+        const char* next = sensorErrorMsg.c_str();
+        for (int row = 0; row < 4; ++row) {
+            const char* end = strstr(next, " | ");
+            char line[21];
+            snprintf(line, sizeof(line), "%-20.*s", end ? int(end-next) : 20, next);
+            lcd.setCursor(0, row);
+            lcd.print(line);
+            if (!end) {
+                // На свободной нижней строке напоминаем о возврате.
+                while (++row < 4) {
+                    lcd.setCursor(0, row);
+                    lcd.print(row == 3 ? "BACK - return       " : "                    ");
+                }
+                break;
+            }
+            next = end + 3;
+        }
+    }
         // === Статус калибровки датчиков (для Web) ===
     bool sensorSearch = false;   // Единый поиск с корпуса или веба
     int webCalibStatus = SEARCH_IDLE;

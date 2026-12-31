@@ -554,16 +554,11 @@ bool ProcessEngine::checkSensorsReady(String& errorMsg) {
         bool connected  = sm->isReady(checks[i].index);
 
         if (!calibrated || !connected) {
-            // Добавляем имя датчика в строку ошибки (с разделителем-пробелом)
-            if (errorMsg.length() > 0) errorMsg += " ";
-            errorMsg += checks[i].name;
-
-            // Не задерживаем отказ старта при занятой карте.
-            if (!calibrated) {
-                postSensorEvent("START BLOCKED: " + String(checks[i].name) + " not calibrated");
-            } else {
-                postSensorEvent(String(currentStage == Stage::WATER_TEST ? "WATER_TEST CANCELLED: " : "START BLOCKED: ") + checks[i].name + " unavailable or recovering");
-            }
+            // Одна причина для экрана, ответа вебу и журнала. По одной строке на датчик.
+            const String detail = String(checks[i].name) + " " + sm->startProblem(checks[i].index);
+            if (errorMsg.length()) errorMsg += " | ";
+            errorMsg += detail;
+            postSensorEvent(String(currentStage == Stage::WATER_TEST ? "WATER_TEST CANCELLED: " : "START BLOCKED: ") + detail);
             allReady = false;
         }
     }

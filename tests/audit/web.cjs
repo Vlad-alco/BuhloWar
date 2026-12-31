@@ -443,6 +443,9 @@ async function probe(file, landscape) {
         ctx.currentData.waitingCommands = {def:{label:'СТОП'}};
         ctx.checkReceipts({results:{def:2}});
         assert.match(messages.textContent,/не запущен/);
+        ctx.currentData.waitingCommands = {start:{label:'Пуск'}};
+        ctx.checkReceipts({results:{start:3},sensorErrorMsg:'TSA NO ADDRESS | TANK NO LINK | TSAR RECOVERING | AQUA STALE'});
+        assert.match(messages.textContent,/TSA не определён.*TANK нет связи.*TSAR проверка восстановления.*AQUA измерение устарело/);
         return 'ok';
     }
     const values = {};

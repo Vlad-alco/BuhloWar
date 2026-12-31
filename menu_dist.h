@@ -95,26 +95,9 @@ public:
   }
 
   // ---------------------------------------------------------------------------
-  // displaySensorErrorScreen() — экран блокировки запуска процесса.
-  //
-  // Строка 0: заголовок "SENSOR NOT READY:"
-  // Строка 1: имена проблемных датчиков из processEngine.getStatus().sensorErrorMsg
-  //           (например "TSA TANK" или "TSAR AQUA TSA")
-  // Строка 2: подсказка обратиться в меню датчиков
-  // Строка 3: подсказка нажать BACK для возврата
-  //
-  // Оператор остаётся на этом экране до нажатия BACK.
-  // ---------------------------------------------------------------------------
+  // Отказ пуска. Экран остаётся до BACK, даже если датчик уже восстановился.
   void displaySensorErrorScreen() {
-    const SystemStatus& status = processEngine.getStatus();
-
-    lcd->setCursor(0, 0); lcd->print("SENSOR NOT READY:   ");
-    // Строка 1: имена датчиков с проблемой, обрезаем до 20 символов
-    char line1[21];
-    snprintf(line1, sizeof(line1), "%-20s", status.sensorErrorMsg.c_str());
-    lcd->setCursor(0, 1); lcd->print(line1);
-    lcd->setCursor(0, 2); lcd->print("GO TO SENSORS MENU  ");
-    lcd->setCursor(0, 3); lcd->print("BACK - return       ");
+    processEngine.getStatus().showStartError(*lcd);
   }
   
    void displayProcessScreen() {

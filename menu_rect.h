@@ -70,20 +70,9 @@ public:
   }
 
   // ---------------------------------------------------------------------------
-  // displaySensorErrorScreen() — экран блокировки запуска процесса RECT.
-  //
-  // Идентичен версии в menu_dist.h — показывает какие датчики не готовы
-  // и удерживает экран до нажатия BACK оператором.
-  // ---------------------------------------------------------------------------
+  // Отказ пуска. Экран остаётся до BACK, даже если датчик уже восстановился.
   void displaySensorErrorScreen() {
-    const SystemStatus& status = processEngine.getStatus();
-
-    lcd->setCursor(0, 0); lcd->print("SENSOR NOT READY:   ");
-    char line1[21];
-    snprintf(line1, sizeof(line1), "%-20s", status.sensorErrorMsg.c_str());
-    lcd->setCursor(0, 1); lcd->print(line1);
-    lcd->setCursor(0, 2); lcd->print("GO TO SENSORS MENU  ");
-    lcd->setCursor(0, 3); lcd->print("BACK - return       ");
+    processEngine.getStatus().showStartError(*lcd);
   }
   
   void displayProcessScreen() {
