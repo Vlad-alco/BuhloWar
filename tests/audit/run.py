@@ -501,7 +501,7 @@ def range_checks(tmp, exe):
             yield "A17", f"{mode}.legacy.{value}", read(mode, old, "valve_head_capacity"), [145, 145], None
         for key, lo, hi, protected in [
             ("mixerOnTime", 1, 300, True), ("mixerOffTime", 1, 300, True),
-            ("power", 100, 7000, False), ("asVolume", 1000, 10000, False),
+            ("power", 100, 7000, True), ("asVolume", 1000, 10000, True),
             ("cycleLim", 1, 5, False), ("razgonTemp", 40, 99, False),
             ("minOpenTime", 50, 2000, False), ("speedHeadCorr", 10, 200, False),
             ("speedBodyCorr", 10, 200, False), ("headsManualMl", 0, 3000, True),
@@ -516,11 +516,17 @@ def range_checks(tmp, exe):
                     known = [92, 92]
                 yield "A17", f"{mode}.{key}.{v}", read(mode, {key: v}, key), [target] * 2, known
         for label, payload, target, known in [
-            ("missing", {}, 3500, None), ("null", {"power": None}, 3500, 0),
-            ("text", {"power": "ошибка"}, 3500, 0), ("zero", {"power": 0}, 100, 0)
+            # До общего отказа А17 старый разбор превращает неверный тип в ноль, затем действует минимум.
+            ("missing", {}, 3500, None),
+            ("null", {"power": None}, 3500, 100), ("text", {"power": "ошибка"}, 3500, 100),
+            ("zero", {"power": 0}, 100, None), ("exact", {"power": 4251}, 4251, None)
         ]:
             yield ("A17", f"{mode}.power.{label}", read(mode, payload, "power"),
                    [target] * 2, None if known is None else [known] * 2)
+        for value in (None, 0, 5051):
+            payload = {} if value is None else {"asVolume": value}
+            target = 5000 if value is None else max(1000, value)
+            yield "A17", f"{mode}.volume.{value}", read(mode, payload, "asVolume"), [target] * 2, None
         # Шаг кнопки не округляет введённые целые секунды.
         for value in (-5, 2, 299, 305):
             target = min(300, max(1, value))
@@ -540,14 +546,24 @@ def range_checks(tmp, exe):
     for start, target in mixer_steps:
         yield "A17", f"lcd.work.{start}", read("work", start, "mixerOnTime"), [target] * 2, None
         yield "A17", f"lcd.pause.{start}", read("pause", start, "mixerOffTime"), [target] * 2, None
-    for mode in ("general", "stage"):
-        for step in (-1, 1):
-            known = [3500] * 2 if mode == "stage" and step == 1 else None
-            yield ("A17", f"lcd.{mode}.{step}", read(mode, step, "power"),
-                   [4200 + 100 * step] * 2, known)
+    buttons = {
+        "power": [(-100, 100), (3500, 3600), (-4200, 4100), (4200, 4300), (6900, 7000), (7000, 7000)],
+        "asVolume": [(-1000, 1000), (-5000, 4900), (5000, 5100), (9900, 10000), (10000, 10000)]
+    }
+    for key, cases in buttons.items():
+        for menu in ("general", "stage"):
+            mode = menu + ("AS" if key == "asVolume" else "")
+            for start, target in cases:
+                yield "A17", f"lcd.{mode}.{start}", read(mode, start, key), [target] * 2, None
 
     pages = json.loads(execute(["node", str(HERE / "web.cjs"), "range"], ROOT))
     for file in ("index.html", "index_landscape_knob.html"):
+        for key, cases in buttons.items():
+            for start, target in cases:
+                row = pages[file][key + "Buttons"][str(start)]
+                yield "A17", f"{file}.{key}.{start}", row["shown"], target, None
+                if "body" in row or abs(start) != target:
+                    yield "A17", f"{file}.{key}.saved.{start}", read("settings", row["body"], key), [target] * 2, None
         for group, field in (("pause", "mixerOffTime"), ("work", "mixerOnTime")):
             for start, target in mixer_steps:
                 row = pages[file][group][str(start)]
@@ -558,7 +574,7 @@ def range_checks(tmp, exe):
         saved = read("settings", payload, "mixerOffTime")
         yield "A17", file + ".saved", saved, [295, 295], None
         for key, target, portrait, landscape in [
-            ("mixerOffTime", 295, None, None), ("power", 100, 0, None),
+            ("mixerOffTime", 295, None, None), ("power", 100, None, None),
             ("cycleLim", 1, 0, None), ("speedBodyCorr", 10, 9, None),
             ("minOpenTime", 1500, 100, None),
         ]:

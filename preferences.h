@@ -16,6 +16,8 @@ namespace SettingRanges {
     }
   };
 
+  constexpr Integer power{100, 7000, 100, 3500};       // Вт
+  constexpr Integer asVolume{1000, 10000, 100, 5000};  // мл абсолютного спирта
   constexpr Integer mixerOn{1, 300, 5, 30};    // Работа мешалки в секундах
   constexpr Integer mixerOff{1, 300, 5, 300};  // Пауза мешалки в секундах
 }
@@ -111,8 +113,8 @@ enum EEPROMAddress {
 struct SystemConfig {
   // Основные настройки
   int heaterType = 0;
-  int power = 3500;
-  int asVolume = 5000;
+  int power = SettingRanges::power.initial;
+  int asVolume = SettingRanges::asVolume.initial;
   // Сессия 14: явный объём голов для ректификации (мл). Задаётся только через web.
   // 0 = авто — считать от АС как раньше (ST: АС*headsShareStd; KSS: доли KSS).
   // Используется ТОЛЬКО в методе ST (startStandardGolovy / updateRectWebInfo).

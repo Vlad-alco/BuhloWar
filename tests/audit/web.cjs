@@ -650,11 +650,17 @@ function rangeProbe(file) {
         result[key] ??= ctx.pendingCfg?.[key] ?? ctx.currentData.cfg[key];
     }
     // Проверяем реальную кнопку и показанное значение вплоть до края диапазона.
-    for (const [group, key] of [['pause','mixerOffTime'], ['work','mixerOnTime']]) {
+    const mixer = [1,5,6,10,299,300];
+    for (const [group, key, cases, step] of [
+        ['pause','mixerOffTime',mixer,5], ['work','mixerOnTime',mixer,5],
+        ['powerButtons','power',[-100,3500,-4200,4200,6900,7000],100],
+        ['asVolumeButtons','asVolume',[-1000,-5000,5000,9900,10000],100]
+    ]) {
         result[group] = {};
-        for (const start of [1,5,6,10,299,300]) {
+        for (const input of cases) {
+            const start = Math.abs(input);
             const node = {};
-            const row = result[group][start] = {};
+            const row = result[group][input] = {};
             const ctx = vm.createContext({
                 currentData:{cfg:{[key]:start}}, pendingCfg:null, savingCfg:{}, cloudMode:false,
                 updateCloudModeUI() {}, document:{getElementById:id => id === 'cfg-' + key ? node : null},
@@ -664,11 +670,14 @@ function rangeProbe(file) {
                     return new Promise(() => {});
                 }
             });
-            const sign = start >= 10 ? '' : '-';
-            const action = one(html, new RegExp("adjCfg\\('" + key + "',\\s*" + sign + "5\\)", 'g'));
-            vm.runInContext([...functions, action, 'saveSettings()'].join('\n'), ctx, {timeout:1000});
+            // Горизонтальная форма передаёт эти два поля сразу.
+            const auto = step === 100 && file !== 'index.html';
+            if (auto) vm.runInContext(source(html, 'autoSaveSetting'), ctx, {timeout:1000});
+            const sign = (step === 5 ? start < 10 : input < 0) ? '-' : '';
+            const action = one(html, new RegExp("adjCfg\\('" + key + "',\\s*" + sign + step + "\\)", 'g'));
+            vm.runInContext([...functions, action, auto ? '' : 'saveSettings()'].join('\n'), ctx, {timeout:1000});
             row.shown = Number(node.textContent);
-            if (row.shown === start) assert.equal(row.body, undefined);
+            if (!auto && row.shown === start) assert.equal(row.body, undefined);
             else assert.deepEqual(row.body, {[key]:row.shown});
         }
     }

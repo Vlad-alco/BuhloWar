@@ -84,7 +84,8 @@ public:
       SystemConfig& cfg = config->getConfig();
       if (selectedItem == 0) { // Power
         tempEditValue += 100;
-        if (tempEditValue > 3500) tempEditValue = 3500;
+        // А17. Верхний предел тот же, что в общем меню POWER.
+        if (tempEditValue > SettingRanges::power.high) tempEditValue = SettingRanges::power.high;
       } else if (selectedItem == 1) { // AS_VOL
         tempEditValue += 100;
         if (tempEditValue > 10000) tempEditValue = 10000;

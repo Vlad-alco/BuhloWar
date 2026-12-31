@@ -296,8 +296,8 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   if (!ram) return;
   // Основные настройки
   currentConfig.heaterType = readInt(ADDR_HEATER_TYPE, 0);
-  currentConfig.power = readInt(ADDR_POWER, 3500);
-  currentConfig.asVolume = readInt(ADDR_AS_VOLUME, 5000);
+  currentConfig.power = readInt(ADDR_POWER, SettingRanges::power.initial);
+  currentConfig.asVolume = readInt(ADDR_AS_VOLUME, SettingRanges::asVolume.initial);
   currentConfig.tsaLimit = readInt(ADDR_TSA_LIMIT, 40);
   currentConfig.histeresis = readFloat(ADDR_HISTERESIS, 0.24);
   currentConfig.correlation = readFloat(ADDR_CORRELATION, 1.13);

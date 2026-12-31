@@ -770,14 +770,18 @@ static void rangeProbe(const string& mode, const char* payload) {
         DistSetupMenu dist(&lcd, &configManager);
         assert(cfg.mixerOffTime == 300);
         editItem(dist, 8, -1, false);
-    } else if (mode == "general" || mode == "stage") {
-        cfg.power = 4200;
+    } else if (mode == "general" || mode == "stage" || mode == "generalAS" || mode == "stageAS") {
+        // Знак задаёт кнопку, модуль числа — исходное значение.
+        const int start = std::stoi(payload);
+        const bool volume = mode == "generalAS" || mode == "stageAS";
+        if (volume) cfg.asVolume = std::abs(start);
+        else cfg.power = std::abs(start);
         configManager.saveConfig();
         AppState state = STATE_SETTINGS_MENU;
         SettingsMenu general(&lcd, &configManager, &state);
-        int steps = std::stoi(payload);
-        if (mode == "general") editItem(general, 4, steps, false);
-        else editItem(*engine.setPwAsMenu, 0, steps, false);
+        const int steps = start < 0 ? -1 : 1;
+        if (mode == "general" || mode == "generalAS") editItem(general, volume ? 5 : 4, steps, false);
+        else editItem(*engine.setPwAsMenu, volume ? 1 : 0, steps, false);
     } else throw std::invalid_argument(mode);
     // Старые профили загружаются без изменения интервалов и зарезервированной ячейки.
     const bool legacy = string(payload).find("active_test") != string::npos;

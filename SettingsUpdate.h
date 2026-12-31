@@ -143,8 +143,8 @@ struct SettingsUpdate {
     if (nasebTime) cfg.nasebTime = *nasebTime;
     if (reklapTime) cfg.reklapTime = *reklapTime;
     if (boxMaxTemp) cfg.boxMaxTemp = *boxMaxTemp;
-    if (power) cfg.power = *power;
-    if (asVolume) cfg.asVolume = *asVolume;
+    if (power) cfg.power = SettingRanges::power.bounded(*power);
+    if (asVolume) cfg.asVolume = SettingRanges::asVolume.bounded(*asVolume);
     if (headsManualMl) cfg.headsManualMl = limit(*headsManualMl, 0, 3000);
     if (chekwifi) cfg.chekwifi = *chekwifi;
     if (razgonTemp) cfg.razgonTemp = *razgonTemp;
