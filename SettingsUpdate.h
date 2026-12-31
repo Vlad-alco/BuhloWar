@@ -156,7 +156,7 @@ struct SettingsUpdate {
     if (mixerOnTime) cfg.mixerOnTime = SettingRanges::mixerOn.bounded(*mixerOnTime);
     if (mixerOffTime) cfg.mixerOffTime = SettingRanges::mixerOff.bounded(*mixerOffTime);
     if (tsaLimit) cfg.tsaLimit = *tsaLimit;
-    if (cycleLim) cfg.cycleLim = *cycleLim;
+    if (cycleLim) cfg.cycleLim = SettingRanges::cycle.bounded(*cycleLim);
     if (histeresis) cfg.histeresis = *histeresis;
     if (delta) cfg.delta = *delta;
     if (useHeadValve) cfg.useHeadValve = *useHeadValve;
@@ -166,7 +166,7 @@ struct SettingsUpdate {
     if (valve_head_capacity) cfg.valve_head_capacity = *valve_head_capacity;
     if (valve_body_capacity) cfg.valve_body_capacity = *valve_body_capacity;
     if (valve0_body_capacity) cfg.valve0_body_capacity = *valve0_body_capacity;
-    if (minOpenTime) cfg.minOpenTime = *minOpenTime;
+    if (minOpenTime) cfg.minOpenTime = SettingRanges::minOpen.bounded(*minOpenTime);
     if (speedHeadCorr) cfg.speedHeadCorr = *speedHeadCorr;
     if (speedBodyCorr) cfg.speedBodyCorr = *speedBodyCorr;
     if (speedGolovyBase) cfg.speedGolovyBase = *speedGolovyBase;

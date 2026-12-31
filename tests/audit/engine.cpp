@@ -752,6 +752,29 @@ static void rangeProbe(const string& mode, const char* payload) {
             assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
         }
         profileRequest(&http, payload);
+    } else if (mode == "blankCycleOpen") {
+        assert(cfg.cycleLim == 3 && cfg.minOpenTime == 100);
+        for (int address : {ADDR_CYCLE_LIM, ADDR_MIN_OPEN_TIME})
+            for (int i = 0; i < 4; ++i) EEPROM.write(address + i, 0xFF);
+        assert(EEPROM.commit());
+        cfg.cycleLim = 2;
+        cfg.minOpenTime = 500;
+        configManager.loadConfig();
+    } else if (mode == "cycles" || mode == "opening") {
+        // Знак задаёт направление кнопки в соответствующем меню.
+        const int start = std::stoi(payload);
+        const int step = start < 0 ? -1 : 1;
+        if (mode == "cycles") cfg.cycleLim = std::abs(start);
+        else cfg.minOpenTime = std::abs(start);
+        configManager.saveConfig();
+        if (mode == "cycles") {
+            RectSetupMenu rect(&lcd, &configManager);
+            editItem(rect, 2, step, false);
+        } else {
+            AppState state = STATE_SETTINGS_MENU;
+            SettingsMenu general(&lcd, &configManager, &state);
+            editItem(general, 6, step, false);
+        }
     } else if (mode == "blankTemps") {
         // А18. Отдельно проверяем структуру и пустые ячейки памяти.
         assert(cfg.razgonTemp == 78 && cfg.bakStopTemp == 99);
@@ -821,6 +844,12 @@ static void rangeProbe(const string& mode, const char* payload) {
     EEPROM.bytes = EEPROM.persisted;
     cfg = SystemConfig{};
     configManager.loadConfig();
+    // При доле открытия 1/4 пауза втрое длиннее прочитанного минимума.
+    if (mode == "opening") {
+        int open = 0, closed = 0;
+        engine.calcValveTiming(1500, 100, open, closed);
+        assert(open == cfg.minOpenTime && closed == 3 * open);
+    }
     // А17. После 5 → 1 проверяем и выход модели по записанным секундам.
     if (mode == "work" && std::stoi(payload) == 5) {
         assert(cfg.mixerOnTime == 1 && cfg.mixerOffTime == 300);
@@ -1656,6 +1685,11 @@ int main(int argc, char** argv) {
         engine.update();
         if (cfg.teloRefDelayMin) tick(300010);
         assert(engine.currentStage == Stage::TELO && engine.teloRefCaptured && engine.teloBmeReferenceCaptured);
+        // Один цикл с двумя разными клапанами. Метод берём из журнала движка.
+        if (mode == "cycleMethod") {
+            out << logger.count("TELO Start. Method: SPORA") << "/" << logger.count("TELO Start. Method: STANDARD");
+            return 0;
+        }
         const float ref = engine.rtsarM, pressure = engine.adPressM;
         const auto& loss = state.sensorLoss;
         auto taking = [&]() {

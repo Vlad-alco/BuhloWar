@@ -305,7 +305,7 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   
   // Настройки дистилляции/ректификации
   currentConfig.razgonTemp = readInt(ADDR_RAZGON_TEMP, 30);
-  currentConfig.cycleLim = readInt(ADDR_CYCLE_LIM, 3);
+  currentConfig.cycleLim = readInt(ADDR_CYCLE_LIM, SettingRanges::cycle.initial);
   currentConfig.useHeadValve = readBool(ADDR_USE_HEAD_VALVE, true);
   currentConfig.headsTypeKSS = readBool(ADDR_HEADS_TYPE_KSS, false);
   currentConfig.bodyValveNC = readBool(ADDR_BODY_VALVE_NC, false);
@@ -356,7 +356,7 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   currentConfig.valve0_body_capacity = readInt(ADDR_VALVE0_BODY_CAP, 100);
   
   // === НОВЫЕ ПАРАМЕТРЫ КАЛИБРОВКИ КЛАПАНОВ ===
-  currentConfig.minOpenTime = readInt(ADDR_MIN_OPEN_TIME, 100);
+  currentConfig.minOpenTime = readInt(ADDR_MIN_OPEN_TIME, SettingRanges::minOpen.initial);
   currentConfig.speedHeadCorr = readInt(ADDR_SPEED_HEAD_CORR, 100);
   currentConfig.speedBodyCorr = readInt(ADDR_SPEED_BODY_CORR, 100);
   // ==========================================

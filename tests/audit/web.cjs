@@ -652,6 +652,8 @@ function rangeProbe(file) {
     // Проверяем реальную кнопку и показанное значение вплоть до края диапазона.
     const mixer = [1,5,6,10,299,300];
     for (const [group, key, cases, step] of [
+        ['cycles','cycleLim',[-1,1,-2,2,3,-5],1],
+        ['opening','minOpenTime',[-50,50,-1500,1999,2000],10],
         ['distHeat','razgonTemp',[-30,30,-78,79,80,-99],1],
         ['rectHeat','razgonTemp',[-30,30,-78,79,80,-99],1],
         ['distStop','bakStopTemp',[40,-50,50,-99,99,100],1],
@@ -676,14 +678,23 @@ function rangeProbe(file) {
                 }
             });
             // Горизонтальная форма передаёт эти два поля сразу.
-            const auto = step === 100 && file !== 'index.html';
+            const auto = key === 'minOpenTime' || (step === 100 && file !== 'index.html');
             if (auto) vm.runInContext(source(html, 'autoSaveSetting'), ctx, {timeout:1000});
             const sign = (step === 5 ? start < 10 : input < 0) ? '-' : '';
             // Для общей температуры выбираем строку нужного меню и сверяем оба индикатора.
             const id = 'cfg-' + key + (group === 'rectHeat' ? '_rect' : '');
             const markup = step === 1 ? html.split('\n').filter(line => line.includes('id="' + id + '"')).join('\n') : html;
             const action = one(markup, new RegExp("adjCfg\\('" + key + "',\\s*" + sign + step + "\\)", 'g'));
-            vm.runInContext([...functions, action, auto ? '' : 'saveSettings()'].join('\n'), ctx, {timeout:1000});
+            vm.runInContext(functions.join('\n'), ctx, {timeout:1000});
+            // Перед нажатием проверяем открытие формы без подмены времени и отправки.
+            if (key === 'minOpenTime') {
+                ctx.updateConfigDisplay();
+                assert.equal(Number(node.textContent), start);
+                assert.equal(ctx.currentData.cfg[key], start);
+                assert.equal(row.body, undefined);
+            }
+            vm.runInContext(action, ctx, {timeout:1000});
+            if (!auto) ctx.saveSettings();
             row.shown = Number(node.textContent);
             if (key === 'razgonTemp') assert.equal(Number(mirror.textContent), row.shown);
             if (!auto && row.shown === start) assert.equal(row.body, undefined);

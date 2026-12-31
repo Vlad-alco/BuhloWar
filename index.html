@@ -1875,8 +1875,8 @@
             setVal('cfg-valve_head_capacity', cfg.valve_head_capacity);
             setVal('cfg-valve_body_capacity', cfg.valve_body_capacity);
             setVal('cfg-valve0_body_capacity', cfg.valve0_body_capacity);
-            // Валидация minOpenTime (10-1000 мс, default 100)
-            const minOpen = (cfg.minOpenTime >= 10 && cfg.minOpenTime <= 1000) ? cfg.minOpenTime : 100;
+            // А17. При открытии сохраняем допустимое время от 50 до 2000 мс.
+            const minOpen = (cfg.minOpenTime >= 50 && cfg.minOpenTime <= 2000) ? cfg.minOpenTime : 100;
             setVal('cfg-minOpenTime', minOpen);
             if (cfg.minOpenTime !== minOpen) cfg.minOpenTime = minOpen;
             // Валидация коррекции скорости (0-200%, default 100)
@@ -2269,11 +2269,9 @@
                 if (cfg[key] < 0) cfg[key] = 0;
                 if (cfg[key] > 200) cfg[key] = 200;
             }
-            // Ограничения для minOpenTime (10-1000 мс)
-            if (key === 'minOpenTime') {
-                if (cfg[key] < 10) cfg[key] = 10;
-                if (cfg[key] > 1000) cfg[key] = 1000;
-            }
+            // А17. Циклы сохраняются по кнопке, время открытия — сразу.
+            if (key === 'cycleLim') cfg[key] = Math.max(1, Math.min(3, cfg[key]));
+            if (key === 'minOpenTime') cfg[key] = Math.max(50, Math.min(2000, cfg[key]));
             // Сессия 14: явный объём голов (0..3000 мл, 0 = авто)
             if (key === 'headsManualMl') {
                 if (cfg[key] < 0) cfg[key] = 0;

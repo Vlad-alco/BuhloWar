@@ -184,6 +184,8 @@ CASES = [
       for valve in ("nc", "no", "shpora")
       for mode in ("repeat", "wait", "pair", "stale", "delta", "high", "stop", "finish", "next", "alarm")],
     # Независимые критерии при выходе из отказа: HISTER раньше DELTA и два новых замера.
+    ("A17", "after.shpora.nc.cycleMethod", RECT, "1/0", None),
+    ("A17", "after.shpora.no.cycleMethod", RECT, "0/1", None),
     ("A17", "after.shpora.priority", RECT, "0/0", "1/1"),
     ("A17", "after.shpora.minimum", RECT, "1/0", "0/1"),
     ("A26", "after.shpora.first", RECT, "0/0", "1/1"),
@@ -505,8 +507,8 @@ def range_checks(tmp, exe):
         for key, lo, hi, protected in [
             ("mixerOnTime", 1, 300, True), ("mixerOffTime", 1, 300, True),
             ("power", 100, 7000, True), ("asVolume", 1000, 10000, True),
-            ("cycleLim", 1, 5, False), ("razgonTemp", 30, 80, True), ("bakStopTemp", 50, 100, True),
-            ("minOpenTime", 50, 2000, False), ("speedHeadCorr", 10, 200, False),
+            ("cycleLim", 1, 3, True), ("razgonTemp", 30, 80, True), ("bakStopTemp", 50, 100, True),
+            ("minOpenTime", 50, 2000, True), ("speedHeadCorr", 10, 200, False),
             ("speedBodyCorr", 10, 200, False), ("headsManualMl", 0, 3000, True),
             ("midterm", 0, 98, True),
         ]:
@@ -539,6 +541,14 @@ def range_checks(tmp, exe):
         ]:
             for field, expected in (("razgonTemp", heat), ("bakStopTemp", stop)):
                 yield "A17", f"{mode}.{label}.{field}", read(mode, payload, field), [expected] * 2, None
+        # Старые профили с пятью циклами, точные миллисекунды и независимость полей.
+        for label, payload, cycles, opening in [
+            ("absent", {}, 3, 100), ("two", {"cycleLim": 2}, 2, 100),
+            ("old", {"cycleLim": 5}, 3, 100), ("exact", {"minOpenTime": 1497}, 3, 1497),
+            ("both", {"cycleLim": 0, "minOpenTime": 2001}, 1, 2000)
+        ]:
+            for field, expected in (("cycleLim", cycles), ("minOpenTime", opening)):
+                yield "A17", f"{mode}.{label}.{field}", read(mode, payload, field), [expected] * 2, None
         # Шаг кнопки не округляет введённые целые секунды.
         for value in (-5, 2, 299, 305):
             target = min(300, max(1, value))
@@ -560,12 +570,16 @@ def range_checks(tmp, exe):
         yield "A17", f"lcd.pause.{start}", read("pause", start, "mixerOffTime"), [target] * 2, None
     for field, expected in (("razgonTemp", 30), ("bakStopTemp", 40)):
         yield "A17", "empty." + field, read("blankTemps", {}, field), [expected] * 2, None
-    temps = {
+    for field, expected in (("cycleLim", 3), ("minOpenTime", 100)):
+        yield "A17", "empty." + field, read("blankCycleOpen", {}, field), [expected] * 2, None
+    menu_cases = {
+        "cycles": ("cycleLim", [(-1, 1), (1, 2), (-2, 1), (2, 3), (3, 3), (-5, 3)]),
+        "opening": ("minOpenTime", [(-50, 50), (50, 60), (-1500, 1490), (1999, 2000), (2000, 2000)]),
         "distHeat": ("razgonTemp", [(-30, 30), (30, 31), (-78, 77), (79, 80), (80, 80), (-99, 80)]),
         "distStop": ("bakStopTemp", [(40, 50), (-50, 50), (50, 51), (-99, 98), (99, 100), (100, 100)])
     }
-    temps["rectHeat"] = temps["distHeat"]
-    for mode, (field, cases) in temps.items():
+    menu_cases["rectHeat"] = menu_cases["distHeat"]
+    for mode, (field, cases) in menu_cases.items():
         for start, target in cases:
             yield "A17", f"lcd.{mode}.{start}", read(mode, start, field), [target] * 2, None
     buttons = {
@@ -580,11 +594,11 @@ def range_checks(tmp, exe):
 
     pages = json.loads(execute(["node", str(HERE / "web.cjs"), "range"], ROOT))
     for file in ("index.html", "index_landscape_knob.html"):
-        for group, (field, cases) in temps.items():
+        for group, (field, cases) in menu_cases.items():
             for start, target in cases:
                 row = pages[file][group][str(start)]
                 yield "A17", f"{file}.{group}.{start}", row["shown"], target, None
-                if abs(start) != target:
+                if "body" in row or abs(start) != target:
                     yield "A17", f"{file}.{group}.saved.{start}", read("settings", row["body"], field), [target] * 2, None
         for key, cases in buttons.items():
             for start, target in cases:
@@ -603,8 +617,8 @@ def range_checks(tmp, exe):
         yield "A17", file + ".saved", saved, [295, 295], None
         for key, target, portrait, landscape in [
             ("mixerOffTime", 295, None, None), ("power", 100, None, None),
-            ("cycleLim", 1, 0, None), ("speedBodyCorr", 10, 9, None),
-            ("minOpenTime", 1500, 100, None),
+            ("cycleLim", 1, None, None), ("speedBodyCorr", 10, 9, None),
+            ("minOpenTime", 1500, None, None),
         ]:
             known = portrait if file == "index.html" else landscape
             yield "A17", file + "." + key, pages[file][key], target, known
