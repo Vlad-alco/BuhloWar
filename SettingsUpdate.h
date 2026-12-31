@@ -194,18 +194,19 @@ struct SettingsUpdate {
   void applyMidterm(SystemConfig& cfg, ConfigManager& manager) const {
     // Профиль хранит пару как есть. Отсутствующая часть не подменяется.
     if (profile) {
-      if (midterm) cfg.midterm = limit((int)round(*midterm * 10.0f), 0, 980);
-      if (midterm_abv) cfg.midterm_abv = limit((int)round(*midterm_abv * 10.0f), 0, 980);
+      if (midterm) cfg.midterm = SettingRanges::midTemp.bounded((int)round(*midterm * 10.0f));
+      if (midterm_abv) cfg.midterm_abv = SettingRanges::midAbv.bounded((int)round(*midterm_abv * 10.0f));
       return;
     }
     // А15. Сравнение с актуальными десятыми. Приоритет у температуры.
-    const int temp = midterm && *midterm >= 0 ? (int)round(*midterm * 10.0f) : -1;
-    const int abv = midterm_abv && *midterm_abv >= 0 ? (int)round(*midterm_abv * 10.0f) : -1;
+    const int temp = midterm ? SettingRanges::midTemp.bounded((int)round(*midterm * 10.0f)) : -1;
+    // А15. Нулевая крепость в обычном запросе не задаёт новую температуру.
+    const int abv = midterm_abv && *midterm_abv > 0 ? SettingRanges::midAbv.bounded((int)round(*midterm_abv * 10.0f)) : -1;
     if (temp >= 0 && temp != cfg.midterm) {
-      manager.setMidtermTemperature(cfg, limit(temp, 0, 980));
+      manager.setMidtermTemperature(cfg, temp);
     } else if (abv > 0 && abv != cfg.midterm_abv) {
-      cfg.midterm_abv = limit(abv, 0, 980);
-      cfg.midterm = limit((int)round(manager.getTempForOutputABV(cfg.midterm_abv * 0.1f, 760.0f) * 10.0f), 0, 980);
+      cfg.midterm_abv = abv;
+      cfg.midterm = SettingRanges::midTemp.bounded((int)round(manager.getTempForOutputABV(cfg.midterm_abv * 0.1f, 760.0f) * 10.0f));
     }
   }
 

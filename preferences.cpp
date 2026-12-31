@@ -173,7 +173,7 @@ unsigned long ConfigManager::readULong(int address, unsigned long defaultValue) 
 
 // А13/А14. Выводим только названия и числа из проверяемых полей, без реквизитов облака.
 void ConfigReview::add(const char* line, const String& explanation) {
-  if (count < 7) snprintf(rows[count++], sizeof(rows[0]), "%s", line);
+  if (count < sizeof(rows) / sizeof(rows[0])) snprintf(rows[count++], sizeof(rows[0]), "%s", line);
   if (details.length()) details += ". ";
   details += explanation;
 }
@@ -196,12 +196,38 @@ static int legacyValveSeconds(int value) {
   return value < 1 ? 1 : value;
 }
 
+// А17. Возвращаем true, только если изменили буфер памяти при загрузке.
+bool ConfigManager::reviewMidterm() {
+  const int t = readInt(ADDR_MIDTERM, SettingRanges::midTemp.initial);
+  const int a = readInt(ADDR_MIDTERM_ABV, SettingRanges::midAbv.initial);
+  char line[32];
+  // При сомнительной температуре оператор исправляет её через DIST и подтверждает SET.
+  if (t != SettingRanges::midTemp.bounded(t)) {
+    snprintf(line, sizeof(line), "MIDTERM %.1f C", t / 10.0);
+    review.add(line, String("Смена тары ") + String(t / 10.0, 1) + " °C вне 78,5–98,0 °C");
+    review.add("DIST: SET 78.5-98.0C", "Исправьте MIDTERM в DIST и подтвердите SET");
+    return false;
+  }
+  if (a == SettingRanges::midAbv.bounded(a)) return false;
+  // А14. Подозрительные единицы могли сохраниться при переходе с версии 2.
+  if ((a > 0 && a <= 100) || a < 0 || a > 1000) {
+    if (review.midtermOnly) {
+      snprintf(line, sizeof(line), "ABV %.1f %%", a / 10.0);
+      review.add(line, "Проверьте единицы крепости смены тары");
+    }
+    return false;
+  }
+  // Ноль означал незаданную крепость. Температуру и остальные поля не трогаем.
+  writeInt(ADDR_MIDTERM_ABV, (int)round(getOutputABVForTemp(t * 0.1f, 760.0f) * 10.0f));
+  return true;
+}
+
 // Один переход при загрузке, до запуска сетевой задачи. Все изменения и версия
 // попадают в одну запись. Обычный loadConfig() больше ничего не сохраняет.
 void ConfigManager::migrateSettings() {
   const byte version = EEPROM.read(ADDR_CONFIG_VERSION);
   const bool legacy = version == 0xFF || version == 0;
-  if (!legacy && version >= 3) return;
+  if (!legacy && version > 3) return;
 
   byte before[EEPROM_SIZE];
   bool empty = true;
@@ -209,53 +235,61 @@ void ConfigManager::migrateSettings() {
     before[i] = EEPROM.read(i);
     if (before[i] != 0xFF) empty = false;
   }
-  const int oldFlush = readInt(ADDR_ENG_CALIB_FLUSH_SEC, -1);
-  // Старое число могло означать и секунды, и производительность клапана.
-  // Даже попадание в диапазон 5–60 не позволяет надёжно выбрать единицы.
-  writeInt(ADDR_ENG_CALIB_FLUSH_SEC, 15);
-  char line[32];
-  if (!empty) {
-    if (oldFlush == -1) review.add("Flush: 15 s", "Слив не задан, установлен 15 с");
-    else {
-      snprintf(line, sizeof(line), "Old:%d", oldFlush);
-      review.add(line, String("Старое значение ") + String(oldFlush) +
-                 " имело два возможных назначения, слив установлен 15 с");
+  // Формат 3 уже перенесён. Повторно проверяем только пару смены тары.
+  if (version == 3) {
+    review.midtermOnly = true;
+    if (!reviewMidterm()) return;
+  } else {
+    const int oldFlush = readInt(ADDR_ENG_CALIB_FLUSH_SEC, -1);
+    // Старое число могло означать и секунды, и производительность клапана.
+    // Даже попадание в диапазон 5–60 не позволяет надёжно выбрать единицы.
+    writeInt(ADDR_ENG_CALIB_FLUSH_SEC, 15);
+    char line[32];
+    if (!empty) {
+      if (oldFlush == -1) review.add("Flush: 15 s", "Слив не задан, установлен 15 с");
+      else {
+        snprintf(line, sizeof(line), "Old:%d", oldFlush);
+        review.add(line, String("Старое значение ") + String(oldFlush) +
+                   " имело два возможных назначения, слив установлен 15 с");
+      }
     }
-  }
 
-  const int times[] = {ADDR_HEAD_OPEN_SEC, ADDR_HEAD_CLOSE_SEC, ADDR_BODY_OPEN_SEC, ADDR_BODY_CLOSE_SEC};
-  const int defaults[] = {1, 10, 2, 10};
-  const char* labels[] = {"HEAD OPN", "HEAD CLS", "BODY OPN", "BODY CLS"};
-  for (int i = 0; i < 4; ++i) {
-    int value = readInt(times[i], defaults[i]);
-    if (legacy) {
-      // Сохраняем прежний способ перевода старых миллисекунд в целые секунды.
-      writeInt(times[i], legacyValveSeconds(value));
-    } else if (value < 1 || value > 60) {
-      // В версиях 1 и 2 уже могли сохраниться секунды. Не угадываем единицы.
-      snprintf(line, sizeof(line), "%s %d s", labels[i], value);
-      review.add(line, String(labels[i]) + " " + String(value) + " с вне 1–60 с, проверьте единицы");
+    const int times[] = {ADDR_HEAD_OPEN_SEC, ADDR_HEAD_CLOSE_SEC, ADDR_BODY_OPEN_SEC, ADDR_BODY_CLOSE_SEC};
+    const int defaults[] = {1, 10, 2, 10};
+    const char* labels[] = {"HEAD OPN", "HEAD CLS", "BODY OPN", "BODY CLS"};
+    for (int i = 0; i < 4; ++i) {
+      int value = readInt(times[i], defaults[i]);
+      if (legacy) {
+        // Сохраняем прежний способ перевода старых миллисекунд в целые секунды.
+        writeInt(times[i], legacyValveSeconds(value));
+      } else if (value < 1 || value > 60) {
+        // В версиях 1 и 2 уже могли сохраниться секунды. Не угадываем единицы.
+        snprintf(line, sizeof(line), "%s %d s", labels[i], value);
+        review.add(line, String(labels[i]) + " " + String(value) + " с вне 1–60 с, проверьте единицы");
+      }
     }
-  }
 
-  const int thresholds[] = {ADDR_MIDTERM, ADDR_MIDTERM_ABV};
-  for (int i = 0; i < 2; ++i) {
-    // Для пустого поля версии 2 используем те же десятые доли, что при загрузке.
-    // Отсутствие значения не означает, что оператор записал подозрительное число.
-    const int fallback = version == 2 ? (i ? 560 : 920) : (empty ? (i ? 56 : 92) : (i ? 0 : 35));
-    const int value = readInt(thresholds[i], fallback);
-    if (version != 2 && value >= 0 && value <= 100) {
-      // До версии 2 хранились целые градусы и проценты. Уже крупные числа не умножаем.
-      writeInt(thresholds[i], value * 10);
-    } else if ((version == 2 && value > 0 && value <= 100) || value < 0 || value > 1000) {
-      // Например, 92 могло означать прежние 92 градуса или текущие 9,2.
-      snprintf(line, sizeof(line), "%s %.1f %s", i ? "ABV" : "TEMP", value / 10.0, i ? "%" : "C");
-      review.add(line, String(i ? "Крепость " : "Температура ") + String(value / 10.0, 1) +
-                 (i ? " %" : " °C") + ", проверьте единицы смены тары");
+    const int thresholds[] = {ADDR_MIDTERM, ADDR_MIDTERM_ABV};
+    for (int i = 0; i < 2; ++i) {
+      // Для пустого поля версии 2 используем те же десятые доли, что при загрузке.
+      // Отсутствие значения не означает, что оператор записал подозрительное число.
+      const int fallback = version == 2 ? (i ? 560 : 920) : (empty ? (i ? 56 : 92) : (i ? 0 : 35));
+      const int value = readInt(thresholds[i], fallback);
+      if (version != 2 && value >= 0 && value <= 100) {
+        // До версии 2 хранились целые градусы и проценты. Уже крупные числа не умножаем.
+        writeInt(thresholds[i], value * 10);
+      } else if ((version == 2 && value > 0 && value <= 100) || value < 0 || value > 1000) {
+        // Например, 92 могло означать прежние 92 градуса или текущие 9,2.
+        snprintf(line, sizeof(line), "%s %.1f %s", i ? "ABV" : "TEMP", value / 10.0, i ? "%" : "C");
+        review.add(line, String(i ? "Крепость " : "Температура ") + String(value / 10.0, 1) +
+                   (i ? " %" : " °C") + ", проверьте единицы смены тары");
+      }
     }
-  }
 
-  EEPROM.write(ADDR_CONFIG_VERSION, 3);
+    // А14 уже определил единицы. Исправление входит в ту же запись, что версия.
+    reviewMidterm();
+    EEPROM.write(ADDR_CONFIG_VERSION, 3);
+  }
   const bool saved = EEPROM.commit();
   if (!saved || !verifySettings()) {
     // При ошибке оставляем исходный буфер, без ложной отметки об успешном переходе.
@@ -343,8 +377,8 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   // А14. Для новой памяти оба значения уже в десятых долях.
   currentConfig.chekwifi = readInt(ADDR_CHEKWIFI, 5);
   currentConfig.valveuse = readBool(ADDR_VALVE_USE, true);
-  currentConfig.midterm = readInt(ADDR_MIDTERM, 920);
-  currentConfig.midterm_abv = readInt(ADDR_MIDTERM_ABV, 560);
+  currentConfig.midterm = readInt(ADDR_MIDTERM, SettingRanges::midTemp.initial);
+  currentConfig.midterm_abv = readInt(ADDR_MIDTERM_ABV, SettingRanges::midAbv.initial);
   currentConfig.calibration = readBool(ADDR_CALIBRATION, true);
   // Сессия 14: явный объём голов (мл). Адрес новый — на старой/чистой EEPROM
   // readInt вернёт дефолт 0 (защита от 0xFF уже внутри readInt). Миграция версии
@@ -388,7 +422,7 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   currentConfig.calibFlushSec = readInt(ADDR_ENG_CALIB_FLUSH_SEC, 15);
   // При неудачной записи в буфере остаётся исходный формат. Не подставляем
   // старую производительность вместо секунд и не теряем перевод единиц в ОЗУ.
-  if (review.failed) {
+  if (review.failed && EEPROM.read(ADDR_CONFIG_VERSION) != 3) {
     currentConfig.calibFlushSec = 15;
     const byte version = EEPROM.read(ADDR_CONFIG_VERSION);
     if (version == 0xFF || version == 0) {
@@ -535,6 +569,8 @@ bool ConfigManager::writeFullConfig(SystemConfig& snapshot, bool saveAddresses) 
 // А15. Уставка относится к 760 мм рт. ст. Фактическое давление учитывает движок.
 // Повторное подтверждение прежнего числа не должно менять введённую вручную крепость.
 void ConfigManager::setMidtermTemperature(SystemConfig& cfg, int tenths) {
+  // Ограничиваем подтверждённый ввод, сохраняя точную крепость неизменённой пары.
+  tenths = SettingRanges::midTemp.bounded(tenths);
   if (tenths == cfg.midterm) return;
   cfg.midterm = tenths;
   cfg.midterm_abv = (int)round(getOutputABVForTemp(tenths * 0.1f, 760.0f) * 10.0f);

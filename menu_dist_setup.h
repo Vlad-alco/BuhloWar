@@ -28,12 +28,12 @@ private:
   };
   
   // Всего 9 параметров
-  // Сессия 10: MIDTERM хранится в десятых долях °C (x10) — диапазон 35.0..96.0,
+  // Сессия 10: MIDTERM хранится в десятых долях °C (x10) — диапазон 78.5..98.0,
   // шаг 1 = 0.1°C; вывод с одним знаком через printTenths (см. isTenthsItem)
   SettingsItem settingsItems[9] = {
     {"RAZGON", 30, 80, 1, "C"},       // 0
     {"BAKSTOP", 50, 100, 1, "C"},      // 1
-    {"MIDTERM", 350, 960, 1, "C"},    // 2 (x10: 35.0..96.0°C, шаг 0.1°C)
+    {"MIDTERM", 785, 980, 1, "C"},    // 2 (x10: 78.5..98.0°C, шаг 0.1°C)
     {"NAGREV", 0, 1, 1, ""},          // 3 (0=TEN, 1=GAS/Индукция)
     {"FULL PWR", 0, 1, 1, ""},        // 4 (Bool)
     {"VALVE USE", 0, 1, 1, ""},       // 5 (Bool)
@@ -193,6 +193,8 @@ public:
       editing = false;
     } else {
       tempEditValue = getCurrentValue(selectedItem);
+      // А17. Показываем предложение до SET. BACK оставляет старую пару без изменений.
+      if (selectedItem == 2) tempEditValue = SettingRanges::midTemp.bounded(tempEditValue);
       editing = true;
     }
     display();

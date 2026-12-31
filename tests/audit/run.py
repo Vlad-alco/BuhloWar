@@ -111,6 +111,10 @@ void settingsRequest(FakeServer* server, Event afterSnapshot) {
 """).replace(snapshot, snapshot + "\n    afterSnapshot();") + "\n"
     reset = extract(ino, r"^  if \(configManager\.isProcessRunning\(\)\) \{.*?^  \}")
     wrapper += "void clearOnBoot() {\n" + reset + "\n}\n"
+    # Из реального формирователя профиля берём обе строки MIDTERM.
+    writer = extract(network, r"^void AppNetwork::handleSaveProfile\(\)\s*\{.*?^\}")
+    pair = extract(writer, r'^    json \+= "\\"midterm\\"[^\n]+\n    json \+= "\\"midterm_abv\\"[^\n]+')
+    wrapper += 'String midProfileJson(const SystemConfig& cfg) {\n    String json = "{";\n' + pair + "\n    json.back() = '}'; return json;\n}\n"
     # А17. Подменяем только чтение файла с SD и окружение обработчика.
     profile = extract(network, r"^void AppNetwork::handleLoadProfile\(\)\s*\{.*?^\}")
     wrapper += """
@@ -293,6 +297,11 @@ CASES = [
     ("A13", "mem.standard", RECT, "100/11900", None),
     ("A13", "mem.kss", RECT, "100/11900", None),
     # А14. Для новой памяти по А17 пороги 92,0 °C и 56,0%.
+    *[("A14", f"mig.mid.{t}.{a}.{expected}", ONCE, "1", None)
+      for t, a, expected in [(920, 0, 560), (785, 945, 944), (980, 286, 287), (970, 350, 350),
+                             (350, 0, 0), (784, 940, 940), (981, 0, 0), (920, 43, 43)]],
+    ("A14", "mig.midFailure", ONCE, "1", None),
+    ("A17", "mig.midTable", ONCE, "196/658", None),
     ("A14", "mig.blank", ONCE, "1/10/2/10/920/560|1/10/2/10/920/560", None),
     ("A14", "mig.powerCut", ONCE, "1", None),
     ("A14", "mig.review", ONCE, "1", None),
@@ -374,6 +383,15 @@ MENUS = {
 }
 
 
+# А15/А17. Стенд String(float, 1) выводит шесть знаков. Проверяем сетку
+# десятых с допуском только на погрешность преобразования float в текст.
+def tenth(v):
+    value = round(v, 1)
+    if abs(v - value) > 0.00001:
+        raise ValueError(f"Вне сетки десятых: {v}")
+    return value
+
+
 def menu_checks(tmp, exe):
     import json
 
@@ -408,13 +426,6 @@ def menu_checks(tmp, exe):
     yield "A15", "heater2", "/".join(map(str, read("heater")[1])), "0/0/0", None
 
     def pairs(rows):
-        # Стенд String(float, 1) использует std::to_string, выводит шесть знаков.
-        # Проверяем шаг в одну десятую с допуском на перевод float в текст.
-        def tenth(v):
-            value = round(v, 1)
-            if abs(v - value) > 0.00001:
-                raise ValueError(f"Вне сетки десятых: {v}")
-            return value
         return [(tenth(r["midterm"]), tenth(r["midterm_abv"])) for r in rows]
 
     for name, target in [
@@ -494,10 +505,29 @@ def range_checks(tmp, exe):
         for code, cfg, corr in (first, second):
             if mode in {"settings", "profile", "active"} and code != 200:
                 raise ValueError(f"{mode} {payload} вернул {code}, проверить обработку отказа")
-            values.append(corr if key == "shporaCorr" else cfg[key])
+            if key in ("midterm", "midterm_abv"):
+                values.append(tenth(cfg[key]))
+            else:
+                values.append(corr if key == "shporaCorr" else cfg[key])
         return values
 
     # Ориентиры для сравнения по №14. Спорные границы уточняются в А17.
+    def pair(mode, payload):
+        raw = execute([str(exe), "range." + mode, json.dumps(payload, separators=(",", ":"))], tmp)
+        rows = [json.loads(line) for line in raw.splitlines()]
+        assert len(rows) == 2 and (mode == "midLcd" or all(row[0] == 200 for row in rows))
+        return [(tenth(cfg["midterm"]), tenth(cfg["midterm_abv"])) for _, cfg, _ in rows]
+
+    for temp, abv in [(78.5, 94.4), (98, 28.7), (97, 35)]:
+        payload = {"midterm": temp, "midterm_abv": abv}
+        yield "A17", f"profile.pair.{temp}", pair("midProfile", payload), [(temp, abv)] * 2, None
+    for start, target in [(-785, (78.5, 94.4)), (980, (98, 28.7)), (970, (97.1, 34.4))]:
+        yield "A17", f"lcd.mid.{start}", pair("midLcd", start), [target] * 2, None
+    for field, cases in [("midterm", [(78.4, 78.5, 94.4), (78.5, 78.5, 94.4), (98, 98, 28.7), (98.1, 98, 28.7)]),
+                         ("midterm_abv", [(28.6, 98, 28.7), (28.7, 98, 28.7), (94.4, 78.5, 94.4), (94.5, 78.5, 94.4)])]:
+        for value, temp, abv in cases:
+            yield "A17", f"pair.{field}.{value}", pair("settings", {field: value}), [(temp, abv)] * 2, None
+
     for mode in ("settings", "profile"):
         # Вместо границ удалённых полей проверяем, что их игнорируют в старых данных.
         for value in (0, 1, 60, 61):
@@ -510,15 +540,12 @@ def range_checks(tmp, exe):
             ("cycleLim", 1, 3, True), ("razgonTemp", 30, 80, True), ("bakStopTemp", 50, 100, True),
             ("minOpenTime", 50, 2000, True), ("speedHeadCorr", 10, 200, True),
             ("speedBodyCorr", 10, 200, True), ("headsManualMl", 0, 3000, True),
-            ("midterm", 0, 98, True),
+            ("midterm", 78.5, 98, True), ("midterm_abv", 28.7, 94.4, True),
         ]:
-            step = 0.1 if key == "midterm" else 1
+            step = 0.1 if key.startswith("midterm") else 1
             for v in (lo - step, lo, hi, hi + step):
                 target = min(hi, max(lo, v))
                 known = None if protected or v == target else [v, v]
-                if mode == "settings" and key == "midterm" and v < 0:
-                    # Любое отрицательное число обработчик считает отсутствующим ключом.
-                    known = [92, 92]
                 yield "A17", f"{mode}.{key}.{v}", read(mode, {key: v}, key), [target] * 2, known
         for label, payload, target, known in [
             # До общего отказа А17 старый разбор превращает неверный тип в ноль, затем действует минимум.
@@ -608,6 +635,15 @@ def range_checks(tmp, exe):
 
     pages = json.loads(execute(["node", str(HERE / "web.cjs"), "range"], ROOT))
     for file in ("index.html", "index_landscape_knob.html"):
+        for group, key, steps in [
+            ("tempPair", "midterm", [(-78.5, 78.5), (78.5, 78.6), (97, 97.1), (97.9, 98), (98, 98)]),
+            ("abvPair", "midterm_abv", [(-28.7, 28.7), (28.7, 28.8), (34.9, 35), (94.3, 94.4), (94.4, 94.4)])
+        ]:
+            for start, expected in steps:
+                row = pages[file][group][str(start)]
+                yield "A17", f"{file}.{group}.{start}", row["shown"], expected, None
+                if abs(start) != expected:
+                    yield "A17", f"{file}.{group}.save.{start}", read("settings", row["body"], key), [expected] * 2, None
         for group, (field, cases) in menu_cases.items():
             for start, target in cases:
                 row = pages[file][group][str(start)]

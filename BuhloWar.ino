@@ -123,7 +123,8 @@ static void showConfigReview() {
   shownAt = millis();
   lcd.clear();
   lcd.setCursor(0, 0);
-  lcd.print(review.failed ? "EEPROM ERROR" : "EEPROM v3 Flush 15s");
+  lcd.print(review.failed ? "EEPROM ERROR" :
+            (review.midtermOnly ? "Check MIDTERM" : "EEPROM v3 Flush 15s"));
   for (int row = 1; row <= 2 && next < review.count; ++row) {
     lcd.setCursor(0, row);
     lcd.print(review.rows[next++]);

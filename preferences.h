@@ -17,6 +17,8 @@ namespace SettingRanges {
   };
 
   // А17. Начальные значения структуры. Чтение пустой памяти отдельно задано в А18.
+  constexpr Integer midTemp{785, 980, 1, 920};  // Десятые °C при 760 мм рт. ст.
+  constexpr Integer midAbv{287, 944, 1, 560};   // Десятые процента в отборе
   constexpr Integer razgon{30, 80, 1, 78};
   constexpr Integer bakStop{50, 100, 1, 99};
   // А17. У двух независимых поправок одинаковы пределы, шаг и начальное значение.
@@ -169,8 +171,8 @@ struct SystemConfig {
   // midterm 920 = 92.0°C, midterm_abv 430 = 43.0%. Целые градусы не давали
   // задать точный момент смены тары по крепости отбора (ошибка до ±2.3% об.).
   // JSON API и профили по-прежнему в °C/% с одним знаком (совместимость).
-  int midterm = 920;            // Температура смены посуды, °C x10 (92.0°C)
-  int midterm_abv = 0;          // Крепость смены тары, % x10 (0 = не задана)
+  int midterm = SettingRanges::midTemp.initial;            // Температура смены посуды, °C x10 (92.0°C)
+  int midterm_abv = SettingRanges::midAbv.initial;  // 56,0% в отборе
   bool calibration = true;      // Калибровка клапанов (флаг запуска этапа)
   int timezoneOffset = 3;
   
@@ -233,7 +235,8 @@ struct ConfigReview {
   bool failed = false;
   String details;
   uint8_t count = 0;
-  char rows[7][21] = {};  // Слив, четыре времени и два порога. LCD 20 символов.
+  bool midtermOnly = false;  // При версии 3 сообщение не касается слива.
+  char rows[9][21] = {};  // Слив, четыре времени, две проверки единиц и две строки MIDTERM.
   void add(const char* line, const String& explanation);
 };
 
@@ -257,6 +260,7 @@ class ConfigManager {
 private:
   SystemConfig currentConfig;
   ConfigReview review;
+  bool reviewMidterm();
   void migrateSettings();
   void markSettingsSaved();
   bool writeFullConfig(SystemConfig& snapshot, bool saveAddresses);

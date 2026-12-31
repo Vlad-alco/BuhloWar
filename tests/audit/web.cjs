@@ -663,6 +663,8 @@ function rangeProbe(file) {
         assert.equal(Number(node.textContent), 10 * percent);
     }
     for (const [group, key, cases, step] of [
+        ['tempPair','midterm',[-78.5,78.5,97,97.9,98],0.1],
+        ['abvPair','midterm_abv',[-28.7,28.7,34.9,94.3,94.4],0.1],
         ['headCorr','speedHeadCorr',corrections,1],
         ['bodyCorr','speedBodyCorr',corrections,1],
         ['cycles','cycleLim',[-1,1,-2,2,3,-5],1],
@@ -698,7 +700,7 @@ function rangeProbe(file) {
             // Для общей температуры выбираем строку нужного меню и сверяем оба индикатора.
             const id = 'cfg-' + key + (group === 'rectHeat' ? '_rect' : '');
             const markup = step === 1 && !correction ? html.split('\n').filter(line => line.includes('id="' + id + '"')).join('\n') : html;
-            const action = one(markup, new RegExp("adjCfg\\('" + key + "',\\s*" + sign + step + "\\)", 'g'));
+            const action = one(markup, new RegExp("adjCfg\\('" + key + "',\\s*" + sign + String(step).replace(".", "\\.") + "\\)", 'g'));
             vm.runInContext(functions.join('\n'), ctx, {timeout:1000});
             // Перед нажатием проверяем открытие формы без подмены времени и отправки.
             if (correction || key === 'minOpenTime') {

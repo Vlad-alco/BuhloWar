@@ -295,6 +295,78 @@ static void storageProbe(const string& scenario) {
 static void migrationProbe(const string& scenario) {
     auto& cfg = configManager.getConfig();
     auto& out = std::cout;
+    if (scenario == "midTable") {
+        // Проверяем всю сетку температур и крепости при штатном давлении.
+        int temps = 0, strengths = 0;
+        for (int t = 785; t <= 980; ++t) {
+            cfg.midterm = 0;
+            configManager.setMidtermTemperature(cfg, t);
+            assert(cfg.midterm == t && cfg.midterm_abv >= 287 && cfg.midterm_abv <= 944);
+            assert(round(configManager.getTempForOutputABV(cfg.midterm_abv * 0.1f, 760) * 10) == t);
+            ++temps;
+        }
+        for (int a = 287; a <= 944; ++a) {
+            cfg.midterm_abv = 0;
+            String payload = String("{\"midterm_abv\":") + String(a * 0.1f, 1) + "}";
+            applyMidterm(cfg, payload);
+            assert(cfg.midterm_abv == a && cfg.midterm >= 785 && cfg.midterm <= 980);
+            configManager.setMidtermTemperature(cfg, cfg.midterm);
+            assert(cfg.midterm_abv == a);
+            ++strengths;
+        }
+        out << temps << "/" << strengths;
+        return;
+    }
+    if (scenario == "midFailure") {
+        // Сбой записи крепости в версии 3 не должен сбрасывать длительность слива.
+        EEPROM.write(ADDR_CONFIG_VERSION, 3);
+        configManager.writeInt(ADDR_ENG_CALIB_FLUSH_SEC, 27);
+        configManager.writeInt(ADDR_MIDTERM, 920);
+        configManager.writeInt(ADDR_MIDTERM_ABV, 0);
+        const auto initial = EEPROM.bytes;
+        EEPROM.persisted = initial;
+        EEPROM.failCommit = true;
+        configManager.begin();
+        assert(configManager.startupReview().failed && EEPROM.bytes == initial && EEPROM.persisted == initial);
+        assert(cfg.calibFlushSec == 27 && cfg.midterm_abv == 0);
+        EEPROM.failCommit = false;
+        configManager.begin();
+        assert(!configManager.startupReview().failed && cfg.midterm_abv == 560 && cfg.calibFlushSec == 27);
+        out << 1; return;
+    }
+    // А17. Проверяем всю память формата 3 и отсутствие повторной записи.
+    if (scenario.rfind("mid.", 0) == 0) {
+        int temp, abv, expected;
+        assert(sscanf(scenario.c_str(), "mid.%d.%d.%d", &temp, &abv, &expected) == 3);
+        EEPROM.write(ADDR_CONFIG_VERSION, 3);
+        configManager.writeInt(ADDR_VALVE_BODY_CAP, 317);
+        configManager.writeInt(ADDR_ENG_CALIB_FLUSH_SEC, 27);
+        configManager.writeInt(ADDR_MIDTERM, temp);
+        configManager.writeInt(ADDR_MIDTERM_ABV, expected);
+        const auto wanted = EEPROM.bytes;
+        configManager.writeInt(ADDR_MIDTERM_ABV, abv);
+        EEPROM.persisted = EEPROM.bytes;
+        EEPROM.trace = true;
+        for (int pass = 0; pass < 2; ++pass) {
+            EEPROM.bytes = EEPROM.persisted;
+            configManager.begin();
+            assert(EEPROM.persisted == wanted && EEPROM.bytes == wanted);
+            assert(cfg.midterm == temp && cfg.midterm_abv == expected);
+            assert(cfg.valve_body_capacity == 317 && cfg.calibFlushSec == 27);
+            assert(EEPROM.snapshots.size() == (abv == expected ? 0 : 1));
+            if (temp < 785 || temp > 980) {
+                const auto& r = configManager.startupReview();
+                assert(r.count == 2 && r.midtermOnly);
+                assert(string(r.rows[1]) == "DIST: SET 78.5-98.0C");
+                if (!pass) {
+                    migrationScreen::showConfigReview();
+                    const auto& lines = migrationScreen::lcd.lines;
+                    assert(lines[0] == "Check MIDTERM" && lines[1] == r.rows[0] && lines[2] == r.rows[1]);
+                }
+            }
+        }
+        out << 1; return;
+    }
     if (scenario == "powerCut") {
         // Пропадание питания до и после единственной записи, без частичной порчи блока.
         configManager.writeInt(ADDR_HEAD_OPEN_SEC, 1200);
@@ -323,7 +395,7 @@ static void migrationProbe(const string& scenario) {
         configManager.writeInt(ADDR_ENG_CALIB_FLUSH_SEC, 27);
         configManager.begin();
         const auto& r = configManager.startupReview();
-        assert(!r.failed && r.count == 4 && r.details.find("1200") != string::npos);
+        assert(!r.failed && r.count == 6 && r.details.find("1200") != string::npos);
         migrationScreen::logReview();
         assert(logger.count("EEPROM v3:") == 1 && logger.count("1200") == 1);
         auto& lines = migrationScreen::lcd.lines;
@@ -335,12 +407,15 @@ static void migrationProbe(const string& scenario) {
         assert(lines[1] == "TEMP 9.2 C" && lines[2] == "ABV 4.3 %");
         clockms += 6000;
         migrationScreen::showConfigReview();
+        assert(lines[1] == "MIDTERM 9.2 C" && lines[2] == "DIST: SET 78.5-98.0C");
+        clockms += 6000;
+        migrationScreen::showConfigReview();
         assert(lines[0] == "menu");
         assert(cfg.headOpenSec == 1200 && cfg.midterm == 92 && cfg.midterm_abv == 43);
         assert(cfg.calibFlushSec == 15 && EEPROM.read(ADDR_CONFIG_VERSION) == 3);
         EEPROM.bytes = EEPROM.persisted;
         configManager.begin();
-        assert(!r.count && cfg.headOpenSec == 1200 && cfg.midterm == 92 && cfg.midterm_abv == 43);
+        assert(r.count == 2 && r.midtermOnly && cfg.headOpenSec == 1200 && cfg.midterm == 92 && cfg.midterm_abv == 43);
         out << 1; return;
     }
     const bool v1 = scenario == "v1";
@@ -504,7 +579,7 @@ static void menuProbe(const string& scenario, const char* payload) {
         } else if (scenario == "oldOther") {
             editItem(dist, 4, -1, false);
         } else if (scenario != "low") {
-            editItem(dist, 2, 570, scenario == "oldCancel");
+            editItem(dist, 2, 135, scenario == "oldCancel");
         }
     } else if (scenario == "manual" || scenario == "manualPost" ||
                scenario == "manualSame" || scenario == "rounded" || scenario == "zeroAbv") {
@@ -755,6 +830,21 @@ static void rangeProbe(const string& mode, const char* payload) {
             assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
         }
         profileRequest(&http, payload);
+    } else if (mode == "midProfile") {
+        // Пара из профиля сохраняется без потери точности после смены настроек.
+        SettingsUpdate(payload, true).applyMidterm(cfg, configManager);
+        const String encoded = midProfileJson(cfg);
+        cfg.midterm = 920;
+        cfg.midterm_abv = 560;
+        profileRequest(&http, encoded);
+        assert(http.code == 200);
+    } else if (mode == "midLcd") {
+        DistSetupMenu dist(&lcd, &configManager);
+        int start = std::stoi(payload);
+        cfg.midterm = std::abs(start);
+        cfg.midterm_abv = start == 970 ? 350 : (int)round(configManager.getOutputABVForTemp(cfg.midterm * 0.1f, 760) * 10);
+        configManager.saveConfig();
+        editItem(dist, 2, start < 0 ? -1 : 1, false);
     } else if (mode == "blankCorr") {
         assert(cfg.speedHeadCorr == 100 && cfg.speedBodyCorr == 100);
         for (int address : {ADDR_SPEED_HEAD_CORR, ADDR_SPEED_BODY_CORR})

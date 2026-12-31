@@ -3823,7 +3823,7 @@
             nasebTime:[1,30], reklapTime:[1,30], boxMaxTemp:[50,70], power:[100,7000], asVolume:[1000,10000],
             headsManualMl:[0,3000], // Сессия 14: явный объём голов, 0 = авто
             speedHeadCorr:[10,200], speedBodyCorr:[10,200], minOpenTime:[50,2000], chekwifi:[1,5],
-            razgonTemp:[30,80], bakStopTemp:[50,100], midterm:[0,98], midterm_abv:[0,98],
+            razgonTemp:[30,80], bakStopTemp:[50,100], midterm:[78.5,98], midterm_abv:[28.7,94.4],
             mixerOnTime:[1,300], mixerOffTime:[1,300],
             tsaLimit:[40,55], cycleLim:[1,3], histeresis:[0.06,1.00], delta:[0.06,1.00]
         };
@@ -3841,7 +3841,7 @@
                 cfg[key]=parseFloat((cfg[key]+delta).toFixed(2));
                 if(range)cfg[key]=Math.max(range[0],Math.min(range[1],cfg[key]));
             } else if(key==='midterm'||key==='midterm_abv'){
-                // Сессия 10: уставка смены тары с шагом 0.1 (°C / %), диапазон 0..98
+                // Сессия 10: уставка смены тары с шагом 0.1 (°C / %), границы А17
                 cfg[key]=parseFloat((cfg[key]+delta).toFixed(1));
                 if(range)cfg[key]=Math.max(range[0],Math.min(range[1],cfg[key]));
             } else {

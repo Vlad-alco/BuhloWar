@@ -2250,10 +2250,10 @@
             if (key === 'histeresis' || key === 'delta') {
                  cfg[key] = parseFloat((cfg[key] + delta).toFixed(2));
             } else if (key === 'midterm' || key === 'midterm_abv') {
-                 // Сессия 10: уставка смены тары с шагом 0.1 (°C / %), диапазон 0..98
+                 // Сессия 10: уставка смены тары с шагом 0.1 (°C / %), границы А17
                  cfg[key] = parseFloat((cfg[key] + delta).toFixed(1));
-                 if (cfg[key] < 0) cfg[key] = 0;
-                 if (cfg[key] > 98) cfg[key] = 98;
+                 cfg[key] = key === 'midterm' ? Math.max(78.5, Math.min(98, cfg[key]))
+                                              : Math.max(28.7, Math.min(94.4, cfg[key]));
             } else {
                  cfg[key] += delta;
             }
