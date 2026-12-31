@@ -586,6 +586,10 @@ def range_checks(tmp, exe):
 
     for mode in ("settings", "profile"):
         # Вместо границ удалённых полей проверяем, что их игнорируют в старых данных.
+        # С56-37. Удалённая длительность отдельно от четырёх времён клапанов.
+        for value in (0, 29, 30, 60, 300, 301, None):
+            old = {"active_test": value, "valve_head_capacity": 145}
+            yield "A17", f"{mode}.testtime.{value}", read(mode, old, "valve_head_capacity"), [145, 145], None
         for value in (0, 1, 60, 61):
             old = dict.fromkeys(("headOpenMs", "headCloseMs", "bodyOpenMs", "bodyCloseMs", "active_test"), value)
             old["valve_head_capacity"] = 145
