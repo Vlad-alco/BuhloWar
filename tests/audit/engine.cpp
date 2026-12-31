@@ -851,6 +851,10 @@ static void rangeProbe(const string& mode, const char* payload) {
     if (mode == "settings" || mode == "profile") {
         cfg.mixerOffTime = 87;
         cfg.mixerOnTime = 82;
+        // Пропуск поля отличаем от значения для пустой памяти.
+        cfg.emergencyTime = 7;
+        cfg.nasebTime = 12;
+        cfg.reklapTime = 23;
         // Отличаем пропуск поправки от подстановки начальных 100%.
         cfg.speedHeadCorr = 73;
         cfg.speedBodyCorr = 126;
@@ -867,6 +871,25 @@ static void rangeProbe(const string& mode, const char* payload) {
             assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
         }
         profileRequest(&http, payload);
+    } else if (mode == "blankMinutes") {
+        assert(cfg.emergencyTime == 3 && cfg.nasebTime == 10 && cfg.reklapTime == 10);
+        for (int address : {ADDR_EMERGENCY_TIME, ADDR_NASEB_TIME, ADDR_REKLAP_TIME})
+            for (int i = 0; i < 4; ++i) EEPROM.write(address + i, 0xFF);
+        assert(EEPROM.commit());
+        cfg.emergencyTime = cfg.nasebTime = cfg.reklapTime = 7;
+        configManager.loadConfig();
+    } else if (mode == "vreac" || mode == "naseb" || mode == "vklap") {
+        const int index = mode == "vreac" ? 0 : mode == "naseb" ? 1 : 2;
+        const int start = std::stoi(payload);
+        int* timers[] = {&cfg.emergencyTime, &cfg.nasebTime, &cfg.reklapTime};
+        *timers[index] = std::abs(start);
+        configManager.saveConfig();
+        AppState state = STATE_SETTINGS_MENU;
+        SettingsMenu menu(&lcd, &configManager, &state);
+        editItem(menu, index, start < 0 ? -1 : 1, false);
+        if (index != 0) assert(cfg.emergencyTime == 3);
+        if (index != 1) assert(cfg.nasebTime == 10);
+        if (index != 2) assert(cfg.reklapTime == 10);
     } else if (mode == "bounds") {
         // Все пары из базовых диапазонов и четыре действия с допустимой парой.
         int pairs = 0, clicks = 0;
@@ -3282,6 +3305,76 @@ int main(int argc, char** argv) {
     cmd(Cmd::DIALOG_YES);
     engine.update();
     assert(engine.currentStage == Stage::RAZGON && outputs.isHeaterOn() && powered());
+
+    if (test.rfind("vreac.", 0) == 0) {
+        // Непрерывная тревога TSA при исправных датчиках в DIST и RECT.
+        const int minutes = std::stoi(test.substr(6));
+        cfg.emergencyTime = minutes;
+        auto hot = [&]() {
+            data.tsa.value = 95;
+            data.tsa.readAt = data.tank.readAt = data.tsar.readAt = data.aqua.readAt = millis();
+            engine.update();
+        };
+        hot();
+        assert(engine.alarmTSA_Active && state.alarmTimerSec == minutes * 60);
+        const auto start = engine.alarmStartTime;
+        for (int sec = 1; sec < minutes * 60; ++sec) {
+            clockms = start + sec * 1000UL;
+            hot();
+            assert(engine.currentStage == Stage::RAZGON && state.alarmTimerSec == minutes * 60 - sec);
+        }
+        clockms = start + minutes * 60000UL - 1;
+        hot();
+        assert(engine.currentStage == Stage::RAZGON && state.alarmTimerSec == 1);
+        ++clockms;
+        hot();
+        assert(engine.currentStage == Stage::FINISHING_WORK && !powered() && !state.alarmTimerSec);
+        hot();
+        std::ofstream log("vreac.log");
+        for (const auto& line : logger.messages) log << line << "\n";
+        log.close();
+        assert(log.good());
+        out << 1; return 0;
+    }
+    if (test.rfind("minutes.", 0) == 0) {
+        int first, repeat, action;
+        assert(sscanf(test.c_str(), "minutes.%d.%d.%d", &first, &repeat, &action) == 3);
+        cfg.nasebTime = first;
+        cfg.reklapTime = repeat;
+        cfg.calibration = true;
+        cfg.teloRefDelayMin = 0;
+        data.tsar.value = 78;
+        const bool again = action >= 2;
+        const bool manual = action == 1 || action == 4;
+        if (again) {
+            // Повторную стабилизацию вызывает превышение HISTER в Стандарте.
+            engine.changeStage(Stage::TELO);
+            engine.update();
+            data.tsar.value = 79;
+            engine.update();
+            assert(engine.counter == 1 && engine.nasebTimeOverride == repeat);
+            if (action == 2) data.tsar.value = 78;
+        } else engine.changeStage(Stage::NASEBYA);
+        assert(engine.currentStage == Stage::NASEBYA);
+        const auto start = engine.stageStartTime;
+        const int duration = (again ? repeat : first) * 60;
+        auto sample = [&](int sec) {
+            clockms = start + sec * 1000UL;
+            data.tsa.readAt = data.tank.readAt = data.tsar.readAt = data.aqua.readAt = millis();
+            engine.update();
+            engine.update();
+        };
+        const int elapsed = manual ? 1 : duration - 1;
+        sample(elapsed);
+        SystemStatus frame;
+        engine.getStatusCopy(frame);
+        assert(engine.currentStage == Stage::NASEBYA && frame.stabilizationRemainSec == duration - elapsed);
+        if (manual) cmd(Cmd::NEXT_STAGE);
+        sample(manual ? elapsed : duration);
+        assert(engine.currentStage == (!again ? Stage::VALVE_CAL : action == 3 ? Stage::FINISHING_WORK : Stage::TELO));
+        assert(cfg.nasebTime == first && cfg.reklapTime == repeat);
+        out << 1; return 0;
+    }
 
     if (test == "bmeRetry") {
         assert((bmeAttempts == std::vector<int>{0x77,0x76}));

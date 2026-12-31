@@ -139,9 +139,9 @@ struct SettingsUpdate {
 
   // Применяем ровно переданные поля к текущей конфигурации, без служебного состояния.
   void apply(SystemConfig& cfg, ConfigManager& manager) const {
-    if (emergencyTime) cfg.emergencyTime = *emergencyTime;
-    if (nasebTime) cfg.nasebTime = *nasebTime;
-    if (reklapTime) cfg.reklapTime = *reklapTime;
+    if (emergencyTime) cfg.emergencyTime = SettingRanges::vreac.bounded(*emergencyTime);
+    if (nasebTime) cfg.nasebTime = SettingRanges::stabilization.bounded(*nasebTime);
+    if (reklapTime) cfg.reklapTime = SettingRanges::stabilization.bounded(*reklapTime);
     if (boxMaxTemp) cfg.boxMaxTemp = *boxMaxTemp;
     if (power) cfg.power = SettingRanges::power.bounded(*power);
     if (asVolume) cfg.asVolume = SettingRanges::asVolume.bounded(*asVolume);

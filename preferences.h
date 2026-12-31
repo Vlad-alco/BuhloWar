@@ -54,6 +54,9 @@ namespace SettingRanges {
   constexpr Integer bakStop{50, 100, 1, 99};
   // А17. У двух независимых поправок одинаковы пределы, шаг и начальное значение.
   constexpr Integer speedCorr{10, 200, 1, 100};
+  // А17. Время в минутах. Первая и повторная стабилизация задаются независимо.
+  constexpr Integer vreac{1, 10, 1, 3};
+  constexpr Integer stabilization{1, 30, 1, 10};
   constexpr Integer cycle{1, 3, 1, 3};            // Циклы отбора RECT
   constexpr Integer minOpen{50, 2000, 10, 100};  // Минимальное открытие клапана, мс
   constexpr Integer power{100, 7000, 100, 3500};       // Вт
@@ -190,9 +193,9 @@ struct SystemConfig {
   uint8_t tankAddress[8] = {0};
   
   // Безопасность
-  int emergencyTime = 3;  // VREAC
-  int nasebTime = 10;
-  int reklapTime = 10;
+  int emergencyTime = SettingRanges::vreac.initial;  // VREAC
+  int nasebTime = SettingRanges::stabilization.initial;
+  int reklapTime = SettingRanges::stabilization.initial;
   int boxMaxTemp = 60;
   
   // --- НОВЫЕ ПЕРЕМЕННЫЕ ---

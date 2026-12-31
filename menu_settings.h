@@ -64,9 +64,9 @@ private:
     if (!ram) return;
     SystemConfig& cfg = config->getConfig();
     switch(itemIndex) {
-      case 0: cfg.emergencyTime = value; break;
-      case 1: cfg.nasebTime = value; break;
-      case 2: cfg.reklapTime = value; break;
+      case 0: cfg.emergencyTime = SettingRanges::vreac.bounded(value); break;
+      case 1: cfg.nasebTime = SettingRanges::stabilization.bounded(value); break;
+      case 2: cfg.reklapTime = SettingRanges::stabilization.bounded(value); break;
       case 3: cfg.boxMaxTemp = value; break;
       case 4: cfg.power = value; break;
       case 5: cfg.asVolume = value; break;
@@ -127,6 +127,8 @@ public:
     if (editing) {
       tempEditValue += settingsItems[selectedItem].step;
       // А17. Учитываем и старые значения за пределами диапазона.
+      if (selectedItem == 0) tempEditValue = SettingRanges::vreac.bounded(tempEditValue);
+      if (selectedItem == 1 || selectedItem == 2) tempEditValue = SettingRanges::stabilization.bounded(tempEditValue);
       if (selectedItem == 6) tempEditValue = SettingRanges::minOpen.bounded(tempEditValue);
       if (selectedItem == 7 || selectedItem == 8) tempEditValue = SettingRanges::speedCorr.bounded(tempEditValue);
       if (tempEditValue > settingsItems[selectedItem].maxVal) {
@@ -146,6 +148,8 @@ public:
     if (editing) {
       tempEditValue -= settingsItems[selectedItem].step;
       // А17. Учитываем и старые значения за пределами диапазона.
+      if (selectedItem == 0) tempEditValue = SettingRanges::vreac.bounded(tempEditValue);
+      if (selectedItem == 1 || selectedItem == 2) tempEditValue = SettingRanges::stabilization.bounded(tempEditValue);
       if (selectedItem == 6) tempEditValue = SettingRanges::minOpen.bounded(tempEditValue);
       if (selectedItem == 7 || selectedItem == 8) tempEditValue = SettingRanges::speedCorr.bounded(tempEditValue);
       if (tempEditValue < settingsItems[selectedItem].minVal) {

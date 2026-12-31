@@ -369,9 +369,9 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   currentConfig.bodyCloseSec = readInt(ADDR_BODY_CLOSE_SEC, 10);
   
   // Безопасность
-  currentConfig.emergencyTime = readInt(ADDR_EMERGENCY_TIME, 3);
-  currentConfig.nasebTime = readInt(ADDR_NASEB_TIME, 10);
-  currentConfig.reklapTime = readInt(ADDR_REKLAP_TIME, 10);
+  currentConfig.emergencyTime = readInt(ADDR_EMERGENCY_TIME, SettingRanges::vreac.initial);
+  currentConfig.nasebTime = readInt(ADDR_NASEB_TIME, SettingRanges::stabilization.initial);
+  currentConfig.reklapTime = readInt(ADDR_REKLAP_TIME, SettingRanges::stabilization.initial);
   currentConfig.boxMaxTemp = readInt(ADDR_BOX_MAX_TEMP, 60);
   
   // Состояние процесса восстанавливаем только при загрузке платы.

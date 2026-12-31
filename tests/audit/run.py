@@ -193,6 +193,10 @@ CASES = [
         "18.12.18.12.3.0.0", "24.18.24.18.3.0.0", "10.5.18.6.3.0.0",
         "510.20.500.18.3.0.0", "18.18.18.12.3.1.0", "18.18.18.12.2.1.0",
         "18.18.18.12.3.0.1")],
+    *[("A17", f"vreac.{minutes}", BOTH, "1", None) for minutes in (1, 3, 10)],
+    *[("A17", f"minutes.{first}.{repeat}.{action}", RECT, "1", None)
+      for first, repeat in [(1, 30), (10, 3), (3, 10), (30, 1), (10, 10)]
+      for action in (0, 1, 2, 3, 4)],
     ("A17", "after.shpora.nc.cycleMethod", RECT, "1/0", None),
     ("A17", "after.shpora.no.cycleMethod", RECT, "0/1", None),
     ("A17", "after.shpora.priority", RECT, "0/0", None),
@@ -575,6 +579,7 @@ def range_checks(tmp, exe):
             old["valve_head_capacity"] = 145
             yield "A17", f"{mode}.legacy.{value}", read(mode, old, "valve_head_capacity"), [145, 145], None
         for key, lo, hi, protected in [
+            ("emergencyTime", 1, 10, True), ("nasebTime", 1, 30, True), ("reklapTime", 1, 30, True),
             ("mixerOnTime", 1, 300, True), ("mixerOffTime", 1, 300, True),
             ("power", 100, 7000, True), ("asVolume", 1000, 10000, True),
             ("cycleLim", 1, 3, True), ("razgonTemp", 30, 80, True), ("bakStopTemp", 50, 100, True),
@@ -608,6 +613,19 @@ def range_checks(tmp, exe):
         ]:
             for field, expected in (("razgonTemp", heat), ("bakStopTemp", stop)):
                 yield "A17", f"{mode}.{label}.{field}", read(mode, payload, field), [expected] * 2, None
+        # Проверяем все три числа в одном снимке и после повторного чтения.
+        fields = ("emergencyTime", "nasebTime", "reklapTime")
+        for label, payload, expected in [
+            ("absent", {}, (7, 12, 23)), ("alarm", {"emergencyTime": 3}, (3, 12, 23)),
+            ("first", {"nasebTime": 0}, (7, 1, 23)), ("repeat", {"reklapTime": 0}, (7, 12, 1)),
+            ("both", {"nasebTime": 3, "reklapTime": 10}, (7, 3, 10)),
+            ("all", dict(zip(fields, (11, 0, 31))), (10, 1, 30))
+        ]:
+            raw = execute([str(exe), "range." + mode, json.dumps(payload, separators=(",", ":"))], tmp)
+            rows = [json.loads(line) for line in raw.splitlines()]
+            assert all(code == 200 for code, _, _ in rows)
+            actual = [tuple(cfg[k] for k in fields) for _, cfg, _ in rows]
+            yield "A17", f"{mode}.minutes.{label}", actual, [expected] * 2, None
         # Отдельные поправки и совместная передача на противоположных границах.
         for label, payload, head, body in [
             ("absent", {}, 73, 126), ("head", {"speedHeadCorr": 0}, 10, 126),
@@ -651,7 +669,13 @@ def range_checks(tmp, exe):
     for field in ("speedHeadCorr", "speedBodyCorr"):
         yield "A17", "empty." + field, read("blankCorr", {}, field), [100, 100], None
     corr_steps = [(-9, 10), (-10, 10), (10, 11), (-100, 99), (100, 101), (199, 200), (200, 200)]
+    for field, initial in (("emergencyTime", 3), ("nasebTime", 10), ("reklapTime", 10)):
+        yield "A17", "empty." + field, read("blankMinutes", {}, field), [initial] * 2, None
+    stabilization = [(-1, 1), (1, 2), (-10, 9), (10, 11), (29, 30), (30, 30), (-32, 30)]
     menu_cases = {
+        "vreac": ("emergencyTime", [(-1, 1), (1, 2), (-3, 2), (3, 4), (9, 10), (10, 10), (-12, 10)]),
+        "naseb": ("nasebTime", stabilization),
+        "vklap": ("reklapTime", stabilization),
         "headCorr": ("speedHeadCorr", corr_steps),
         "bodyCorr": ("speedBodyCorr", corr_steps),
         "cycles": ("cycleLim", [(-1, 1), (1, 2), (-2, 1), (2, 3), (3, 3), (-5, 3)]),
@@ -791,6 +815,9 @@ def native_checks(tmp, groups, frames):
             continue
         for mode in modes:
             actual = execute([str(exe), test, mode], tmp)
+            if test.startswith("vreac."):
+                log = (tmp / "vreac.log").read_text(encoding="utf-8")
+                assert log.count("ALARM! TSA LIMIT") == 1 and log.count("VREAC time elapsed!") == 1, test
             if test.startswith("bind.") and test != "bind.process":
                 log = (tmp / "bind.log").read_text(encoding="utf-8")
                 if test in ("bind.initialLoss", "bind.repeatLoss"):
