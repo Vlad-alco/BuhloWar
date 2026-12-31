@@ -752,6 +752,27 @@ static void rangeProbe(const string& mode, const char* payload) {
             assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
         }
         profileRequest(&http, payload);
+    } else if (mode == "blankTemps") {
+        // А18. Отдельно проверяем структуру и пустые ячейки памяти.
+        assert(cfg.razgonTemp == 78 && cfg.bakStopTemp == 99);
+        for (int address : {ADDR_RAZGON_TEMP, ADDR_BAK_STOP_TEMP})
+            for (int i = 0; i < 4; ++i) EEPROM.write(address + i, 0xFF);
+        assert(EEPROM.commit());
+        configManager.loadConfig();
+    } else if (mode == "distHeat" || mode == "rectHeat" || mode == "distStop") {
+        // Исходный порог задаём модулем числа, направление кнопки — знаком.
+        const int start = std::stoi(payload);
+        const int step = start < 0 ? -1 : 1;
+        if (mode == "distStop") cfg.bakStopTemp = std::abs(start);
+        else cfg.razgonTemp = std::abs(start);
+        configManager.saveConfig();
+        if (mode == "rectHeat") {
+            RectSetupMenu rect(&lcd, &configManager);
+            editItem(rect, 1, step, false);
+        } else {
+            DistSetupMenu dist(&lcd, &configManager);
+            editItem(dist, mode == "distStop" ? 1 : 0, step, false);
+        }
     } else if (mode == "blankPause" || mode == "blankOn") {
         assert(cfg.mixerOffTime == 300 && cfg.mixerOnTime == 30);
         const int address = mode == "blankOn" ? ADDR_MIXER_ON_TIME : ADDR_MIXER_OFF_TIME;
@@ -1483,6 +1504,19 @@ int main(int argc, char** argv) {
             cmd(Cmd::DIALOG_YES);
             engine.update();
             assert(engine.currentStage == Stage::OTBOR && outputs.isBodyValveOpen());
+        }
+        // А17. После смены тары сравниваем TANK с точным порогом BAKSTOP.
+        if (test.find(".threshold.") != string::npos) {
+            cfg.bakStopTemp = std::stoi(mode);
+            data.tank.value = cfg.bakStopTemp - 0.1f;
+            engine.handleDistOtbor();
+            assert(engine.currentStage == Stage::OTBOR && outputs.isHeaterOn());
+            data.tank.value = cfg.bakStopTemp;
+            engine.handleDistOtbor();
+            assert(engine.currentStage == Stage::BAKSTOP && !outputs.isHeaterOn());
+            assert(!outputs.isBodyValveOpen() && outputs.isWaterValveOpen());
+            out << 1;
+            return 0;
         }
         logger.messages.clear();
         const auto& loss = state.sensorLoss;

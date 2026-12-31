@@ -66,8 +66,8 @@ private:
     if (!ram) return;
     SystemConfig& cfg = config->getConfig();
     switch(itemIndex) {
-      case 0: cfg.razgonTemp = value; break;
-      case 1: cfg.bakStopTemp = value; break;
+      case 0: cfg.razgonTemp = SettingRanges::razgon.bounded(value); break;
+      case 1: cfg.bakStopTemp = SettingRanges::bakStop.bounded(value); break;
       // А15. При подтверждении обновляем обе уставки. «Назад» сюда не попадает.
       case 2: config->setMidtermTemperature(cfg, value); break;
       case 3: cfg.heaterType = value; break;
@@ -156,6 +156,9 @@ public:
       if (tempEditValue > settingsItems[selectedItem].maxVal) {
         tempEditValue = settingsItems[selectedItem].maxVal;
       }
+      // А17. Первое нажатие возвращает старую уставку в допустимые границы.
+      if (selectedItem == 0) tempEditValue = SettingRanges::razgon.bounded(tempEditValue);
+      if (selectedItem == 1) tempEditValue = SettingRanges::bakStop.bounded(tempEditValue);
       display();
     } else {
       selectedItem--;
@@ -171,6 +174,9 @@ public:
       if (tempEditValue < settingsItems[selectedItem].minVal) {
         tempEditValue = settingsItems[selectedItem].minVal;
       }
+      // А17. Первое нажатие возвращает старую уставку в допустимые границы.
+      if (selectedItem == 0) tempEditValue = SettingRanges::razgon.bounded(tempEditValue);
+      if (selectedItem == 1) tempEditValue = SettingRanges::bakStop.bounded(tempEditValue);
       display();
     } else {
       selectedItem++;

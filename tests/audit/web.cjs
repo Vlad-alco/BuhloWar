@@ -652,6 +652,9 @@ function rangeProbe(file) {
     // Проверяем реальную кнопку и показанное значение вплоть до края диапазона.
     const mixer = [1,5,6,10,299,300];
     for (const [group, key, cases, step] of [
+        ['distHeat','razgonTemp',[-30,30,-78,79,80,-99],1],
+        ['rectHeat','razgonTemp',[-30,30,-78,79,80,-99],1],
+        ['distStop','bakStopTemp',[40,-50,50,-99,99,100],1],
         ['pause','mixerOffTime',mixer,5], ['work','mixerOnTime',mixer,5],
         ['powerButtons','power',[-100,3500,-4200,4200,6900,7000],100],
         ['asVolumeButtons','asVolume',[-1000,-5000,5000,9900,10000],100]
@@ -660,10 +663,12 @@ function rangeProbe(file) {
         for (const input of cases) {
             const start = Math.abs(input);
             const node = {};
+            const mirror = {};
             const row = result[group][input] = {};
             const ctx = vm.createContext({
                 currentData:{cfg:{[key]:start}}, pendingCfg:null, savingCfg:{}, cloudMode:false,
-                updateCloudModeUI() {}, document:{getElementById:id => id === 'cfg-' + key ? node : null},
+                updateCloudModeUI() {}, document:{getElementById:id => id === 'cfg-' + key ? node :
+                    id === 'cfg-razgonTemp_rect' ? mirror : null},
                 fetch(url, request) {
                     assert.equal(url, '/api/settings');
                     row.body = JSON.parse(request.body);
@@ -674,9 +679,13 @@ function rangeProbe(file) {
             const auto = step === 100 && file !== 'index.html';
             if (auto) vm.runInContext(source(html, 'autoSaveSetting'), ctx, {timeout:1000});
             const sign = (step === 5 ? start < 10 : input < 0) ? '-' : '';
-            const action = one(html, new RegExp("adjCfg\\('" + key + "',\\s*" + sign + step + "\\)", 'g'));
+            // Для общей температуры выбираем строку нужного меню и сверяем оба индикатора.
+            const id = 'cfg-' + key + (group === 'rectHeat' ? '_rect' : '');
+            const markup = step === 1 ? html.split('\n').filter(line => line.includes('id="' + id + '"')).join('\n') : html;
+            const action = one(markup, new RegExp("adjCfg\\('" + key + "',\\s*" + sign + step + "\\)", 'g'));
             vm.runInContext([...functions, action, auto ? '' : 'saveSettings()'].join('\n'), ctx, {timeout:1000});
             row.shown = Number(node.textContent);
+            if (key === 'razgonTemp') assert.equal(Number(mirror.textContent), row.shown);
             if (!auto && row.shown === start) assert.equal(row.body, undefined);
             else assert.deepEqual(row.body, {[key]:row.shown});
         }

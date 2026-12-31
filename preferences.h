@@ -16,6 +16,9 @@ namespace SettingRanges {
     }
   };
 
+  // А17. Начальные значения структуры. Чтение пустой памяти отдельно задано в А18.
+  constexpr Integer razgon{30, 80, 1, 78};
+  constexpr Integer bakStop{50, 100, 1, 99};
   constexpr Integer power{100, 7000, 100, 3500};       // Вт
   constexpr Integer asVolume{1000, 10000, 100, 5000};  // мл абсолютного спирта
   constexpr Integer mixerOn{1, 300, 5, 30};    // Работа мешалки в секундах
@@ -125,12 +128,12 @@ struct SystemConfig {
   float delta = 0.06f;
   
   // Настройки дистилляции/ректификации
-  int razgonTemp = 78;
+  int razgonTemp = SettingRanges::razgon.initial;
   int cycleLim = 3;
   bool useHeadValve = true;
   bool headsTypeKSS = false;
   bool bodyValveNC = true;
-  int bakStopTemp = 99;
+  int bakStopTemp = SettingRanges::bakStop.initial;
   
   // Настройки миксера
   int mixerOnTime = SettingRanges::mixerOn.initial;

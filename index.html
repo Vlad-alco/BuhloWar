@@ -2259,6 +2259,8 @@
             }
             // А17. Работа и пауза мешалки от 1 до 300 секунд, последний шаг до границы короче.
             // А17. Ограничиваем только редактируемое поле перед показом и сохранением.
+            if (key === 'razgonTemp') cfg[key] = Math.max(30, Math.min(80, cfg[key]));
+            if (key === 'bakStopTemp') cfg[key] = Math.max(50, Math.min(100, cfg[key]));
             if (key === 'power') cfg[key] = Math.max(100, Math.min(7000, cfg[key]));
             if (key === 'asVolume') cfg[key] = Math.max(1000, Math.min(10000, cfg[key]));
             if (key === 'mixerOnTime' || key === 'mixerOffTime') cfg[key] = Math.max(1, Math.min(300, cfg[key]));

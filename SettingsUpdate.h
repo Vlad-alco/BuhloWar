@@ -147,8 +147,8 @@ struct SettingsUpdate {
     if (asVolume) cfg.asVolume = SettingRanges::asVolume.bounded(*asVolume);
     if (headsManualMl) cfg.headsManualMl = limit(*headsManualMl, 0, 3000);
     if (chekwifi) cfg.chekwifi = *chekwifi;
-    if (razgonTemp) cfg.razgonTemp = *razgonTemp;
-    if (bakStopTemp) cfg.bakStopTemp = *bakStopTemp;
+    if (razgonTemp) cfg.razgonTemp = SettingRanges::razgon.bounded(*razgonTemp);
+    if (bakStopTemp) cfg.bakStopTemp = SettingRanges::bakStop.bounded(*bakStopTemp);
     if (heaterType) cfg.heaterType = *heaterType;
     if (fullPwr) cfg.fullPwr = *fullPwr;
     if (valveuse) cfg.valveuse = *valveuse;
