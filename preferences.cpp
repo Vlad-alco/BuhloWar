@@ -386,7 +386,9 @@ void ConfigManager::loadConfig(bool restoreProcess) {
 
   // --- НОВЫЕ ПЕРЕМЕННЫЕ ---
   // А14. Для новой памяти оба значения уже в десятых долях.
-  currentConfig.chekwifi = readInt(ADDR_CHEKWIFI, 5);
+  // Ограничиваем и старую запись при чтении, не записывая память при запуске.
+  currentConfig.chekwifi = SettingRanges::wifiCheck.bounded(readInt(ADDR_CHEKWIFI, SettingRanges::wifiCheck.initial));
+  savedWifiMinutes.store(currentConfig.chekwifi, std::memory_order_relaxed);
   currentConfig.valveuse = readBool(ADDR_VALVE_USE, true);
   currentConfig.midterm = readInt(ADDR_MIDTERM, SettingRanges::midTemp.initial);
   currentConfig.midterm_abv = readInt(ADDR_MIDTERM_ABV, SettingRanges::midAbv.initial);
@@ -478,7 +480,7 @@ void ConfigManager::saveConfig() {
 }
 
 // А16. Одна запись охватывает все настройки DIST и RECT, кроме состояния процесса.
-bool ConfigManager::writeFullConfig(SystemConfig& snapshot, bool saveAddresses) {
+bool ConfigManager::writeFullConfig(SystemConfig& snapshot, bool saveAddresses, bool saveWifi) {
   // Основные настройки
   writeInt(ADDR_HEATER_TYPE, snapshot.heaterType);
   writeInt(ADDR_POWER, snapshot.power);
@@ -522,7 +524,12 @@ bool ConfigManager::writeFullConfig(SystemConfig& snapshot, bool saveAddresses) 
   writeBool(ADDR_SYNC_IN_PROGRESS, snapshot.syncInProgress);
 
   // --- НОВЫЕ ПЕРЕМЕННЫЕ ---
-  writeInt(ADDR_CHEKWIFI, snapshot.chekwifi);
+  // Глобальный WIFI CHK не входит в профиль даже во время правки в меню.
+  byte previousWifi[4];
+  if (saveWifi) {
+    for (int i = 0; i < 4; ++i) previousWifi[i] = EEPROM.read(ADDR_CHEKWIFI + i);
+    writeInt(ADDR_CHEKWIFI, snapshot.chekwifi);
+  }
   writeBool(ADDR_VALVE_USE, snapshot.valveuse);
   writeInt(ADDR_MIDTERM, snapshot.midterm);          // x10 (Сессия 10)
   writeInt(ADDR_MIDTERM_ABV, snapshot.midterm_abv);  // x10 (Сессия 10)
@@ -571,7 +578,13 @@ bool ConfigManager::writeFullConfig(SystemConfig& snapshot, bool saveAddresses) 
     saveSensorAddress(ADDR_TSAR_ADDRESS, snapshot.tsarAddress);
     saveSensorAddress(ADDR_TANK_ADDRESS, snapshot.tankAddress);
   }
-  if (!EEPROM.commit()) return false;
+  if (!EEPROM.commit()) {
+    // Не оставляем неудачную правку WIFI CHK в буфере для следующей записи профиля.
+    if (saveWifi) for (int i = 0; i < 4; ++i) EEPROM.write(ADDR_CHEKWIFI + i, previousWifi[i]);
+    return false;
+  }
+  // Публикуем интервал только после успешной записи, не сбрасывая время последней проверки.
+  if (saveWifi) savedWifiMinutes.store(SettingRanges::wifiCheck.bounded(snapshot.chekwifi), std::memory_order_relaxed);
   markSettingsSaved();
   Serial.println("Full config saved to EEPROM");
   return true;
@@ -673,7 +686,7 @@ bool ConfigManager::saveChanges(const SettingsUpdate& changes) {
     changes.apply(currentConfig, *this);
     snapshot = currentConfig;
   }
-  return writeFullConfig(snapshot, false);
+  return writeFullConfig(snapshot, false, !changes.profile && changes.chekwifi.has_value());
 }
 
 bool ConfigManager::startProcess(ProcessType process) {

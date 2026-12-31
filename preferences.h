@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <cmath>
+#include <atomic>
 #include <EEPROM.h>  // Стандартная EEPROM
 #include "common.h"
 
@@ -55,6 +56,7 @@ namespace SettingRanges {
   // А17. У двух независимых поправок одинаковы пределы, шаг и начальное значение.
   constexpr Integer speedCorr{10, 200, 1, 100};
   // А17. Время в минутах. Первая и повторная стабилизация задаются независимо.
+  constexpr Integer wifiCheck{1, 5, 1, 5};  // Проверка подключения к роутеру, минуты
   constexpr Integer vreac{1, 10, 1, 3};
   constexpr Integer stabilization{1, 30, 1, 10};
   constexpr Integer cycle{1, 3, 1, 3};            // Циклы отбора RECT
@@ -199,7 +201,7 @@ struct SystemConfig {
   int boxMaxTemp = 60;
   
   // --- НОВЫЕ ПЕРЕМЕННЫЕ ---
-  int chekwifi = 5;             // Интервал проверки WiFi (мин)
+  int chekwifi = SettingRanges::wifiCheck.initial;             // Интервал проверки WiFi (мин)
   bool valveuse = false;        // Использовать клапан при DIST
   // Сессия 10: midterm/midterm_abv хранятся в ДЕСЯТЫХ долях (x10):
   // midterm 920 = 92.0°C, midterm_abv 430 = 43.0%. Целые градусы не давали
@@ -293,15 +295,19 @@ public:
 class ConfigManager {
 private:
   SystemConfig currentConfig;
+  // А17. Сеть на другом ядре читает одно число без блокировки и без копии конфигурации.
+  std::atomic<int> savedWifiMinutes{SettingRanges::wifiCheck.initial};
   ConfigReview review;
   bool reviewMidterm();
   void migrateSettings();
   void markSettingsSaved();
-  bool writeFullConfig(SystemConfig& snapshot, bool saveAddresses);
+  bool writeFullConfig(SystemConfig& snapshot, bool saveAddresses, bool saveWifi = true);
   bool stopWritePending = false;  // Только основной цикл. СТОП не ждёт веб-запись.
   
 public:
   ConfigManager() {}
+  // Сетевой таймер видит только загруженную или успешно записанную настройку.
+  int wifiCheckMinutes() const { return savedWifiMinutes.load(std::memory_order_relaxed); }
   const ConfigReview& startupReview() const { return review; }
   
   void begin();

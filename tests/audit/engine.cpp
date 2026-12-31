@@ -871,6 +871,68 @@ static void rangeProbe(const string& mode, const char* payload) {
             assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
         }
         profileRequest(&http, payload);
+    } else if (mode == "wifi") {
+        const int start = std::stoi(payload);
+        cfg.chekwifi = std::abs(start);
+        configManager.saveConfig();
+        AppState state = STATE_SETTINGS_MENU;
+        SettingsMenu menu(&lcd, &configManager, &state);
+        editItem(menu, 9, start < 0 ? -1 : 1, false);
+        assert(configManager.wifiCheckMinutes() == cfg.chekwifi);
+    } else if (mode == "wifiBlank") {
+        for (int i = 0; i < 4; ++i) EEPROM.write(ADDR_CHEKWIFI + i, 0xFF);
+        assert(EEPROM.commit());
+        cfg.chekwifi = 1;
+        configManager.loadConfig();
+        assert(configManager.wifiCheckMinutes() == 5);
+    } else if (mode == "wifiMenu" || mode == "wifiWeb" || mode == "wifiFailure") {
+        // Отсчёт идёт от одной и той же последней проверки, без перезапуска.
+        auto interval = [&](int minutes) {
+            assert(configManager.wifiCheckMinutes() == minutes);
+            assert(!wifiDue(false, 1000 + minutes * 60000UL, 1000));
+            assert(wifiDue(false, 1001 + minutes * 60000UL, 1000));
+            assert(wifiDue(false, 1000, 0));
+            assert(!wifiDue(true, 11000, 1000) && wifiDue(true, 11001, 1000));
+        };
+        interval(5);
+        for (int minutes : {1, 5}) {
+            if (mode == "wifiMenu") {
+                AppState state = STATE_SETTINGS_MENU;
+                SettingsMenu menu(&lcd, &configManager, &state);
+                for (int i = 0; i < 9; ++i) menu.handleDownButton();
+                menu.handleSetButton();
+                for (int i = 0; i < 4; ++i) {
+                    if (minutes == 1) menu.handleDownButton();
+                    else menu.handleUpButton();
+                }
+                menu.handleSetButton();
+                interval(6 - minutes);
+                menu.handleBackButton();
+            } else {
+                http.body = minutes == 1 ? R"({"chekwifi":1})" : R"({"chekwifi":5})";
+                if (mode == "wifiFailure" && minutes == 1) {
+                    EEPROM.failCommit = true;
+                    settingsRequest(&http, [](){});
+                    EEPROM.failCommit = false;
+                    assert(http.code == 503);
+                    interval(5);
+                    profileRequest(&http, R"({"chekwifi":3})");
+                    assert(configManager.readInt(ADDR_CHEKWIFI, -1) == 5);
+                    interval(5);
+                    configManager.loadConfig();
+                    assert(cfg.chekwifi == 5);
+                    break;
+                }
+                settingsRequest(&http, [](){});
+                assert(http.code == 200);
+            }
+            interval(minutes);
+            assert(wifiDue(false, 91000, 1000) == (minutes == 1));
+            profileRequest(&http, R"({"chekwifi":3,"power":4200})");
+            assert(http.code == 200 && cfg.power == 4200 && cfg.chekwifi == minutes);
+            assert(configManager.readInt(ADDR_CHEKWIFI, -1) == minutes);
+            interval(minutes);
+        }
     } else if (mode == "blankMinutes") {
         assert(cfg.emergencyTime == 3 && cfg.nasebTime == 10 && cfg.reklapTime == 10);
         for (int address : {ADDR_EMERGENCY_TIME, ADDR_NASEB_TIME, ADDR_REKLAP_TIME})

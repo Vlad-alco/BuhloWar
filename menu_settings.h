@@ -73,7 +73,7 @@ private:
       case 6: cfg.minOpenTime = SettingRanges::minOpen.bounded(value); break;      // НОВЫЙ
       case 7: cfg.speedHeadCorr = SettingRanges::speedCorr.bounded(value); break;    // НОВЫЙ
       case 8: cfg.speedBodyCorr = SettingRanges::speedCorr.bounded(value); break;    // НОВЫЙ
-      case 9: cfg.chekwifi = value; break;
+      case 9: cfg.chekwifi = SettingRanges::wifiCheck.bounded(value); break;
     }
   }
   
@@ -129,6 +129,7 @@ public:
       // А17. Учитываем и старые значения за пределами диапазона.
       if (selectedItem == 0) tempEditValue = SettingRanges::vreac.bounded(tempEditValue);
       if (selectedItem == 1 || selectedItem == 2) tempEditValue = SettingRanges::stabilization.bounded(tempEditValue);
+      if (selectedItem == 9) tempEditValue = SettingRanges::wifiCheck.bounded(tempEditValue);
       if (selectedItem == 6) tempEditValue = SettingRanges::minOpen.bounded(tempEditValue);
       if (selectedItem == 7 || selectedItem == 8) tempEditValue = SettingRanges::speedCorr.bounded(tempEditValue);
       if (tempEditValue > settingsItems[selectedItem].maxVal) {
@@ -150,6 +151,7 @@ public:
       // А17. Учитываем и старые значения за пределами диапазона.
       if (selectedItem == 0) tempEditValue = SettingRanges::vreac.bounded(tempEditValue);
       if (selectedItem == 1 || selectedItem == 2) tempEditValue = SettingRanges::stabilization.bounded(tempEditValue);
+      if (selectedItem == 9) tempEditValue = SettingRanges::wifiCheck.bounded(tempEditValue);
       if (selectedItem == 6) tempEditValue = SettingRanges::minOpen.bounded(tempEditValue);
       if (selectedItem == 7 || selectedItem == 8) tempEditValue = SettingRanges::speedCorr.bounded(tempEditValue);
       if (tempEditValue < settingsItems[selectedItem].minVal) {

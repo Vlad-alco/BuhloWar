@@ -146,7 +146,7 @@ struct SettingsUpdate {
     if (power) cfg.power = SettingRanges::power.bounded(*power);
     if (asVolume) cfg.asVolume = SettingRanges::asVolume.bounded(*asVolume);
     if (headsManualMl) cfg.headsManualMl = limit(*headsManualMl, 0, 3000);
-    if (chekwifi) cfg.chekwifi = *chekwifi;
+    if (chekwifi) cfg.chekwifi = SettingRanges::wifiCheck.bounded(*chekwifi);
     if (razgonTemp) cfg.razgonTemp = SettingRanges::razgon.bounded(*razgonTemp);
     if (bakStopTemp) cfg.bakStopTemp = SettingRanges::bakStop.bounded(*bakStopTemp);
     if (heaterType) cfg.heaterType = *heaterType;

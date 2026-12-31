@@ -111,8 +111,20 @@ void settingsRequest(FakeServer* server, Event afterSnapshot) {
 """).replace(snapshot, snapshot + "\n    afterSnapshot();") + "\n"
     reset = extract(ino, r"^  if \(configManager\.isProcessRunning\(\)\) \{.*?^  \}")
     wrapper += "void clearOnBoot() {\n" + reset + "\n}\n"
+    # А17. Из сетевой задачи берём выбор интервала и условие запуска проверки.
+    interval = extract(network, r"^    unsigned long safeInterval;.*?^    if \(networkInitialized && \(now - lastCheckTime > safeInterval \|\| lastCheckTime == 0\)\) \{")
+    wrapper += """
+bool wifiDue(bool ap, unsigned long now, unsigned long lastCheckTime) {
+    enum class NetworkMode {AP_MODE, STA_MODE};
+    const auto networkMode = ap ? NetworkMode::AP_MODE : NetworkMode::STA_MODE;
+    auto* configManager = &::configManager;
+    const int checkIntervalMs = 300000;
+    const bool networkInitialized = true;
+""" + interval + "\n        return true;\n    }\n    return false;\n}\n"
     # Из реального формирователя профиля берём обе строки MIDTERM.
     writer = extract(network, r"^void AppNetwork::handleSaveProfile\(\)\s*\{.*?^\}")
+    if "chekwifi" in writer:
+        raise ValueError("Глобальная настройка WIFI CHK попала в профиль")
     pair = extract(writer, r'^    json \+= "\\"midterm\\"[^\n]+\n    json \+= "\\"midterm_abv\\"[^\n]+')
     wrapper += 'String midProfileJson(const SystemConfig& cfg) {\n    String json = "{";\n' + pair + "\n    json.back() = '}'; return json;\n}\n"
     # А17. Подменяем только чтение файла с SD и окружение обработчика.
@@ -669,10 +681,20 @@ def range_checks(tmp, exe):
     for field in ("speedHeadCorr", "speedBodyCorr"):
         yield "A17", "empty." + field, read("blankCorr", {}, field), [100, 100], None
     corr_steps = [(-9, 10), (-10, 10), (10, 11), (-100, 99), (100, 101), (199, 200), (200, 200)]
+    for label, value, expected in (("absent", None, 5), ("zero", 0, 1), ("one", 1, 1),
+                                   ("three", 3, 3), ("five", 5, 5), ("six", 6, 5)):
+        payload = {} if value is None else {"chekwifi": value}
+        yield "A17", "settings.wifi." + label, read("settings", payload, "chekwifi"), [expected] * 2, None
+        yield "A17", "profile.wifi." + label, read("profile", payload, "chekwifi"), [5, 5], None
+    for value in (None, "ошибка"):
+        yield "A17", f"profile.wifi.ignore.{value}", read("profile", {"chekwifi": value}, "chekwifi"), [5, 5], None
+    for scenario in ("wifiMenu", "wifiWeb", "wifiFailure", "wifiBlank"):
+        yield "A17", scenario, read(scenario, {}, "chekwifi"), [5, 5], None
     for field, initial in (("emergencyTime", 3), ("nasebTime", 10), ("reklapTime", 10)):
         yield "A17", "empty." + field, read("blankMinutes", {}, field), [initial] * 2, None
     stabilization = [(-1, 1), (1, 2), (-10, 9), (10, 11), (29, 30), (30, 30), (-32, 30)]
     menu_cases = {
+        "wifi": ("chekwifi", [(-1, 1), (1, 2), (-3, 2), (3, 4), (5, 5), (-7, 5)]),
         "vreac": ("emergencyTime", [(-1, 1), (1, 2), (-3, 2), (3, 4), (9, 10), (10, 10), (-12, 10)]),
         "naseb": ("nasebTime", stabilization),
         "vklap": ("reklapTime", stabilization),

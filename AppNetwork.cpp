@@ -156,8 +156,8 @@ void AppNetwork::startWebServerEarly() {
 
 // === ОСНОВНАЯ ИНИЦИАЛИЗАЦИЯ (БЕЗ БЛОКИРОВКИ) ===
 void AppNetwork::begin(int checkIntervalMinutes) {
-    // Защита от нулевого интервала (минимум 1 минута)
-    if (checkIntervalMinutes < 1) checkIntervalMinutes = 1;
+    // А17. Начальный интервал используется до подключения менеджера настроек.
+    checkIntervalMinutes = SettingRanges::wifiCheck.bounded(checkIntervalMinutes);
     checkIntervalMs = checkIntervalMinutes * 60000;
     Serial.printf("[NetMgr] Check interval: %d min (%d ms)\n", checkIntervalMinutes, checkIntervalMs);
 
@@ -529,12 +529,13 @@ void AppNetwork::update() {
     
     // === ПЕРИОДИЧЕСКАЯ ПРОВЕРКА СЕТИ ===
     // В AP режиме проверяем чаще (каждые 10 сек), чтобы быстрее обнаружить
-    // подключение WiFi в фоне. В STA режиме — по настроенному интервалу (минимум 30 сек).
+    // подключение WiFi в фоне. В STA режиме — по сохранённому интервалу 1–5 минут.
     unsigned long safeInterval;
     if (networkMode == NetworkMode::AP_MODE) {
         safeInterval = 10000;  // 10 сек в AP режиме — быстрее обнаружим подключение
     } else {
-        safeInterval = (checkIntervalMs > 30000) ? checkIntervalMs : 30000;
+        // А17. Изменение из меню или браузера действует со следующего прохода.
+        safeInterval = configManager ? configManager->wifiCheckMinutes() * 60000UL : checkIntervalMs;
     }
     
     if (networkInitialized && (now - lastCheckTime > safeInterval || lastCheckTime == 0)) {

@@ -2266,6 +2266,8 @@
             // А17. Работа и пауза мешалки от 1 до 300 секунд, последний шаг до границы короче.
             // А17. Ограничиваем только редактируемое поле перед показом и сохранением.
             // А17. Пределы минут действуют только для выбранного таймера.
+            // А17. Глобальный интервал Wi-Fi сохраняется кнопкой формы.
+            if (key === 'chekwifi') cfg[key] = Math.max(1, Math.min(5, cfg[key]));
             if (key === 'emergencyTime') cfg[key] = Math.max(1, Math.min(10, cfg[key]));
             if (key === 'nasebTime' || key === 'reklapTime') cfg[key] = Math.max(1, Math.min(30, cfg[key]));
             if (key === 'razgonTemp') cfg[key] = Math.max(30, Math.min(80, cfg[key]));

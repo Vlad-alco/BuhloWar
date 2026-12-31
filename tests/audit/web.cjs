@@ -709,6 +709,7 @@ function rangeProbe(file) {
         assert.equal(Number(node.textContent), 10 * percent);
     }
     for (const [group, key, cases, step] of [
+        ['wifi','chekwifi',[-1,1,-3,3,5,-7],1],
         ['vreac','emergencyTime',[-1,1,-3,3,9,10,-12],1],
         ['naseb','nasebTime',[-1,1,-10,10,29,30,-32],1],
         ['vklap','reklapTime',[-1,1,-10,10,29,30,-32],1],
@@ -743,7 +744,7 @@ function rangeProbe(file) {
             });
             // Поправки и время открытия передаются сразу на обеих страницах.
             const correction = group === 'headCorr' || group === 'bodyCorr';
-            const minutes = ['vreac','naseb','vklap'].includes(group);
+            const minutes = ['vreac','naseb','vklap','wifi'].includes(group);
             const auto = correction || key === 'minOpenTime' || ((minutes || step === 100) && file !== 'index.html');
             if (auto) vm.runInContext(source(html, 'autoSaveSetting'), ctx, {timeout:1000});
             const sign = (step === 5 ? start < 10 : input < 0) ? '-' : '';
