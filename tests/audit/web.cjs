@@ -618,6 +618,30 @@ function menuProbe(file, samples) {
 }
 
 // А17. Используем обработчик кнопки и фактический шаг из разметки.
+// Инженерное меню горизонтальной страницы, включая перевод секунд в мс.
+function engineeringProbe(html) {
+    const script = one(html, /    let engConfirmed = false;[\s\S]*?^    function saveEngMenu\(\)\{[\s\S]*?^    \}/gm);
+    const rows = [];
+    for (const [field, step, unit, cases] of [
+        ['shporaCorr',0.01,1,[-1.05,1.50,-1.13,1.13]],
+        ['shporaStabMs',10,1000,[-10,300,-60,60]]
+    ]) for (const value of cases) {
+        const node = {};
+        const ctx = {currentData:{cfg:{eng:{[field]:Math.abs(value)*unit}}},cloudMode:false,
+            document:{getElementById(id) { return id === 'eng-'+field ? node :
+                ['eng-menu-panel','eng-confirm-msg'].includes(id) ? {style:{}} : null; }},
+            fetch(url, req) {
+                assert.equal(url, '/api/settings');
+                rows.push([field, Number(node.textContent), JSON.parse(req.body)]);
+                return new Promise(() => {});
+            }};
+        const action = "adjEng('" + field + "'," + (value < 0 ? -step : step) + ")";
+        assert.equal(html.split('onclick="' + action + '"').length, 2);
+        vm.runInNewContext(script + '\nopenEngMenu();' + action + ';saveEngMenu();',ctx,{timeout:1000});
+    }
+    return rows;
+}
+
 function rangeProbe(file) {
     const html = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
     const functions = ['getEditCfg', 'adjCfg', 'updateConfigDisplay', 'saveSettings'].map(name => source(html, name));
@@ -699,6 +723,7 @@ function rangeProbe(file) {
     const mixer = [1,5,6,10,299,300];
     const corrections = [-9,-10,10,-100,100,199,200];
     // Фактический расчёт индикатора тела при штатной базе 500 мл/ч на кВт.
+    if (file !== 'index.html') result.engineering = engineeringProbe(html);
     const calc = file === 'index.html'
         ? one(html, /const power = cfg\.power \|\| 3000;\s*const speedBodyCorr = [^\n]+\s*const bodySpeedCalc = [^\n]+\s*bodySpeedCalcEl\.textContent = bodySpeedCalc;/g)
         : one(html, /const pw=cfg\.power\|\|3000;const sc=[^\n]+\s*hs\('mon-body-speed-calc',[^\n]+/g);

@@ -123,6 +123,8 @@ bool wifiDue(bool ap, unsigned long now, unsigned long lastCheckTime) {
 """ + interval + "\n        return true;\n    }\n    return false;\n}\n"
     # Из реального формирователя профиля берём обе строки MIDTERM.
     writer = extract(network, r"^void AppNetwork::handleSaveProfile\(\)\s*\{.*?^\}")
+    if "shporaCorr" in writer or "shporaStabMs" in writer:
+        raise ValueError("Инженерные параметры Шпоры попали в профиль")
     if "chekwifi" in writer:
         raise ValueError("Глобальная настройка WIFI CHK попала в профиль")
     pair = extract(writer, r'^    json \+= "\\"midterm\\"[^\n]+\n    json \+= "\\"midterm_abv\\"[^\n]+')
@@ -212,6 +214,10 @@ CASES = [
     ("A17", "after.shpora.nc.cycleMethod", RECT, "1/0", None),
     ("A17", "after.shpora.no.cycleMethod", RECT, "0/1", None),
     ("A17", "after.shpora.priority", RECT, "0/0", None),
+    *[("A17", "mig.shpora." + mode, ONCE, "1", None)
+      for mode in ("blank", "valid", "old", "corr", "nan", "pause", "both")],
+    *[("A17", f"after.shpora.limits.timer{ms}_{factor}", RECT, "1", None)
+      for ms in (0, 10000, 60000, 65536, 300000) for factor in (0, 105, 113, 150)],
     *[("A17", "after.shpora.limits." + mode, RECT, "1", None)
       for mode in ("early", "earlyAbove", "exact", "lateAbove", "pressure", "reduce", "floor")],
     *[("A17", f"after.{method}.switch.{mode}", RECT, "1", None)
@@ -537,7 +543,7 @@ def range_checks(tmp, exe):
             if key in ("midterm", "midterm_abv"):
                 values.append(tenth(cfg[key]))
             else:
-                values.append(corr if key == "shporaCorr" else cfg[key])
+                values.append(corr[0] if key == "shporaCorr" else corr[1] if key == "shporaStabMs" else cfg[key])
         return values
 
     # Ориентиры для сравнения по №14. Спорные границы уточняются в А17.
@@ -668,10 +674,15 @@ def range_checks(tmp, exe):
             yield "A17", f"{mode}.work.{value}", read(mode, {"mixerOnTime": value}, "mixerOnTime"), [target] * 2, None
         yield "A17", mode + ".pause", read(mode, {"mixerOffTime": 295}, "mixerOffTime"), [295] * 2, None
 
-    for v in (0, 1.04, 1.05, 1.50, 1.51):
-        target = min(1.50, max(1.05, v))
-        actual = read("settings", {"shporaCorr": v}, "shporaCorr")
-        yield "A17", f"settings.shporaCorr.{v}", actual, [target] * 2, None if v == target else [v] * 2
+    for key, initial, lo, hi, inputs in (
+        ("shporaCorr", 1.13, 1.05, 1.50, [-1, 0, 1, 1.04, 1.05, 1.13, 1.50, 1.51]),
+        ("shporaStabMs", 60000, 10000, 300000, [-1, 0, 9999, 10000, 60000, 65535, 65536, 65537, 131072, 196608, 262144, 300000, 300001])):
+        for v in inputs + [None]:
+            payload = {} if v is None else {key:v}
+            target = initial if v is None else min(hi, max(lo, v))
+            for mode in ("settings", "profile"):
+                expected = initial if mode == "profile" else target
+                yield "A17", f"{mode}.{key}.{v}", read(mode, payload, key), [expected]*2, None
     yield "A17", "profile.water", read("active", {"power": 4200}, "power"), [3500] * 2, [4200] * 2
     yield "A17", "work.blank", read("blankOn", {}, "mixerOnTime"), [30, 30], None
     yield "A17", "pause.blank", read("blankPause", {}, "mixerOffTime"), [300, 300], None
@@ -740,6 +751,10 @@ def range_checks(tmp, exe):
                 yield "A17", f"lcd.{mode}.{start}", read(mode, start, key), [target] * 2, None
 
     pages = json.loads(execute(["node", str(HERE / "web.cjs"), "range"], ROOT))
+    rows = pages["index_landscape_knob.html"]["engineering"]
+    for i, ((key, shown, body), target) in enumerate(zip(rows, [1.05,1.50,1.12,1.14,10,300,50,70], strict=True)):
+        sent = target * (1000 if key == "shporaStabMs" else 1)
+        yield "A17", f"engineering.{key}.{i}", [shown, body, read("settings", body, key)], [target, {key:sent}, [sent]*2], None
     for file in ("index.html", "index_landscape_knob.html"):
         for i, (cycle, h, d, body, eh, ed) in enumerate(pages[file]["thresholds"]):
             result = thresholds("webPair", cycle, h, d, body=body)

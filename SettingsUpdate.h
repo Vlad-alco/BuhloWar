@@ -181,8 +181,8 @@ struct SettingsUpdate {
     if (speedGolovyBase) cfg.speedGolovyBase = *speedGolovyBase;
     if (speedTeloBase) cfg.speedTeloBase = *speedTeloBase;
     if (distHeadsSpeed) cfg.distHeadsSpeed = *distHeadsSpeed;
-    if (shporaCorr) cfg.shporaCorr = *shporaCorr;
-    if (shporaStabMs) cfg.shporaStabMs = *shporaStabMs;
+    if (shporaCorr) cfg.shporaCorr = SettingRanges::boundShpora(*shporaCorr);
+    if (shporaStabMs) cfg.shporaStabMs = SettingRanges::shporaPause.bounded(*shporaStabMs);
     if (minBodySpeed) cfg.minBodySpeed = *minBodySpeed;
     if (headsShareStd) cfg.headsShareStd = *headsShareStd;
     if (headsShareKssSpit) cfg.headsShareKssSpit = *headsShareKssSpit;

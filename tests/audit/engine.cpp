@@ -296,6 +296,42 @@ static void migrationProbe(const string& scenario) {
     auto& cfg = configManager.getConfig();
     auto& out = std::cout;
     // А17. Проверяем запись исправленной пары, сохранность остальных полей и второй запуск.
+    // С56-39. Проверяем весь блок до и после двух включений.
+    if (scenario.rfind("shpora.", 0) == 0) {
+        const string mode = scenario.substr(7);
+        EEPROM.write(ADDR_CONFIG_VERSION, 3);
+        configManager.writeInt(ADDR_MIDTERM, 920);
+        configManager.writeInt(ADDR_MIDTERM_ABV, 560);
+        const bool badCorr = mode == "corr" || mode == "both" || mode == "nan";
+        const bool badPause = mode == "pause" || mode == "both";
+        const float corr = badCorr || mode == "blank" ? 1.13f : 1.27f;
+        const int ms = badPause || mode == "blank" ? 60000 : mode == "old" ? 50000 : 65536;
+        if (mode != "blank") {
+            configManager.writeFloat(ADDR_ENG_SHPORA_CORR, corr);
+            configManager.writeInt(ADDR_ENG_SHPORA_STAB_MS, mode == "old" ? int(50000u << 16) : ms);
+        }
+        const auto expected = EEPROM.bytes;
+        if (badCorr) configManager.writeFloat(ADDR_ENG_SHPORA_CORR, mode == "nan" ? NAN : mode == "both" ? 0.f : 1.51f);
+        if (badPause) configManager.writeInt(ADDR_ENG_SHPORA_STAB_MS, mode == "both" ? 0 : 300001);
+        const auto original = EEPROM.bytes;
+        EEPROM.persisted = original;
+        EEPROM.trace = true;
+        if (mode == "both") {
+            EEPROM.failCommit = true;
+            configManager.begin();
+            assert(configManager.startupReview().failed && EEPROM.persisted == original);
+            assert(cfg.shporaCorr == corr && cfg.shporaStabMs == ms);
+            EEPROM.failCommit = false;
+        }
+        for (int i=0; i<2; ++i) {
+            EEPROM.bytes = EEPROM.persisted;
+            configManager.begin();
+            assert(!configManager.startupReview().failed && EEPROM.persisted == expected);
+            assert(cfg.shporaCorr == corr && cfg.shporaStabMs == ms);
+            assert(EEPROM.snapshots.size() == (original == expected ? 0 : 1));
+        }
+        out << 1; return;
+    }
     if (scenario.rfind("limits.", 0) == 0) {
         int h, d, eh, ed, version, both, fail;
         assert(sscanf(scenario.c_str(), "limits.%d.%d.%d.%d.%d.%d.%d",
@@ -1143,7 +1179,7 @@ static void rangeProbe(const string& mode, const char* payload) {
             for (auto key : {"headOpenMs","headCloseMs","bodyOpenMs","bodyCloseMs","active_test"})
                 assert(json.find(key) == string::npos);
         }
-        std::cout << "[" << http.code << "," << menuJson() << "," << cfg.shporaCorr << "]\n";
+        std::cout << "[" << http.code << "," << menuJson() << ",[" << cfg.shporaCorr << "," << cfg.shporaStabMs << "]" << "]\n";
     };
     report();
     EEPROM.bytes = EEPROM.persisted;
@@ -2030,6 +2066,27 @@ int main(int argc, char** argv) {
             data.pressure = pressure;
             engine.lastShporaAdjustTime = millis() - (mode.find("early") == 0 ? 59000 : 60000);
             logger.messages.clear();
+            // Независимое ожидание до границы, затем ровно одно снижение.
+            if (mode.rfind("timer", 0) == 0) {
+                int ms, factor;
+                assert(sscanf(mode.c_str(), "timer%d_%d", &ms, &factor) == 2);
+                cfg.shporaCorr = factor / 100.f;
+                cfg.shporaStabMs = ms;
+                const int delayMs = ms ? ms : 60000;
+                const float divisor = factor ? factor / 100.f : 1.13f;
+                data.tsar.value = 78.10f;
+                engine.lastShporaAdjustTime = millis() - (delayMs - 1);
+                engine.handleTelo();
+                assert(!engine.shporaReductionCount);
+                ++clockms;
+                engine.handleTelo();
+                assert(engine.shporaReductionCount == 1);
+                engine.handleTelo();
+                assert(engine.shporaReductionCount == 1 && logger.count("Delta breach") == 1);
+                assert(std::abs(engine.speedShpora - 500.f / divisor) < .01f);
+                assert(engine.currentStage == Stage::TELO && taking());
+                out << 1; return 0;
+            }
             const bool reduce = mode == "reduce";
             const bool floor = mode == "floor";
             const int closeBefore = outputs.bodyValveCloseMs;

@@ -59,6 +59,20 @@ namespace SettingRanges {
   // Пороги предупреждения BOX и аварии TSA в градусах Цельсия.
   constexpr Integer boxLimit{50, 70, 1, 60};
   constexpr Integer tsaLimit{40, 55, 1, 40};
+  // Инженерные настройки «Шпоры». Шаг относится к кнопкам.
+  constexpr Integer shporaPause{10000, 300000, 10000, 60000};
+  constexpr float shporaDefault = 1.13f;
+  inline float boundShpora(float value) {
+    if (!std::isfinite(value)) return shporaDefault;
+    return value < 1.05f ? 1.05f : value > 1.50f ? 1.50f : value;
+  }
+  // Для старых данных и расчёта используем штатное значение при ошибке.
+  inline float safeShpora(float value) {
+    return value == boundShpora(value) ? value : shporaDefault;
+  }
+  inline int safePause(int ms) {
+    return ms == shporaPause.bounded(ms) ? ms : shporaPause.initial;
+  }
   constexpr Integer wifiCheck{1, 5, 1, 5};  // Проверка подключения к роутеру, минуты
   constexpr Integer vreac{1, 10, 1, 3};
   constexpr Integer stabilization{1, 30, 1, 10};
@@ -231,8 +245,8 @@ struct SystemConfig {
   int speedGolovyBase = 50;          // Базовая скорость голов (мл/ч/кВт)
   int speedTeloBase = 500;           // Базовая скорость тела (мл/ч/кВт)
   int distHeadsSpeed = 50;           // Скорость доотбора голов в TELO (мл/ч)
-  float shporaCorr = 1.13f;          // Коэффициент снижения скорости Шпора
-  int shporaStabMs = 60000;          // Пауза стабилизации Шпора (мс)
+  float shporaCorr = SettingRanges::shporaDefault;          // Коэффициент снижения скорости Шпора
+  int shporaStabMs = SettingRanges::shporaPause.initial;          // Пауза стабилизации Шпора (мс)
   int minBodySpeed = 300;            // Мин. скорость тела Шпора (мл/ч)
   float headsShareStd = 0.10f;       // Доля голов (Стандарт)
   float headsShareKssSpit = 0.02f;   // Доля КСС Спит

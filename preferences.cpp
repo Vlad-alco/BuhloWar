@@ -178,6 +178,21 @@ void ConfigReview::add(const char* line, const String& explanation) {
   details += explanation;
 }
 
+// Только для паузы. Младшее слово 0 бывает и у допустимых 65536, 131072,
+// 196608 и 262144 мс. Сначала проверяем текущее расположение байтов.
+static int readShporaPause() {
+  const int a = ADDR_ENG_SHPORA_STAB_MS;
+  const unsigned high = (EEPROM.read(a) << 8) | EEPROM.read(a + 1);
+  const unsigned low = (EEPROM.read(a + 2) << 8) | EEPROM.read(a + 3);
+  const auto& range = SettingRanges::shporaPause;
+  if (high == 0xffff && low == 0xffff) return range.initial;
+  const uint32_t ms = (high << 16) | low;
+  if (ms >= (unsigned)range.low && ms <= (unsigned)range.high) return (int)ms;
+  // Прежний признак старой записи — нулевое второе слово.
+  if (low == 0 && high >= (unsigned)range.low) return (int)high;
+  return 0;  // Ошибка, которую нужно исправить при включении.
+}
+
 // Повторно открываем записанный блок через отдельный объект. EEPROM.read()
 // на исходном объекте прочитал бы только его собственный буфер.
 static bool verifySettings() {
@@ -244,10 +259,18 @@ void ConfigManager::migrateSettings() {
   if (h != savedH) writeFloat(ADDR_HISTERESIS, h);
   if (d != savedD) writeFloat(ADDR_DELTA, d);
 
+  // Исправляем только неверные поля в общей записи при включении.
+  const float corr = readFloat(ADDR_ENG_SHPORA_CORR, SettingRanges::shporaDefault);
+  const int pauseMs = readShporaPause();
+  const bool badCorr = corr != SettingRanges::safeShpora(corr);
+  const bool badPause = pauseMs != SettingRanges::safePause(pauseMs);
+  if (badCorr) writeFloat(ADDR_ENG_SHPORA_CORR, SettingRanges::shporaDefault);
+  if (badPause) writeInt(ADDR_ENG_SHPORA_STAB_MS, SettingRanges::shporaPause.initial);
+
   // В формате 3 не трогаем старые ячейки слива. Без изменений запись не нужна.
   if (version == 3) {
     review.midtermOnly = true;
-    if (!reviewMidterm() && !rectChanged) return;
+    if (!reviewMidterm() && !rectChanged && !badCorr && !badPause) return;
   } else {
     const int oldFlush = readInt(ADDR_ENG_CALIB_FLUSH_SEC, -1);
     // Старое число могло означать и секунды, и производительность клапана.
@@ -418,8 +441,8 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   currentConfig.speedGolovyBase = readInt(ADDR_ENG_SPEED_GOL_base, 50);
   currentConfig.speedTeloBase = readInt(ADDR_ENG_SPEED_TELO_base, 500);
   currentConfig.distHeadsSpeed = readInt(ADDR_ENG_DIST_HEADS_SPEED, 50);
-  currentConfig.shporaCorr = readFloat(ADDR_ENG_SHPORA_CORR, 1.13f);
-  currentConfig.shporaStabMs = readInt(ADDR_ENG_SHPORA_STAB_MS, 60000);
+  currentConfig.shporaCorr = SettingRanges::safeShpora(readFloat(ADDR_ENG_SHPORA_CORR, SettingRanges::shporaDefault));
+  currentConfig.shporaStabMs = SettingRanges::safePause(readShporaPause());
   currentConfig.minBodySpeed = readInt(ADDR_ENG_MIN_BODY_SPEED, 300);
   currentConfig.headsShareStd = readFloat(ADDR_ENG_HEADS_SHARE_STD, 0.10f);
   currentConfig.headsShareKssSpit = readFloat(ADDR_ENG_HEADS_SHARE_KSS_SPIT, 0.02f);

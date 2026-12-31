@@ -2086,14 +2086,16 @@ void ProcessEngine::handleTelo() {
         if (teloRefCaptured && data.isTsarValid() && data.tsar.value >= (rtsarM + cfg.delta + pressureCorrection)) {
             
             // ПРОВЕРКА ТАЙМЕРА: Прошло ли достаточно времени с прошлого снижения?
-            if (millis() - lastShporaAdjustTime >= cfg.shporaStabMs) {
+            if (millis() - lastShporaAdjustTime >= (unsigned long)SettingRanges::safePause(cfg.shporaStabMs)) {
+                // Проверяем делитель до расчёта минимума, используем его и для журнала.
+                const float reductionFactor = SettingRanges::safeShpora(cfg.shporaCorr);
                 // === Л-1а (С49, «да» автора): проверка ДО применения снижения ===
                 // Если НОВАЯ фактическая скорость (база × speedBodyCorr) уйдёт ниже
                 // минимума (cfg.minBodySpeed — фактические мл/ч, см. Л-2 ниже),
                 // финишим СРАЗУ, без применения снижения: в лог не попадает строка
                 // снижения, после которой система тут же финишировала бы по минимуму
                 // (прежде было «снизила и сразу финиш» — строка вводила в заблуждение).
-                float nextBaseSpeed = speedShpora / cfg.shporaCorr;
+                float nextBaseSpeed = speedShpora / reductionFactor;
                 float nextActualSpeed = nextBaseSpeed * (cfg.speedBodyCorr / 100.0f);
                 if (nextActualSpeed < (float)cfg.minBodySpeed) {
                     finishTelo(cfg);
@@ -2104,8 +2106,8 @@ void ProcessEngine::handleTelo() {
                 }
                 // ================================================================
                 
-                bodyOpenCor /= cfg.shporaCorr;
-                speedShpora /= cfg.shporaCorr;
+                bodyOpenCor /= reductionFactor;
+                speedShpora /= reductionFactor;
                 shporaReductionCount++;
                 
                 lastShporaAdjustTime = millis(); // Запоминаем время корректировки (сим-время)
@@ -2124,7 +2126,7 @@ void ProcessEngine::handleTelo() {
                 // Л-2 (С49): в логе — ФАКТИЧЕСКАЯ скорость (база × speedBodyCorr),
                 // как её показывают СНИМК и веб. При коррекции 100% вывод совпадает
                 // с прежним (база = фактическая).
-                logger.log("TELO: Speed " + String(speedShpora * cfg.shporaCorr * cfg.speedBodyCorr / 100.0f, 1) + " -> " + String(speedShpora * cfg.speedBodyCorr / 100.0f, 1) + 
+                logger.log("TELO: Speed " + String(speedShpora * reductionFactor * cfg.speedBodyCorr / 100.0f, 1) + " -> " + String(speedShpora * cfg.speedBodyCorr / 100.0f, 1) +
                            " ml/h (reduction #" + String(shporaReductionCount) + ", time: " + String(hours) + "h " + String(mins) + "m)");
                 // ========================================================
             }
