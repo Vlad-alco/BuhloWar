@@ -54,6 +54,7 @@ struct CalibWizardState {
   bool isTestRunning = false;
   unsigned long testStartTime = 0;
   int testDurationSec = 0;                  // 10 или 60
+  bool invalidMeasure = false;              // Для повторного ввода после отказа
   float enteredVolume = 0.0f;               // мл (введённый пользователем)
   float calculatedCapacity = 0.0f;          // мл/мин (рассчитанный результат)
   int testOpenMs = 0;                       // openMs использованный в тесте
@@ -173,7 +174,21 @@ private:
   // результат, либо при первом недостоверном замере показывает предупреждение
   // и ждёт решения оператора (forceSave = «сохранить всё равно»).
   void applyVolume(float volume, bool forceSave) {
+    // Только завершённый замер. Повторное сохранение и пропуск предупреждения запрещены.
+    if (wizard.isTestRunning || wizard.step != CalibStep::INPUT_VOLUME ||
+        currentState != (forceSave ? CalibState::WIZARD_SANITY : CalibState::WIZARD_INPUT) ||
+        forceSave != wizard.sanityWarn) return;
     wizard.calculatedCapacity = calculateCapacity(volume, wizard.testDurationSec);
+    // Ноль допустим только при ручном сбросе. Проверяем до округления.
+    wizard.invalidMeasure = !std::isfinite(wizard.calculatedCapacity) ||
+        wizard.calculatedCapacity <= 0 || wizard.calculatedCapacity > SettingRanges::capacity.high;
+    if (wizard.invalidMeasure) {
+      wizard.calculatedCapacity = 0;
+      wizard.sanityWarn = false;
+      wizard.pendingVolume = 0;
+      currentState = CalibState::WIZARD_INPUT;
+      return;
+    }
     Serial.printf("[Calib] %s capacity: %.1f ml/min (vol=%.0f ml, %d sec)\n",
       getValveName(wizard.valve), wizard.calculatedCapacity, volume, wizard.testDurationSec);
 
@@ -389,12 +404,13 @@ public:
     
     lcd->setCursor(0, 1);
     lcd->print("[");
-    lcd->print((int)wizard.enteredVolume);
+    if (wizard.enteredVolume > 0) lcd->print((int)wizard.enteredVolume);
+    else lcd->print("--");
     lcd->print("]");
     lcd->print(" ml");
     
     lcd->setCursor(0, 2);
-    lcd->print("UP/DOWN +/-1");
+    lcd->print(wizard.invalidMeasure ? "INVALID! BACK=redo" : "UP/DOWN +/-1");
     
     lcd->setCursor(0, 3);
     lcd->print("SET-confirm");
@@ -446,6 +462,7 @@ public:
         break;
         
       case CalibState::WIZARD_INPUT:
+        wizard.invalidMeasure = false;
         wizard.enteredVolume += 1.0f;
         if (wizard.enteredVolume > 9999.0f) wizard.enteredVolume = 9999.0f;
         display();
@@ -467,6 +484,7 @@ public:
         break;
         
       case CalibState::WIZARD_INPUT:
+        wizard.invalidMeasure = false;
         wizard.enteredVolume -= 1.0f;
         if (wizard.enteredVolume < 0.0f) wizard.enteredVolume = 0.0f;
         display();
@@ -542,6 +560,7 @@ public:
       }
       
       case CalibState::WIZARD_RESULT:
+        wizard.step = CalibStep::IDLE;
         currentState = CalibState::MENU_MAIN;
         selectedItem = 0;
         display();
@@ -560,11 +579,14 @@ public:
     
     switch(currentState) {
       case CalibState::WIZARD_RESULT:
-        currentState = CalibState::WIZARD_INPUT;
+        // Повторная запись завершённого замера запрещена.
+        wizard.step = CalibStep::IDLE;
+        currentState = CalibState::MENU_MAIN;
         display();
         break;
         
       case CalibState::WIZARD_INPUT:
+        wizard.step = CalibStep::CAPACITY;
         currentState = CalibState::WIZARD_CAPACITY;
         display();
         break;
@@ -580,6 +602,7 @@ public:
         // Этап 2.2: «повторить замер» — назад к экрану замера
         // (шаг 3/3, отсчёт стартует после SET)
         wizard.sanityWarn = false;
+        wizard.step = CalibStep::CAPACITY;
         currentState = CalibState::WIZARD_CAPACITY;
         display();
         break;
@@ -633,15 +656,11 @@ public:
             // Замер завершён → ввод объёма
             wizard.step = CalibStep::INPUT_VOLUME;
             currentState = CalibState::WIZARD_INPUT;
-            // Предзаполнение из текущего значения capacity
-            SystemConfig& cfg = config->getConfig();
-            int currentCap = 0;
-            switch(wizard.valve) {
-              case CalibValve::HEADS: currentCap = cfg.valve_head_capacity; break;
-              case CalibValve::BODY_NC: currentCap = cfg.valve_body_capacity; break;
-              case CalibValve::BODY_NO: currentCap = cfg.valve0_body_capacity; break;
-            }
-            wizard.enteredVolume = (float)currentCap;
+            // Мерная ёмкость даёт мл, прежняя производительность хранится в мл/мин.
+            wizard.enteredVolume = 0;
+            wizard.calculatedCapacity = 0;
+            wizard.pendingVolume = 0;
+            wizard.invalidMeasure = wizard.sanityWarn = false;
             break;
           }
           
@@ -682,6 +701,9 @@ public:
   
   // Этап 2.2: оператор в вебе выбрал «повторить замер» на предупреждении
   void redoMeasureFromWeb() {
+    // Повтор начинаем без данных предыдущей попытки.
+    wizard.invalidMeasure = false;
+    wizard.pendingVolume = wizard.enteredVolume = 0;
     wizard.sanityWarn = false;
     wizard.step = CalibStep::CAPACITY;
     currentState = CalibState::WIZARD_CAPACITY;

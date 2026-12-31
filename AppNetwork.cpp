@@ -848,6 +848,7 @@ void AppNetwork::handleApiStatus() {
     json += "\"totalSec\":" + String(status.calibWizard.totalSec) + ",";
     json += "\"volume\":" + String(status.calibWizard.volume, 1) + ",";
     json += "\"capacity\":" + String(status.calibWizard.capacity, 1) + ",";
+    json += "\"invalidMeasure\":" + String(status.calibWizard.invalidMeasure ? "true" : "false") + ",";
     json += "\"sanityWarn\":" + String(status.calibWizard.sanityWarn ? "true" : "false"); // Этап 2.2
     json += "}";
     
@@ -1033,23 +1034,25 @@ void AppNetwork::handleApiCommand() {
     else if (body.indexOf("\"cmd\":\"CALIB_START_FLUSH\"") > 0) sendCmd(UiCommand::CALIB_START_FLUSH, getValveParam()); // Этап 2.2: слив линии
     else if (body.indexOf("\"cmd\":\"CALIB_START_CAP\"") > 0)   sendCmd(UiCommand::CALIB_START_CAPACITY, getValveParam());
     // Этап 2.2: решения оператора на sanity-предупреждении
-    else if (body.indexOf("\"cmd\":\"CALIB_SAVE_ANYWAY\"") > 0)  sendCmd(UiCommand::CALIB_SAVE_ANYWAY);
-    else if (body.indexOf("\"cmd\":\"CALIB_REDOMEASURE\"") > 0)  sendCmd(UiCommand::CALIB_REDOMEASURE);
-    else if (body.indexOf("\"cmd\":\"CALIB_CANCEL\"") > 0)      sendCmd(UiCommand::CALIB_CANCEL);
-    // === CALIB_SET_VOLUME: передаём измеренный объём (мл) для расчёта capacity ===
-    else if (body.indexOf("\"cmd\":\"CALIB_SET_VOLUME\"") > 0) {
-      // Извлекаем volume из JSON: {"cmd":"CALIB_SET_VOLUME","valve":1,"volume":15}
-      int volIdx = body.indexOf("\"volume\":");
-      int volume = 0;
-      if (volIdx > 0) {
-        int start = volIdx + 9;
-        int end = body.indexOf(',', start);
-        if (end == -1) end = body.indexOf('}', start);
-        String volStr = body.substring(start, end);
-        volStr.trim();
-        volume = (int)volStr.toFloat();
-      }
-      sendCmd(UiCommand::CALIB_SET_VOLUME, volume);
+    else if (body.indexOf("\"cmd\":\"CALIB_CANCEL\"") > 0) sendCmd(UiCommand::CALIB_CANCEL);
+    else if (body.indexOf("\"cmd\":\"CALIB_SET_VOLUME\"") > 0 ||
+             body.indexOf("\"cmd\":\"CALIB_SAVE_ANYWAY\"") > 0 ||
+             body.indexOf("\"cmd\":\"CALIB_REDOMEASURE\"") > 0) {
+        String reason;
+        SettingsJson parsed(body, reason);
+        const auto action = parsed.getString("cmd");
+        const auto valve = parsed.getInt("valve");
+        const auto volume = parsed.getInt("volume");
+        if (reason.length() || !action || !valve || *valve < 1 || *valve > 3 ||
+            (*action != "CALIB_SET_VOLUME" && *action != "CALIB_SAVE_ANYWAY" && *action != "CALIB_REDOMEASURE") ||
+            (*action == "CALIB_SET_VOLUME" && (!volume || *volume < 0 || *volume > 9999))) {
+            logger.log("CALIB: неверная команда замера");
+            server->send(400, "text/plain; charset=utf-8", "Проверьте клапан и объём");
+            return;
+        }
+        const UiCommand cmd = *action == "CALIB_SET_VOLUME" ? UiCommand::CALIB_SET_VOLUME :
+            *action == "CALIB_SAVE_ANYWAY" ? UiCommand::CALIB_SAVE_ANYWAY : UiCommand::CALIB_REDOMEASURE;
+        accepted = submitLocal(cmd, volume.value_or(0), id, *valve);
     }
     else if (body.indexOf("\"cmd\":\"IDENTIFY_") > 0) {
         if      (body.indexOf("TSAR") > 0) sendCmd(UiCommand::IDENTIFY_TSAR);
@@ -1081,7 +1084,13 @@ void AppNetwork::handleApiSettings() {
     }
     // А16. Разбор вне блокировки, затем одно применение и одно сохранение.
     const SettingsUpdate changes(body, false);
-    if (!configManager->saveChanges(changes)) {
+    String reason;
+    if (!configManager->saveChanges(changes, &reason)) {
+        if (reason.length()) {
+            logger.log(String("[Settings] Отказ: ") + reason);
+            server->send(changes.error.length() ? 400 : 409, "text/plain; charset=utf-8", reason);
+            return;
+        }
         server->send(503, "text/plain", "Config busy or write failed");
         return;
     }
@@ -1657,23 +1666,25 @@ void AppNetwork::handleLoadProfile() {
     }
     filename = "/profiles/" + filename;
     
-    SDScopeLock lock;
-    // Этап 5: без проверки lock.locked чтение шло бы В ОБХОД мьютекса
-    if (!lock.locked) {
-        server->send(503, "text/plain", "SD busy, try again");
-        return;
+    String content;
+    {
+        SDScopeLock lock;
+        // Этап 5: без проверки lock.locked чтение шло бы В ОБХОД мьютекса
+        if (!lock.locked) {
+            server->send(503, "text/plain", "SD busy, try again");
+            return;
+        }
+        File file = SD.open(filename.c_str());
+        if (!file) {
+            server->send(404, "text/plain", "Profile not found");
+            return;
+        }
+
+        while (file.available()) {
+            content += (char)file.read();
+        }
+        file.close();
     }
-    File file = SD.open(filename.c_str());
-    if (!file) {
-        server->send(404, "text/plain", "Profile not found");
-        return;
-    }
-    
-    String content = "";
-    while (file.available()) {
-        content += (char)file.read();
-    }
-    file.close();
 
     if (!configManager) {
         server->send(500, "application/json", "{\"error\":\"Config not ready\"}");
@@ -1682,7 +1693,13 @@ void AppNetwork::handleLoadProfile() {
     
     // А16. Разбор вне блокировки, затем одно применение и одно сохранение.
     const SettingsUpdate changes(content, true);
-    if (!configManager->saveChanges(changes)) {
+    String reason;
+    if (!configManager->saveChanges(changes, &reason)) {
+        if (reason.length()) {
+            logger.log(String("[Profile] Отказ: ") + reason);
+            server->send(changes.error.length() ? 400 : 409, "text/plain; charset=utf-8", reason);
+            return;
+        }
         server->send(503, "text/plain", "Config busy or write failed");
         return;
     }

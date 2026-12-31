@@ -1,6 +1,6 @@
 #pragma once
 #include "preferences.h"
-#include <optional>
+#include "SettingsJson.h"
 
 // А16. Разбираем запрос до захвата блокировки. Пустое поле optional означает,
 // что ключа не было. Переданные 0 и false остаются полноценными изменениями.
@@ -20,125 +20,93 @@ struct SettingsUpdate {
   std::optional<float> midterm, midterm_abv;
   std::optional<String> cloudUrl, cloudApiKey;
   bool profile;
+  String error;
 
   // Профиль принимает только предусмотренный прежним форматом набор полей.
   SettingsUpdate(const String& body, bool fromProfile) : profile(fromProfile) {
-    auto getInt = [&](const char* key) -> std::optional<int> {
-        String searchKey = "\"" + String(key) + "\":";
-        int pos = body.indexOf(searchKey);
-        if (pos != -1) {
-            int start = pos + searchKey.length();
-            int end = body.indexOf(',', start);
-            if (end == -1) end = body.indexOf('}', start);
-            String valStr = body.substring(start, end);
-            valStr.trim();
-            if (valStr.equalsIgnoreCase("true")) return 1;
-            if (valStr.equalsIgnoreCase("false")) return 0;
-            return valStr.toInt();
-        }
-        return std::nullopt;
-    };
-
-    auto getFloat = [&](const char* key) -> std::optional<float> {
-        String searchKey = "\"" + String(key) + "\":";
-        int pos = body.indexOf(searchKey);
-        if (pos != -1) {
-            int start = pos + searchKey.length();
-            int end = body.indexOf(',', start);
-            if (end == -1) end = body.indexOf('}', start);
-            String valStr = body.substring(start, end);
-            return valStr.toFloat();
-        }
-        return std::nullopt;
-    };
-
-    auto getBool = [&](const char* key) -> std::optional<bool> {
-        String searchKey = "\"" + String(key) + "\":";
-        int pos = body.indexOf(searchKey);
-        if (pos != -1) {
-            int start = pos + searchKey.length();
-            int end = body.indexOf(',', start);
-            if (end == -1) end = body.indexOf('}', start);
-            String valStr = body.substring(start, end);
-            valStr.trim();
-            if (valStr == "1" || valStr.equalsIgnoreCase("true")) return true;
-            return false;
-        }
-        return std::nullopt;
-    };
-    emergencyTime = getInt("emergencyTime");
-    nasebTime = getInt("nasebTime");
-    reklapTime = getInt("reklapTime");
-    boxMaxTemp = getInt("boxMaxTemp");
-    power = getInt("power");
-    asVolume = getInt("asVolume");
-    headsManualMl = getInt("headsManualMl");
-    razgonTemp = getInt("razgonTemp");
-    bakStopTemp = getInt("bakStopTemp");
-    heaterType = getInt("heaterType");
-    fullPwr = getBool("fullPwr");
-    valveuse = getBool("valveuse");
-    mixerEnabled = getBool("mixerEnabled");
-    mixerOnTime = getInt("mixerOnTime");
-    mixerOffTime = getInt("mixerOffTime");
-    tsaLimit = getInt("tsaLimit");
-    cycleLim = getInt("cycleLim");
-    histeresis = getFloat("histeresis");
-    delta = getFloat("delta");
-    useHeadValve = getBool("useHeadValve");
-    bodyValveNC = getBool("bodyValveNC");
-    headsTypeKSS = getBool("headsTypeKSS");
-    calibration = getBool("calibration");
-    valve_head_capacity = getInt("valve_head_capacity");
-    valve_body_capacity = getInt("valve_body_capacity");
-    valve0_body_capacity = getInt("valve0_body_capacity");
-    minOpenTime = getInt("minOpenTime");
-    speedHeadCorr = getInt("speedHeadCorr");
-    speedBodyCorr = getInt("speedBodyCorr");
-    midterm = getFloat("midterm");
-    midterm_abv = getFloat("midterm_abv");
+    SettingsJson json(body, error);
+    if (error.length()) return;
+    emergencyTime = json.getInt("emergencyTime");
+    nasebTime = json.getInt("nasebTime");
+    reklapTime = json.getInt("reklapTime");
+    boxMaxTemp = json.getInt("boxMaxTemp");
+    power = json.getInt("power");
+    asVolume = json.getInt("asVolume");
+    headsManualMl = json.getInt("headsManualMl");
+    razgonTemp = json.getInt("razgonTemp");
+    bakStopTemp = json.getInt("bakStopTemp");
+    heaterType = json.getBool("heaterType");
+    fullPwr = json.getBool("fullPwr");
+    valveuse = json.getBool("valveuse");
+    mixerEnabled = json.getBool("mixerEnabled");
+    mixerOnTime = json.getInt("mixerOnTime");
+    mixerOffTime = json.getInt("mixerOffTime");
+    tsaLimit = json.getInt("tsaLimit");
+    cycleLim = json.getInt("cycleLim");
+    histeresis = json.getFloat("histeresis");
+    delta = json.getFloat("delta");
+    useHeadValve = json.getBool("useHeadValve");
+    bodyValveNC = json.getBool("bodyValveNC");
+    headsTypeKSS = json.getBool("headsTypeKSS");
+    calibration = json.getBool("calibration");
+    valve_head_capacity = json.getInt("valve_head_capacity");
+    valve_body_capacity = json.getInt("valve_body_capacity");
+    valve0_body_capacity = json.getInt("valve0_body_capacity");
+    minOpenTime = json.getInt("minOpenTime");
+    speedHeadCorr = json.getInt("speedHeadCorr");
+    speedBodyCorr = json.getInt("speedBodyCorr");
+    midterm = json.getFloat("midterm");
+    midterm_abv = json.getFloat("midterm_abv");
     if (profile) return;
 
     // Параметры, которых нет в файле профиля.
-    chekwifi = getInt("chekwifi");
-    speedGolovyBase = getInt("speedGolovyBase");
-    speedTeloBase = getInt("speedTeloBase");
-    distHeadsSpeed = getInt("distHeadsSpeed");
-    shporaCorr = getFloat("shporaCorr");
-    shporaStabMs = getInt("shporaStabMs");
-    minBodySpeed = getInt("minBodySpeed");
-    headsShareStd = getFloat("headsShareStd");
-    headsShareKssSpit = getFloat("headsShareKssSpit");
-    headsShareKssStd = getFloat("headsShareKssStd");
-    headsShareKssAkatelo = getFloat("headsShareKssAkatelo");
-    pressureCoeff = getFloat("pressureCoeff");
-    coolingDurationSec = getInt("coolingDurationSec");
-    bakstopDelaySec = getInt("bakstopDelaySec");
-    calibDrySec = getInt("calibDrySec");
-    calibCapacitySec = getInt("calibCapacitySec");
-    calibFlushSec = getInt("calibFlushSec");
-    teloRefDelayMin = getInt("teloRefDelayMin");
+    chekwifi = json.getInt("chekwifi");
+    speedGolovyBase = json.getInt("speedGolovyBase");
+    speedTeloBase = json.getInt("speedTeloBase");
+    distHeadsSpeed = json.getInt("distHeadsSpeed");
+    shporaCorr = json.getFloat("shporaCorr");
+    shporaStabMs = json.getInt("shporaStabMs");
+    minBodySpeed = json.getInt("minBodySpeed");
+    headsShareStd = json.getFloat("headsShareStd");
+    headsShareKssSpit = json.getFloat("headsShareKssSpit");
+    headsShareKssStd = json.getFloat("headsShareKssStd");
+    headsShareKssAkatelo = json.getFloat("headsShareKssAkatelo");
+    pressureCoeff = json.getFloat("pressureCoeff");
+    coolingDurationSec = json.getInt("coolingDurationSec");
+    bakstopDelaySec = json.getInt("bakstopDelaySec");
+    calibDrySec = json.getInt("calibDrySec");
+    calibCapacitySec = json.getInt("calibCapacitySec");
+    calibFlushSec = json.getInt("calibFlushSec");
+    teloRefDelayMin = json.getInt("teloRefDelayMin");
 
-    auto getString = [&](const char* key) -> std::optional<String> {
-      String prefix = "\"" + String(key) + "\":\"";
-      int pos = body.indexOf(prefix);
-      if (pos == -1) return std::nullopt;
-      int start = pos + prefix.length();
-      int end = body.indexOf('"', start);
-      if (end < 0) return std::nullopt;
-      String value = body.substring(start, end);
-      value.trim();
-      return value;
-    };
-    cloudUrl = getString("cloudUrl");
-    cloudApiKey = getString("cloudApiKey");
+    cloudUrl = json.getString("cloudUrl");
+    cloudApiKey = json.getString("cloudApiKey");
     // Маска, которую видит браузер, не заменяет настоящий ключ.
     if (cloudApiKey && (!cloudApiKey->length() || cloudApiKey->indexOf('*') != -1))
       cloudApiKey.reset();
   }
 
+  // Вызывается под защитой текущих настроек. Сравниваем значения, а не наличие ключа.
+  String blocked(const SystemConfig& cfg) const {
+    if (!cfg.processRunning) return "";
+    if (profile) return "Загрузка профиля доступна после завершения процесса";
+    // При КСС без клапана голов до первого входа в тело нужен НЗ.
+    if (cfg.activeProcess == PROCESS_RECT && !cfg.rectBodyStarted && cfg.headsTypeKSS &&
+        !cfg.useHeadValve && cfg.bodyValveNC && bodyValveNC && !*bodyValveNC)
+      return "КСС без клапана голов требует НЗ до отбора тела";
+    const char* field = nullptr;
+    if (heaterType && *heaterType != cfg.heaterType) field = "NAGREV";
+    else if (headsTypeKSS && *headsTypeKSS != cfg.headsTypeKSS) field = "HEADTYPE";
+    else if (useHeadValve && *useHeadValve != cfg.useHeadValve) field = "HEADVALVE";
+    else if (valveuse && *valveuse != cfg.valveuse) field = "VALVE USE";
+    else if (calibration && *calibration != cfg.calibration) field = "CALIBRATE";
+    if (field) return String(field) + " можно изменить только после завершения процесса";
+    return "";
+  }
+
   // Применяем ровно переданные поля к текущей конфигурации, без служебного состояния.
   void apply(SystemConfig& cfg, ConfigManager& manager) const {
+    if (error.length()) return;
     if (emergencyTime) cfg.emergencyTime = SettingRanges::vreac.bounded(*emergencyTime);
     if (nasebTime) cfg.nasebTime = SettingRanges::stabilization.bounded(*nasebTime);
     if (reklapTime) cfg.reklapTime = SettingRanges::stabilization.bounded(*reklapTime);
@@ -172,9 +140,9 @@ struct SettingsUpdate {
     if (bodyValveNC) cfg.bodyValveNC = *bodyValveNC;
     if (headsTypeKSS) cfg.headsTypeKSS = *headsTypeKSS;
     if (calibration) cfg.calibration = *calibration;
-    if (valve_head_capacity) cfg.valve_head_capacity = *valve_head_capacity;
-    if (valve_body_capacity) cfg.valve_body_capacity = *valve_body_capacity;
-    if (valve0_body_capacity) cfg.valve0_body_capacity = *valve0_body_capacity;
+    if (valve_head_capacity) cfg.valve_head_capacity = limit(*valve_head_capacity, 0, 1000);
+    if (valve_body_capacity) cfg.valve_body_capacity = limit(*valve_body_capacity, 0, 1000);
+    if (valve0_body_capacity) cfg.valve0_body_capacity = limit(*valve0_body_capacity, 0, 1000);
     if (minOpenTime) cfg.minOpenTime = SettingRanges::minOpen.bounded(*minOpenTime);
     if (speedHeadCorr) cfg.speedHeadCorr = SettingRanges::speedCorr.bounded(*speedHeadCorr);
     if (speedBodyCorr) cfg.speedBodyCorr = SettingRanges::speedCorr.bounded(*speedBodyCorr);
@@ -201,16 +169,19 @@ struct SettingsUpdate {
   }
 
   void applyMidterm(SystemConfig& cfg, ConfigManager& manager) const {
+    if (error.length()) return;
+    // Ограничиваем до умножения, чтобы большое конечное число не переполнило int.
+    auto tenths = [](float v) { return (int)round(limitFloat(v, 0.f, 100.f) * 10.f); };
     // Профиль хранит пару как есть. Отсутствующая часть не подменяется.
     if (profile) {
-      if (midterm) cfg.midterm = SettingRanges::midTemp.bounded((int)round(*midterm * 10.0f));
-      if (midterm_abv) cfg.midterm_abv = SettingRanges::midAbv.bounded((int)round(*midterm_abv * 10.0f));
+      if (midterm) cfg.midterm = SettingRanges::midTemp.bounded(tenths(*midterm));
+      if (midterm_abv) cfg.midterm_abv = SettingRanges::midAbv.bounded(tenths(*midterm_abv));
       return;
     }
     // А15. Сравнение с актуальными десятыми. Приоритет у температуры.
-    const int temp = midterm ? SettingRanges::midTemp.bounded((int)round(*midterm * 10.0f)) : -1;
+    const int temp = midterm ? SettingRanges::midTemp.bounded(tenths(*midterm)) : -1;
     // А15. Нулевая крепость в обычном запросе не задаёт новую температуру.
-    const int abv = midterm_abv && *midterm_abv > 0 ? SettingRanges::midAbv.bounded((int)round(*midterm_abv * 10.0f)) : -1;
+    const int abv = midterm_abv && *midterm_abv > 0 ? SettingRanges::midAbv.bounded(tenths(*midterm_abv)) : -1;
     if (temp >= 0 && temp != cfg.midterm) {
       manager.setMidtermTemperature(cfg, temp);
     } else if (abv > 0 && abv != cfg.midterm_abv) {

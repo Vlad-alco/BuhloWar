@@ -207,6 +207,7 @@ void ProcessEngine::update() {
         currentStatus.calibWizard.remainingSec = valveCalMenu->getTestRemaining();
         currentStatus.calibWizard.volume = ws.enteredVolume;
         currentStatus.calibWizard.capacity = ws.calculatedCapacity;
+        currentStatus.calibWizard.invalidMeasure = ws.invalidMeasure;
         currentStatus.calibWizard.sanityWarn = ws.sanityWarn;  // Этап 2.2: sanity-предупреждение для веба
 
     }
@@ -583,7 +584,7 @@ void ProcessEngine::executeQueued(const CommandMessage& msg) {
     // Для отклонённого ответа вызывающий получит обычный код ошибки.
     const bool finishRequest = stop || msg.command == UiCommand::SENSOR_FINISH;
     if (finishRequest) stopReceipt = msg.receipt;
-    const EngineResponse result = handleCommand(msg.command, msg.param);
+    const EngineResponse result = handleCommand(msg.command, msg.param, msg.measuredValve);
     if (msg.receipt && (!finishRequest || stopReceipt)) {
         msg.receipt->result.store(cooling ? 100 : int(result));
     }
@@ -636,7 +637,7 @@ EngineResponse ProcessEngine::answerSensorLoss(UiCommand command, int questionId
     return result;
 }
 
-EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
+EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int measuredValve) {
     // СТОП имеет приоритет над диалогами, включая любой экран мастера.
     if (processRunning && (command == UiCommand::START_DIST || command == UiCommand::START_RECT))
         return EngineResponse::ERROR_BUSY;
@@ -741,6 +742,19 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
         return EngineResponse::OK;
     }
     
+    // Проверяем завершённый замер после очереди. Номер из запроса не выбирает клапан.
+    if (command == UiCommand::CALIB_SET_VOLUME || command == UiCommand::CALIB_SAVE_ANYWAY ||
+        command == UiCommand::CALIB_REDOMEASURE) {
+        if (!valveCalMenu) return EngineResponse::ERROR_INVALID_STATE;
+        const auto& w = valveCalMenu->getWizardState();
+        if (w.isTestRunning || w.step != CalibStep::INPUT_VOLUME || measuredValve != int(w.valve)+1 ||
+            (command == UiCommand::CALIB_SAVE_ANYWAY && !w.sanityWarn) ||
+            (command == UiCommand::CALIB_SET_VOLUME && w.sanityWarn)) {
+            logger.log("CALIB: отказ, неверный клапан или шаг замера");
+            return EngineResponse::ERROR_INVALID_STATE;
+        }
+    }
+
     // === Этап 2.2: решения оператора на sanity-предупреждении ===
     if (command == UiCommand::CALIB_SAVE_ANYWAY) {
         if (valveCalMenu) {
@@ -769,6 +783,10 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
     if (command == UiCommand::CALIB_SET_VOLUME) {
         if (valveCalMenu) {
             valveCalMenu->setVolumeFromWeb((float)param);
+            if (valveCalMenu->getWizardState().invalidMeasure) {
+                logger.log("CALIB: неверный объём или производительность вне пределов");
+                return EngineResponse::ERROR_INVALID_STATE;
+            }
             Serial.printf("[WebCmd] Calib SET_VOLUME: %d ml\n", param);
             logger.log("[WebCmd] Calib SET_VOLUME: " + String(param) + " ml");
         }
@@ -955,6 +973,12 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param) {
             return EngineResponse::ERROR_INVALID_STATE;
         }
         currentStatus.sensorErrorMsg = ""; // Сброс: датчики в норме
+        const auto& startCfg = configManager->getConfig();
+        if (startCfg.headsTypeKSS && !startCfg.useHeadValve && !startCfg.bodyValveNC) {
+            currentStatus.sensorErrorMsg = "KSS: HEADS or NC";
+            logger.log("RECT: КСС требует клапан голов или НЗ тела");
+            return EngineResponse::ERROR_INVALID_STATE;
+        }
         if (!startProcess(PROCESS_RECT)) return EngineResponse::ERROR_BUSY;
         return EngineResponse::SHOW_WATER_TEST;
     }
@@ -1932,6 +1956,10 @@ void ProcessEngine::handleTelo() {
     SystemConfig& cfg = configManager->getConfig();
     const SensorData& data = sensorAdapter->getData();
 
+    // Согласуем тип канала перед первой командой изменённого метода.
+    if (outputManager->bodyIsNC() != cfg.bodyValveNC)
+        outputManager->setBodyValveType(cfg.bodyValveNC);
+
     // 1. Инициализация при входе в ТЕЛО (первичный вход или возврат из NASEBYA).
     // Сессия 16: условие упрощено до (previousStage != TELO) — прежний член
     // «rtsarM < 0.1f» при отложенном захвате был бы истинен ВСЁ время ожидания
@@ -2435,6 +2463,11 @@ void ProcessEngine::changeStage(Stage newStage) {
     returnBlocked = false;
     previousStage = currentStage;
     currentStage = newStage;
+    // Ограничение КСС действует только до первого входа в тело.
+    if (newStage == Stage::TELO) {
+        SettingsLock ram(configMutex);
+        if (ram) configManager->getConfig().rectBodyStarted = true;
+    }
     // Снимок делаем при переходе, до следующего прохода обработчика.
     if (newStage == Stage::BAKSTOP) activeBakstopSec = configManager->getConfig().bakstopDelaySec;
     if (newStage == Stage::TELO && !teloRefCaptured)

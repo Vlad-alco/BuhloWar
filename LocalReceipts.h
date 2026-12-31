@@ -4,8 +4,9 @@
 // Таблицей управляет один WebServer. Движок меняет лишь атомарный результат.
 // Храним до 40 запросов, последний слот доступен только для СТОП.
 static CommandReceipt receipts[40];
-static bool submitLocal(UiCommand command, int param, const String& id) {
+static bool submitLocal(UiCommand command, int param, const String& id, int measuredValve = 0) {
     CommandMessage msg(command, param);
+    msg.measuredValve = measuredValve;
     if (!id.length()) return enqueueCommand(msg); // прежние клиенты
     if (id.length() > 32) return false;
     for (unsigned i = 0; i < id.length(); ++i) {

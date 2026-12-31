@@ -336,12 +336,23 @@ async function probe(file, landscape) {
         // Исполняем функции обеих страниц, включая защиту от устаревшего окна.
         assert.doesNotMatch(html, /TEST_HEAD|TEST_BODY|STOP_TEST|calcvalve|testAwaitingInput/);
         assert.equal((html.match(/<button disabled data-valve-wizard/g)||[]).length,3);
+        // Пустой ввод не отправляется. Старые мл/мин не подставляются в поле мл.
+        assert.ok(!/calibWizard\.volume\s*=\s*\(cfg\.valve/.test(html));
+        const volumes = [];
+        const form = vm.createContext({calibWizard:{volume:0},alert(){},
+            _calibSend(cmd, data){volumes.push([cmd, data.volume]);}});
+        vm.runInContext(source(html,'submitCalibVolume'),form);
+        await form.submitCalibVolume();
+        assert.equal(volumes.length,0);
+        form.calibWizard.volume=31;
+        await form.submitCalibVolume();
+        assert.deepEqual(volumes,[['CALIB_SET_VOLUME',31]]);
         const buttons = [{},{},{}], panel = {style:{}};
         let sent = 0;
         const wizardCtx = vm.createContext({
             currentData:{}, calibWizard:{step:0}, _getValveNum:()=>1,
             document:{querySelectorAll:()=>buttons,getElementById:id=>id==='calib-wizard-panel'?panel:null},
-            fetch:()=>{sent++;}
+            fetch:async()=>{sent++;return {ok:true};}
         });
         for (const fn of ['valveWizardAllowed','updateValveButtons','_calibSend'])
             vm.runInContext(source(html,fn),wizardCtx);
@@ -492,6 +503,23 @@ async function probe(file, landscape) {
             ctx.saveSettings();
             assert.equal(JSON.parse(payload).cloudApiKey, 'test-only');
         }
+        // При явном отказе восстанавливаем поле и показываем причину без сообщения об успехе.
+        const refused = [];
+        ctx.alert = text => refused.push(text);
+        ctx.showSaveToast = () => refused.push('OK');
+        ctx.syncData = noop;
+        ctx.fetch = async () => ({ok:false,status:409,text:async ()=>'NAGREV blocked'});
+        ctx.pendingCfg = {heaterType:1};
+        ctx.saveSettings();
+        await new Promise(setImmediate);
+        assert.deepEqual({...ctx.pendingCfg},{});
+        assert.equal(refused.length,1);
+        assert.match(refused[0],/NAGREV blocked/);
+        ctx.currentData.cfg.speedHeadCorr=101;
+        await ctx.autoSaveSetting('speedHeadCorr',101,100);
+        assert.equal(ctx.currentData.cfg.speedHeadCorr,100);
+        assert.match(refused[1],/NAGREV blocked/);
+        ctx.pendingCfg = {mixerEnabled:0};
         // Ошибка сохраняет форму. Запоздалый успех не должен стереть новую температуру.
         let resolve;
         ctx.alert = ctx.showSaveToast = ctx.syncData = noop;

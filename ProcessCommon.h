@@ -177,6 +177,7 @@ struct SystemStatus {
         int totalSec = 0;        // Общее время теста
         float volume = 0.0f;     // Введённый объём (мл)
         float capacity = 0.0f;   // Рассчитанный capacity (мл/мин)
+        bool invalidMeasure = false;
         bool sanityWarn = false; // Этап 2.2: замер не прошёл sanity, ждём решения оператора
     } calibWizard;
     // ==============================================
@@ -326,6 +327,7 @@ struct CommandMessage {
     uint32_t generation = 0;
     UiCommand command;
     int param = 0;
+    int measuredValve = 0; // Номер клапана передаём вместе с объёмом до исполнения.
     
     CommandMessage() : command(UiCommand::NONE), param(0) {}
     CommandMessage(UiCommand cmd, int p) : command(cmd), param(p) {}

@@ -4,6 +4,7 @@
 #include <LiquidCrystal_I2C.h>
 #include "config.h"
 #include "preferences.h"
+#include "SDLogger.h"
 #include "common.h"
 
 class ConfigManager;
@@ -60,11 +61,15 @@ private:
     }
   }
   
-  void setCurrentValue(int itemIndex, int value) {
+  bool setCurrentValue(int itemIndex, int value) {
     // А16. Меню и веб меняют общие поля по очереди.
     SettingsLock ram(configMutex);
-    if (!ram) return;
+    if (!ram) return false;
     SystemConfig& cfg = config->getConfig();
+    // Те же ограничения для клавиш, что и для веба.
+    if (cfg.processRunning && value != getCurrentValue(itemIndex)) {
+      if (itemIndex == 3 || itemIndex == 5) return false;
+    }
     switch(itemIndex) {
       case 0: cfg.razgonTemp = SettingRanges::razgon.bounded(value); break;
       case 1: cfg.bakStopTemp = SettingRanges::bakStop.bounded(value); break;
@@ -77,6 +82,7 @@ private:
       case 7: cfg.mixerOnTime = SettingRanges::mixerOn.bounded(value); break;
       case 8: cfg.mixerOffTime = SettingRanges::mixerOff.bounded(value); break;
     }
+    return true;
   }
   
 public:
@@ -188,7 +194,13 @@ public:
   
   void handleSetButton() {
     if (editing) {
-      setCurrentValue(selectedItem, tempEditValue);
+      if (!setCurrentValue(selectedItem, tempEditValue)) {
+        // Сообщаем об отказе уже после освобождения настроек.
+        lcd->clear();
+        lcd->print("Change blocked");
+        logger.log(String("[LCD] Правка отклонена: DIST ") + String(selectedItem));
+        return;
+      }
       configChanged = true;
       editing = false;
     } else {

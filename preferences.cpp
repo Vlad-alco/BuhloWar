@@ -699,13 +699,23 @@ bool ConfigManager::getConfigCopy(SystemConfig& out) {
 
 // Разбор запроса завершён до входа. Применяем только его поля к последним данным.
 // Во время записи на носитель configMutex свободен для движка и меню.
-bool ConfigManager::saveChanges(const SettingsUpdate& changes) {
+bool ConfigManager::saveChanges(const SettingsUpdate& changes, String* reason) {
+  if (changes.error.length()) {
+    if (reason) *reason = changes.error;
+    return false;
+  }
   SettingsLock storage(eepromMutex, pdMS_TO_TICKS(50));
   if (!storage) return false;
   SystemConfig snapshot;
   {
     SettingsLock ram(configMutex, pdMS_TO_TICKS(50));
     if (!ram) return false;
+    // Пуск и запись не могут вклиниться между этой проверкой и применением.
+    const String blocked = changes.blocked(currentConfig);
+    if (blocked.length()) {
+      if (reason) *reason = blocked;
+      return false;
+    }
     changes.apply(currentConfig, *this);
     snapshot = currentConfig;
   }
@@ -720,6 +730,10 @@ bool ConfigManager::startProcess(ProcessType process) {
   {
     SettingsLock ram(configMutex, 0);
     if (!ram || currentConfig.processRunning) return false;
+    // №9 FreeBuff. Повторяем проверку под той же блокировкой, что регистрация пуска.
+    if (process == PROCESS_RECT && currentConfig.headsTypeKSS &&
+        !currentConfig.useHeadValve && !currentConfig.bodyValveNC) return false;
+    currentConfig.rectBodyStarted = false;
     currentConfig.activeProcess = process;
     currentConfig.processRunning = true;
     currentConfig.processStartTime = started;

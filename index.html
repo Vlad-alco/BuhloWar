@@ -903,12 +903,14 @@
                 <div class="flex items-center justify-center gap-4 mb-4">
                     <button onclick="adjCalibVolume(-1)" class="bg-gray-700 hover:bg-gray-600 w-12 h-12 rounded-lg text-xl font-bold">-</button>
                     <div class="text-center">
-                        <span id="calib-volume" class="text-3xl font-bold text-white">0</span>
+                        <span id="calib-volume" class="text-3xl font-bold text-white">--</span>
                         <span class="text-gray-400 ml-1">мл</span>
                     </div>
                     <button onclick="adjCalibVolume(1)" class="bg-gray-700 hover:bg-gray-600 w-12 h-12 rounded-lg text-xl font-bold">+</button>
                 </div>
-                <p class="text-gray-500 text-xs text-center mb-4">capacity = объём × 2 (мл/мин)</p>
+                <p class="text-gray-500 text-xs text-center mb-4">Укажите объём в мл. Производительность рассчитает контроллер.</p>
+                <div id="calib-input-error" role="alert"></div>
+                <button onclick="sendCalibRedo()" class="dialog-btn">Повторить замер</button>
                 <button onclick="submitCalibVolume()" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-lg font-bold">РАССЧИТАТЬ И СОХРАНИТЬ</button>
             </div>
             
@@ -2242,6 +2244,7 @@
         function adjCfg(key, delta) {
             if(!currentData.cfg) return;
             if (typeof currentData.cfg[key] === 'boolean') return;
+            const previous = currentData.cfg[key];
             // Автосохранение отправляет одно поле и не попадает в черновик.
             const isAutoSave = (key === 'speedHeadCorr' || key === 'speedBodyCorr' || key === 'minOpenTime' || key === 'headsManualMl');
             const cfg = isAutoSave ? currentData.cfg : getEditCfg();
@@ -2295,31 +2298,24 @@
 
             // Автосохранение при изменении коррекции скорости, minOpenTime или объёма голов
             if (isAutoSave) {
-                autoSaveSetting(key, cfg[key]);
+                autoSaveSetting(key, cfg[key], previous);
             }
         }
         
-        function autoSaveSetting(key, value) {
-            const data = {};
-            data[key] = value;
-            
-            // Определяем URL для сохранения
-            let saveUrl = '/api/settings';
-            if (cloudMode && cloudApiUrl) {
-                saveUrl = cloudApiUrl + '?settings=1';
-            }
-            
-            fetch(saveUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(data)
-            }).then(r => r.text())
-              .then(resp => { 
-                  console.log('[AutoSave] ' + key + ' = ' + value + ': ' + resp);
-              })
-              .catch(e => console.error('[AutoSave] Failed:', e));
+        function autoSaveSetting(key, value, previous) {
+            const url = cloudMode && cloudApiUrl ? cloudApiUrl + '?settings=1' : '/api/settings';
+            return fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({[key]:value})}).then(async response => {
+                if (!response.ok) throw new Error(await response.text() || 'HTTP ' + response.status);
+            }).catch(error => {
+                // Поздний отказ не отменяет следующую правку.
+                if (currentData.cfg?.[key] === value) currentData.cfg[key] = previous;
+                updateConfigDisplay();
+                alert('Настройка не сохранена. ' + error.message);
+                syncData();
+            });
         }
-        
+
         function toggleCfg(key) {
             if(!currentData.cfg) return;
             const draft = getEditCfg();
@@ -2339,8 +2335,18 @@
             fetch(url, {
                 method: 'POST', headers: {'Content-Type':'application/json'},
                 body: JSON.stringify(payload)
-            }).then(response => {
-                if (!response.ok) throw new Error('HTTP ' + response.status);
+            }).then(async response => {
+                if (!response.ok) {
+                    const reason = response.text ? await response.text() : 'HTTP ' + response.status;
+                    // При отказе контроллера восстанавливаем только отклонённые поля.
+                    if ((response.status === 400 || response.status === 409) && pendingCfg) {
+                        for (const k of Object.keys(payload))
+                            if (pendingCfg[k] === payload[k]) delete pendingCfg[k];
+                        updateConfigDisplay();
+                        syncData();
+                    }
+                    throw new Error(reason);
+                }
                 return response.text();
             }).then(() => {
                 // Не стираем новые правки, сделанные в ожидании ответа.
@@ -2352,7 +2358,7 @@
                 }
                 alert("Настройки сохранены!");
                 syncData();
-            }).catch(() => alert("Ошибка сохранения. Правки сохранены в форме."))
+            }).catch(e => alert('Настройки не сохранены. ' + e.message))
               .finally(() => { if (savingCfg === payload) savingCfg = {}; });
         }
 
@@ -2361,6 +2367,12 @@
             const idle = data.running === false && data.process === 0 &&
                 (data.stage === 'IDLE' || data.stage === 'ENDED');
             const busy = [1,2,7].includes(data.webCalibStatus) || data.sensorSearch === true;
+            // Список остаётся доступен, применение разрешено только в покое.
+            currentData.profileIdle = idle;
+            for (const btn of document.querySelectorAll('#profile-list button')) {
+                btn.disabled = !idle;
+                btn.title = idle ? '' : 'Загрузка после завершения процесса';
+            }
             currentData.canIdentify = !cloudMode && idle && !busy;
             const allowed = currentData.canIdentify && !currentData.startPending;
             for (const button of document.querySelectorAll('[data-sensor-search]')) {
@@ -2447,7 +2459,7 @@
                                 const btn = document.createElement('button');
                                 btn.className = 'w-full bg-gray-700 hover:bg-gray-600 text-white py-2 px-3 rounded-lg text-sm text-left';
                                 btn.textContent = p.name;
-                                btn.onclick = () => loadProfile(p.file, p.name);
+                                btn.disabled = !currentData.profileIdle; btn.title = btn.disabled ? 'Загрузка после завершения процесса' : ''; btn.onclick = () => loadProfile(p.file, p.name);
                                 listEl.appendChild(btn);
                             });
                         }
@@ -2466,6 +2478,7 @@
         }
 
         async function loadProfile(fileKey, name) {
+            if (!currentData.profileIdle) { alert('Загрузка профиля доступна после завершения процесса'); return; }
             if (!confirm('Загрузить профиль "' + name + '"?\nТекущие настройки будут заменены.')) return;
             
             try {
@@ -2478,7 +2491,7 @@
                     closeLoadProfilePanel();
                     alert('Профиль "' + name + '" загружен');
                     syncData();
-                } else { alert('Ошибка загрузки профиля'); }
+                } else { alert('Профиль не загружен. ' + await resp.text()); syncData(); }
             } catch(e) { alert('Ошибка: ' + e); }
         }
         
@@ -2521,7 +2534,10 @@
         
         function _calibSend(cmd, extra) {
             if (!valveWizardAllowed()) return;
-            return fetch('/api/command', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({cmd, valve: _getValveNum()}, extra||{})) });
+            return fetch('/api/command', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({cmd, valve: _getValveNum()}, extra||{})) }).then(async response => {
+                if (!response.ok) alert('Команда не принята. ' + await response.text());
+                return response;
+            });
         }
         
         function _showProgress(containerId, barId, timeId, elapsed, total) {
@@ -2601,6 +2617,7 @@
         }
         
         async function submitCalibVolume() {
+            if (!(calibWizard.volume > 0)) { alert('Введите измеренный объём в мл'); return; }
             // Отправляем измеренный объём в ESP для расчёта capacity
             // ESP вызовет backCalculateCapacity() и сохранит реальный capacity в EEPROM
             try {
@@ -2680,14 +2697,15 @@
                 }
                 calibWizard.step = cw.step;
                 calibWizard.valve = { 1:'heads', 2:'body_nc', 3:'body_no' }[cw.valve] || '';
+                // Новый замер начинается с пустого поля, без подстановки мл/мин.
                 if (cw.step === 4 && calibWizard._lastInputStep !== 4) {
                     calibWizard._lastInputStep = 4;
-                    const cfg = currentData.cfg || {};
-                    if (calibWizard.valve === 'heads') calibWizard.volume = (cfg.valve_head_capacity || 0);
-                    else if (calibWizard.valve === 'body_nc') calibWizard.volume = (cfg.valve_body_capacity || 0);
-                    else calibWizard.volume = (cfg.valve0_body_capacity || 0);
-                    const volEl = document.getElementById('calib-volume'); if (volEl) volEl.textContent = Math.round(calibWizard.volume);
+                    calibWizard.volume = 0;
+                    const el = document.getElementById('calib-volume');
+                    if (el) el.textContent = '--';
                 }
+                const error = document.getElementById('calib-input-error');
+                if (error) error.textContent = cw.invalidMeasure ? 'Запись отклонена. Проверьте объём или повторите замер. Допустимо до 1000 мл/мин.' : '';
                 if (cw.step !== 4) { calibWizard._lastInputStep = 0; }
             }
         }

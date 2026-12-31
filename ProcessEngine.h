@@ -33,7 +33,7 @@ public:
     // Сетевое ядро выгружает события датчиков без ожидания SD в цикле управления.
     void flushSensorEvent();
     void executeQueued(const CommandMessage& msg);
-    EngineResponse handleCommand(UiCommand command, int param = 0);  // param для команд калибровки
+    EngineResponse handleCommand(UiCommand command, int param = 0, int measuredValve = 0);  // param для команд калибровки
     const SystemStatus& getStatus() const;
     // === Этап 4 (C2): потокобезопасное чтение статуса из другого ядра ===
     // Web-задача (ядро 0) обязана читать статус ТОЛЬКО через этот метод:

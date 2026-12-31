@@ -165,6 +165,8 @@ corrected = "1/3/2/4/920/430|1/3/2/4/920/430"
 CASES = [
     *[("A04", t, ONCE, "1", None) for t in ("reserve", "receipt", "order")],
     *[("A28", t, BOTH, "1", None) for t in ("restart", "repeat", "cancelTwice")],
+    *[("A17", f"live.{n}", ONCE, "1", None) for n in range(11)],
+    ("A17", "kssLock", RECT, "1", None),
     ("A28", "legacyValve", ONCE, "1", None),
     ("A28", "wizardGuard", BOTH, "1", None),
     ("A28", "outletCycle", BOTH, "1", None),
@@ -207,6 +209,8 @@ CASES = [
       for mode in ("early", "skip", "force", "wait", "high", "finish", "stop", "alarm")],
     *[("A17", f"endTime.{delay}.{cool}", ("DIST",), "1", None)
       for delay in (0,5,30) for cool in (60,300,600)],
+    *[("A17", f"capInput.{valve}.{ml}", RECT, "1", None)
+      for valve in (1,2,3) for ml in (0,1,4,9,10,30,499,500,501)],
     *[("A17", f"calTime.{item}.{valve}.{sec}", RECT, "1", None)
       for item, periods in enumerate(((5,10,30),(5,15,60),(30,60,120)))
       for valve in (1,2,3) for sec in periods],
@@ -557,7 +561,8 @@ def range_checks(tmp, exe):
         first, second = map(json.loads, raw.splitlines())
         values = []
         for code, cfg, corr in (first, second):
-            if mode in {"settings", "profile", "active"} and code != 200:
+            expected_code = 409 if mode == "active" else 400 if isinstance(payload,dict) and key == "power" and "power" in payload and not isinstance(payload["power"],int) else 200
+            if mode in {"settings", "profile", "active"} and code != expected_code:
                 raise ValueError(f"{mode} {payload} вернул {code}, проверить обработку отказа")
             engineering = ("shporaCorr","shporaStabMs","speedGolovyBase","speedTeloBase","distHeadsSpeed","minBodySpeed","headsShareStd","headsShareKssSpit","headsShareKssStd","headsShareKssAkatelo","pressureCoeff","goal","coolingDurationSec","bakstopDelaySec","calibDrySec","calibCapacitySec","calibFlushSec","teloRefDelayMin")
             if key in engineering:
@@ -567,6 +572,29 @@ def range_checks(tmp, exe):
             else:
                 values.append(cfg[key])
         return values
+
+    # Отказы проверяются вместе с содержимым памяти, ответом и журналом в rangeProbe.
+    invalid = ['{"power":'+v+'}' for v in ('null','"4200"','true','4200.9','4200abc','2147483648',
+               '-2147483649','NaN','Inf','01','+1','1e','[]','{}')]
+    invalid += ['{"histeresis":'+v+'}' for v in ('null','"0.48"','0.48abc','1e100','1e-100','false')]
+    invalid += ['{"fullPwr":'+v+'}' for v in ('2','null','"true"','-1','1.2')]
+    invalid += ['{"power":4200,"power":4500}',r'{"power":4200,"po\u0077er":1}',
+                '{"power":4200,"histeresis":null}', '[{"power":4200}]','{"power":4200',
+                '{"power":4200,}', '{"power":4200}x','{"other":[1,]}','{"other":{"x":1,"x":2}}',
+                '{"cloudApiKey":"private-demo","power":false}', 'null', '']
+    for mode in ("jsonSettings","jsonProfile"):
+        for i, body in enumerate(invalid):
+            row = execute([str(exe),"range."+mode,body],tmp)
+            yield "A17", f"{mode}.bad.{i}", row.split("/")[:2], ["400","3500"], None
+        for i, (body, power) in enumerate([('{}',3500),('{"unknown":5}',3500),
+                ('{"other":{"power":4200}}',3500),('{"power":4200}',4200),
+                (' { "power" : 4200 , "histeresis" : 0.48 } ',4200),
+                (r'{"po\u0077er":4000,"other":[{},null,"a,b"]}',4000)]):
+            row = execute([str(exe),"range."+mode,body],tmp)
+            yield "A17", f"{mode}.ok.{i}", row.split("/")[:2], ["200",str(power)], None
+        for v in ("0","1","false","true"):
+            row = execute([str(exe),"range."+mode,'{"fullPwr":'+v+'}'],tmp)
+            yield "A17", f"{mode}.bool.{v}", row, "200/3500/"+str(int(v in ("true","1"))), None
 
     # Ориентиры для сравнения по №14. Спорные границы уточняются в А17.
     def pair(mode, payload):
@@ -639,9 +667,9 @@ def range_checks(tmp, exe):
                 known = None if protected or v == target else [v, v]
                 yield "A17", f"{mode}.{key}.{v}", read(mode, {key: v}, key), [target] * 2, known
         for label, payload, target, known in [
-            # До общего отказа А17 старый разбор превращает неверный тип в ноль, затем действует минимум.
+            # А17. Ошибочный ввод отклоняется целиком до записи.
             ("missing", {}, 3500, None),
-            ("null", {"power": None}, 3500, 100), ("text", {"power": "ошибка"}, 3500, 100),
+            ("null", {"power": None}, 3500, None), ("text", {"power": "ошибка"}, 3500, None),
             ("zero", {"power": 0}, 100, None), ("exact", {"power": 4251}, 4251, None)
         ]:
             yield ("A17", f"{mode}.power.{label}", read(mode, payload, "power"),
@@ -714,6 +742,14 @@ def range_checks(tmp, exe):
         for value in (None, 1, 321, 2999):
             body = {} if value is None else {"headsManualMl":value}
             yield "A17", f"{mode}.manual.{value}", read(mode,body,"headsManualMl"), [value or 0]*2, None
+    for i, key in enumerate(("valve_head_capacity","valve_body_capacity","valve0_body_capacity")):
+        for mode in ("settings","profile"):
+            for value in (None,-1,0,1,5,100,321,499,500,501,995,999,1000,1001):
+                payload = {} if value is None else {key:value}
+                target = 100 if value is None else min(1000,max(0,value))
+                yield "A17", f"{mode}.{key}.{value}", read(mode,payload,key), [target]*2, None
+        for start, target in ((0,0),(-1,0),(100,105),(-100,95),(995,1000),(999,1000),(1000,1000),(-1000,995)):
+            yield "A17", f"capMenu.{i}.{start}", read("capMenu"+str(i),start,key), [target]*2, None
     for case, expected in enumerate((500,600,321,1000,1500,1500)):
         yield "A17", f"headsGoal.{case}", read("headsGoal",case,"goal"), [expected]*2, None
     for key, lo, hi, initial, unit in [('coolingDurationSec', 60.0, 600.0, 300.0, 1), ('bakstopDelaySec', 0.0, 30.0, 5.0, 1), ('calibDrySec', 5.0, 30.0, 10.0, 1), ('calibCapacitySec', 30.0, 120.0, 60.0, 1), ('calibFlushSec', 5.0, 60.0, 15.0, 1), ('teloRefDelayMin', 0.0, 60.0, 5.0, 1)]:
@@ -732,7 +768,7 @@ def range_checks(tmp, exe):
             for mode in ("settings", "profile"):
                 expected = initial if mode == "profile" else target
                 yield "A17", f"{mode}.{key}.{v}", read(mode, payload, key), [expected]*2, None
-    yield "A17", "profile.water", read("active", {"power": 4200}, "power"), [3500] * 2, [4200] * 2
+    yield "A17", "profile.water", read("active", {"power": 4200}, "power"), [3500] * 2, None
     yield "A17", "work.blank", read("blankOn", {}, "mixerOnTime"), [30, 30], None
     yield "A17", "pause.blank", read("blankPause", {}, "mixerOffTime"), [300, 300], None
     yield "A17", "lcd.mixer", read("mixer", {}, "mixerOffTime"), [295] * 2, None

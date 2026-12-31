@@ -58,7 +58,8 @@ struct FakeServer {
     bool hasArg(const String&) { return true; }
     String body = R"({"cmd":"STOP"})";
     String arg(const String&) { return body; }
-    void send(int status, String, String) { code = status; }
+    String response;
+    void send(int status, String, String text) { code = status; response = text; }
 } http;
 bool full = false;
 int attempts = 0;
@@ -859,7 +860,7 @@ static void overlapProbe(const string& scenario, const char* arg) {
         local();
         start(false);
         profileRequest(&http, R"({"mixerEnabled":false,"processRunning":false,"activeProcess":0})");
-        assert(http.code == 200 && !cfg.mixerEnabled && cfg.razgonTemp == 79);
+        assert(http.code == 409 && cfg.mixerEnabled && cfg.razgonTemp == 79);
     } else throw std::invalid_argument(scenario);
     auto matches = [&]() {
         return cfg.processRunning == engine.processRunning &&
@@ -868,7 +869,7 @@ static void overlapProbe(const string& scenario, const char* arg) {
     };
     std::cout << engine.processRunning << "/" << cfg.processRunning << "/" << matches();
     reload();
-    if (scenario == "profile") assert(!cfg.mixerEnabled && cfg.razgonTemp == 79);
+    if (scenario == "profile") assert(cfg.mixerEnabled && cfg.razgonTemp == 79);
     std::cout << "/" << matches();
     if (scenario == "restart") {
         assert(engine.activeProcess == PROCESS_RECT);
@@ -900,7 +901,25 @@ static void rangeProbe(const string& mode, const char* payload) {
     }
     configManager.saveConfig();
     configManager.writeInt(ADDR_ACTIVE_TEST, 123);
-    if (mode == "settings") {
+    if (mode == "jsonSettings" || mode == "jsonProfile") {
+        const auto old = EEPROM.persisted;
+        const auto buffer = EEPROM.bytes;
+        const auto json = menuJson();
+        const auto oldCorr = cfg.shporaCorr;
+        logger.messages.clear();
+        if (mode == "jsonSettings") {
+            http.body = payload;
+            settingsRequest(&http, [](){});
+        } else profileRequest(&http, payload);
+        if (http.code != 200) {
+            assert(http.code == 400 && http.response.length());
+            assert(logger.count(mode == "jsonProfile" ? "[Profile] Отказ" : "[Settings] Отказ") == 1);
+            assert(!logger.count("private-demo") && http.response.indexOf("private-demo") == -1);
+            assert(EEPROM.persisted == old && EEPROM.bytes == buffer && menuJson() == json && cfg.shporaCorr == oldCorr);
+        }
+        std::cout << http.code << "/" << cfg.power << "/" << cfg.fullPwr;
+        return;
+    } else if (mode == "settings") {
         http.body = payload;
         settingsRequest(&http, [](){});
     } else if (mode == "profile" || mode == "active") {
@@ -910,6 +929,14 @@ static void rangeProbe(const string& mode, const char* payload) {
             assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
         }
         profileRequest(&http, payload);
+    } else if (mode.rfind("capMenu",0) == 0) {
+        const int index = std::stoi(mode.substr(7));
+        const int start = std::stoi(payload);
+        int* caps[] = {&cfg.valve_head_capacity, &cfg.valve_body_capacity, &cfg.valve0_body_capacity};
+        *caps[index] = std::abs(start);
+        configManager.saveConfig();
+        RectSetupMenu rect(&lcd,&configManager);
+        editItem(rect,10+index,start <= 0 ? -1 : 1,false);
     } else if (mode == "headsGoal") {
         const int n = std::stoi(payload);
         cfg.asVolume = 5000;
@@ -1296,6 +1323,76 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    // Настройки и профиль при работе, на паузе, после СТОП и после завершения.
+    if (test.rfind("live.",0) == 0) {
+        const int n = std::stoi(test.substr(5));
+        const Stage stages[] = {Stage::IDLE,Stage::WATER_TEST,Stage::RAZGON,Stage::OTBOR,
+            Stage::WATER_TEST,Stage::GOLOVY,Stage::TELO,Stage::NASEBYA,Stage::TELO,
+            Stage::FINISHING_WORK,Stage::FINISHING_WORK};
+        const bool rectMode = n>=4 && n!=9;
+        cfg.power = 3500;
+        cfg.heaterType = 0;
+        cfg.useHeadValve = cfg.calibration = true;
+        cfg.valveuse = cfg.headsTypeKSS = false;
+        configManager.saveConfig();
+        if (n) {
+            assert(cmd(rectMode ? Cmd::START_RECT : Cmd::START_DIST) == EngineResponse::SHOW_WATER_TEST);
+            if (n>=9) cmd(Cmd::STOP_PROCESS);
+            else engine.changeStage(stages[n]);
+            engine.processPaused = n==8;
+        }
+        const auto old = EEPROM.persisted;
+        const auto pins = pinWrites;
+        const auto before = menuJson();
+        const String patch = R"({"power":4200,"heaterType":1,"cycleLim":1,"bodyValveNC":false,"histeresis":0.48,"delta":0.12})";
+        profileRequest(&http,patch);
+        assert(http.code == (n ? 409 : 200));
+        if (n) {
+            assert(logger.count("[Profile] Отказ")==1 && EEPROM.persisted==old && before==menuJson());
+            for (String body : {patch, String(R"({"power":4200,"headsTypeKSS":true})"),
+                String(R"({"power":4200,"useHeadValve":false})"),String(R"({"power":4200,"valveuse":true})"),
+                String(R"({"power":4200,"calibration":0})")}) {
+                http.body = body;
+                settingsRequest(&http,[](){});
+                assert(http.code==409 && before==menuJson() && EEPROM.persisted==old && pins==pinWrites);
+            }
+            assert(logger.count("[Settings] Отказ")==5);
+            http.body = R"({"heaterType":0,"headsTypeKSS":false,"useHeadValve":1,"valveuse":0,"calibration":true,"power":4100})";
+            settingsRequest(&http,[](){});
+            assert(http.code==200 && cfg.power==4100 && engine.currentStage==stages[n]);
+            if (n>=9) {
+                clockms=engine.stageStartTime+300000;
+                engine.handleFinishingWork();
+                assert(!cfg.processRunning && cfg.power==4100 && cfg.heaterType==0);
+                profileRequest(&http,patch);
+                assert(http.code==200 && cfg.power==4200);
+            }
+        } else {
+            assert(cfg.power==4200 && cfg.heaterType==1);
+            http.body = patch;
+            settingsRequest(&http,[](){});
+            assert(http.code==200);
+            SettingsUpdate pending(patch,true);
+            assert(cmd(Cmd::START_DIST)==EngineResponse::SHOW_WATER_TEST);
+            String why;
+            assert(!configManager.saveChanges(pending,&why) && why.length());
+        }
+        out << 1; return 0;
+    }
+    if (test=="kssLock") {
+        cfg.headsTypeKSS = true;
+        cfg.useHeadValve = cfg.bodyValveNC = false;
+        assert(cmd(Cmd::START_RECT)==EngineResponse::ERROR_INVALID_STATE && !powered());
+        cfg.bodyValveNC = true;
+        assert(cmd(Cmd::START_RECT)==EngineResponse::SHOW_WATER_TEST);
+        http.body = R"({"bodyValveNC":false,"power":3200})";
+        settingsRequest(&http,[](){});
+        assert(http.code==409 && cfg.bodyValveNC && cfg.power==1000);
+        engine.changeStage(Stage::TELO);
+        settingsRequest(&http,[](){});
+        assert(http.code==200 && !cfg.bodyValveNC && cfg.power==3200);
+        out << 1; return 0;
+    }
     if (test.rfind("restartBind.", 0) == 0) {
         // Проверяем все четыре роли после загрузки только записанных данных.
         const int slot = test.back() - '0';
@@ -2200,26 +2297,30 @@ int main(int argc, char** argv) {
         if (test.find(".switch.") != string::npos) {
             const bool valve = test.find(".valve.") != string::npos;
             const bool keep = mode == "keep";
-            const bool nextShpora = keep ? shpora : !shpora;
+            const bool nextShpora = keep || mode == "profile" ? shpora : !shpora;
             if (mode == "lcd") {
                 RectSetupMenu rectMenu(&lcd, &configManager);
                 editItem(rectMenu, valve ? 7 : 2, valve ? 1 : shpora ? 2 : -2, false);
             } else if (!keep) {
                 const String payload = valve ? R"({"bodyValveNC":false})" :
                     shpora ? R"({"cycleLim":3})" : R"({"cycleLim":1})";
-                if (mode == "profile") profileRequest(&http, payload);
+                if (mode == "profile") {
+                    profileRequest(&http, payload);
+                    assert(http.code == 409 && cfg.bodyValveNC && cfg.cycleLim == (shpora ? 1 : 3));
+                }
                 else {
                     http.body = payload;
                     settingsRequest(&http, [](){});
                 }
-                assert(http.code == 200);
+                if (mode != "profile") assert(http.code == 200);
             }
             engine.update();
             assert(engine.currentStage == Stage::TELO && cfg.histeresis == .24f && cfg.delta == .06f);
             assert(state.bodyMethodName == (nextShpora ? "Шпора" : "Стандарт"));
+            assert(outputs.bodyIsNC() == cfg.bodyValveNC && taking());
             data.tsar.value = ref + .40f;
             engine.update();
-            assert(engine.currentStage == (nextShpora || valve ? Stage::FINISHING_WORK : Stage::NASEBYA));
+            assert(engine.currentStage == (nextShpora || (valve && mode != "profile") ? Stage::FINISHING_WORK : Stage::NASEBYA));
             out << 1; return 0;
         }
         // К моменту восстановления минимальный интервал между снижениями истёк.
@@ -3952,6 +4053,60 @@ int main(int argc, char** argv) {
         ++clockms;
         engine.handleFinishingWork();
         assert(!engine.processRunning && !outputs.isWaterValveOpen());
+        out << 1; return 0;
+    }
+    // Ввод с корпуса. Ноль и превышение диапазона сохраняют прежнюю калибровку.
+    if (test.rfind("capInput.",0) == 0) {
+        int valve, ml;
+        assert(sscanf(test.c_str(),"capInput.%d.%d",&valve,&ml)==2);
+        engine.changeStage(Stage::VALVE_CAL);
+        auto& menu = *engine.valveCalMenu;
+        auto& w = menu.getWizardState();
+        int* caps[] = {&cfg.valve_head_capacity,&cfg.valve_body_capacity,&cfg.valve0_body_capacity};
+        for (int i=0;i<3;i++) *caps[i] = 123+i;
+        cfg.calibCapacitySec = 60;
+        configManager.saveConfig();
+        const auto old = EEPROM.persisted;
+        menu.startWizard(CalibValve(valve-1));
+        for (int step=0; step<3; ++step) {
+            menu.handleSetButton();
+            assert(w.isTestRunning);
+            clockms = w.testStartTime + w.testDurationSec*1000;
+            menu.update();
+        }
+        assert(w.step == CalibStep::INPUT_VOLUME && !w.enteredVolume && !w.sanityWarn);
+        assert(engine.handleCommand(Cmd::CALIB_SET_VOLUME,30,valve%3+1)==EngineResponse::ERROR_INVALID_STATE && EEPROM.persisted==old);
+        if (ml) {
+            menu.handleUpButton();
+            assert(w.enteredVolume == 1);
+            w.enteredVolume = ml;
+        }
+        if (ml==30) {
+            http.body = String("{\"cmd\":\"CALIB_SET_VOLUME\",\"valve\":")+String(valve)+",\"volume\":30}";
+            CommandEndpoint{}.handleApiCommand();
+            assert(http.code==200 && queue.size()==1 && queue.back().measuredValve==valve);
+            auto msg=queue.back();
+            engine.executeQueued(msg);
+            assert(engine.handleCommand(msg.command,msg.param,msg.measuredValve)==EngineResponse::ERROR_INVALID_STATE);
+        } else menu.handleSetButton();
+        int expected = 122+valve;
+        if (ml<=0 || ml>500) {
+            assert(w.invalidMeasure && !w.sanityWarn && EEPROM.persisted == old);
+            menu.handleBackButton();
+            assert(w.step == CalibStep::CAPACITY);
+        } else {
+            if (ml < 10) {
+                assert(w.sanityWarn && EEPROM.persisted == old);
+                menu.handleSetButton();
+            }
+            assert(w.step == CalibStep::RESULT);
+            expected = 2*ml;
+            menu.handleBackButton();
+            assert(w.step == CalibStep::IDLE);
+        }
+        EEPROM.bytes = EEPROM.persisted;
+        configManager.loadConfig();
+        for (int i=0;i<3;i++) assert(*caps[i] == (i==valve-1 ? expected : 123+i));
         out << 1; return 0;
     }
     if (test.rfind("calTime.",0) == 0) {

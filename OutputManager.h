@@ -11,6 +11,7 @@ public:
     void begin(bool isBodyValveNC); 
     void resetEmergency(); 
     void setBodyValveType(bool isNC);
+    bool bodyIsNC() const { return valveBody.isNC; }
     void powerOffBodyValve(); // Принудительное обесточивание реле клапана тела
     // Управление
     void setHeater(bool enable, bool fullPower = false);

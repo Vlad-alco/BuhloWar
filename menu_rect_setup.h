@@ -4,6 +4,7 @@
 #include <LiquidCrystal_I2C.h>
 #include "config.h"
 #include "preferences.h"
+#include "SDLogger.h"
 #include "common.h"
 
 class ConfigManager;
@@ -45,9 +46,9 @@ private:
     {"VALVEBODY", 0, 1, 1, "", true, false},       // 7 (Bool: NC/NO) - ИСПРАВЛЕНО
     {"HEADTYPE", 0, 1, 1, "", true, false},        // 8 (Bool: KSS/ST) - ИСПРАВЛЕНО
     {"CALIBRATE", 0, 1, 1, "", true, false},       // 9 (Bool)
-    {"HCAP", 0, 500, 5, "m", false, false},        // 10
-    {"BCAP", 0, 500, 5, "m", false, false},        // 11
-    {"B0CAP", 0, 500, 5, "m", false, false}        // 12
+    {"HCAP", 0, 1000, 5, "m", false, false},        // 10
+    {"BCAP", 0, 1000, 5, "m", false, false},        // 11
+    {"B0CAP", 0, 1000, 5, "m", false, false}        // 12
   };
 
   int getCurrentValueInt(int itemIndex) {
@@ -77,11 +78,17 @@ private:
     }
   }
 
-  void setCurrentValue(int itemIndex, int value) {
+  bool setCurrentValue(int itemIndex, int value) {
     // А16. Меню и веб меняют общие поля по очереди.
     SettingsLock ram(configMutex);
-    if (!ram) return;
+    if (!ram) return false;
     SystemConfig& cfg = config->getConfig();
+    // Те же ограничения для клавиш, что и для веба.
+    if (cfg.processRunning && value != getCurrentValueInt(itemIndex)) {
+      if (itemIndex == 5 || itemIndex == 6 || itemIndex == 8 || itemIndex == 9) return false;
+      if (itemIndex == 7 && !value && cfg.activeProcess == PROCESS_RECT &&
+          !cfg.rectBodyStarted && cfg.headsTypeKSS && !cfg.useHeadValve) return false;
+    }
     switch(itemIndex) {
       case 0: cfg.tsaLimit = SettingRanges::tsaLimit.bounded(value); break;
       case 1: cfg.razgonTemp = SettingRanges::razgon.bounded(value); break;
@@ -91,10 +98,11 @@ private:
       case 7: cfg.bodyValveNC = (value == 1); break; // Сохраняем NC/NO
       case 8: cfg.headsTypeKSS = (value == 1); break;
       case 9: cfg.calibration = (value == 1); break;
-      case 10: cfg.valve_head_capacity = value; break;
-      case 11: cfg.valve_body_capacity = value; break;
-      case 12: cfg.valve0_body_capacity = value; break;
+      case 10: cfg.valve_head_capacity = SettingRanges::capacity.bounded(value); break;
+      case 11: cfg.valve_body_capacity = SettingRanges::capacity.bounded(value); break;
+      case 12: cfg.valve0_body_capacity = SettingRanges::capacity.bounded(value); break;
     }
+    return true;
   }
 
   void setCurrentValueFloat(int itemIndex, float value) {
@@ -186,6 +194,7 @@ public:
       } else {
         tempEditValue += (int)item.step;
         // А17. Учитываем и старые значения за пределами диапазона.
+        if (selectedItem >= 10 && selectedItem <= 12) tempEditValue = SettingRanges::capacity.bounded(tempEditValue);
         if (selectedItem == 0) tempEditValue = SettingRanges::tsaLimit.bounded(tempEditValue);
         if (selectedItem == 2) tempEditValue = SettingRanges::cycle.bounded(tempEditValue);
         if (tempEditValue > (int)item.maxVal) tempEditValue = (int)item.maxVal;
@@ -215,6 +224,7 @@ public:
       } else {
         tempEditValue -= (int)item.step;
         // А17. Учитываем и старые значения за пределами диапазона.
+        if (selectedItem >= 10 && selectedItem <= 12) tempEditValue = SettingRanges::capacity.bounded(tempEditValue);
         if (selectedItem == 0) tempEditValue = SettingRanges::tsaLimit.bounded(tempEditValue);
         if (selectedItem == 2) tempEditValue = SettingRanges::cycle.bounded(tempEditValue);
         if (tempEditValue < (int)item.minVal) tempEditValue = (int)item.minVal;
@@ -234,7 +244,13 @@ public:
     if (editing) {
       SettingsItem& item = settingsItems[selectedItem];
       if (item.isFloat) setCurrentValueFloat(selectedItem, tempEditFloat);
-      else setCurrentValue(selectedItem, tempEditValue);
+      else if (!setCurrentValue(selectedItem, tempEditValue)) {
+        // Сообщаем об отказе уже после освобождения настроек.
+        lcd->clear();
+        lcd->print("Change blocked");
+        logger.log(String("[LCD] Правка отклонена: RECT ") + String(selectedItem));
+        return;
+      }
       
       configChanged = true;
       editing = false;

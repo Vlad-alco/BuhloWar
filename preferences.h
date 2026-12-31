@@ -73,6 +73,7 @@ namespace SettingRanges {
   inline int safePause(int ms) {
     return ms == shporaPause.bounded(ms) ? ms : shporaPause.initial;
   }
+  constexpr Integer capacity{0, 1000, 5, 100}; // Ручная производительность, мл/мин
   constexpr Integer wifiCheck{1, 5, 1, 5};  // Проверка подключения к роутеру, минуты
   constexpr Integer vreac{1, 10, 1, 3};
   constexpr Integer stabilization{1, 30, 1, 10};
@@ -280,6 +281,8 @@ struct SystemConfig {
   
   // Текущий активный процесс
   ProcessType activeProcess = PROCESS_NONE;
+  // Служебный признак, в профили и память не записывается.
+  bool rectBodyStarted = false;
   bool processRunning = false;
   unsigned long processStartTime = 0;
   
@@ -342,7 +345,7 @@ public:
   // Этап 4 (C2): потокобезопасная копия конфига для задачи на другом ядре.
   // Копируется под мьютексом — читающий поток не увидит «половину» записи.
   bool getConfigCopy(SystemConfig& out);
-  bool saveChanges(const SettingsUpdate& changes);
+  bool saveChanges(const SettingsUpdate& changes, String* reason = nullptr);
   void flushStoppedProcess();
   
   bool startProcess(ProcessType process);
