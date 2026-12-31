@@ -110,6 +110,7 @@ private:
     void handleApiStatus();
     void handleApiCommand();
     void handleApiSettings();
+    void handleInitialReview();
     void handleSaveProfile();
     void handleListProfiles();
     void handleLoadProfile();

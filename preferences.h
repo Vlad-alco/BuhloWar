@@ -169,6 +169,7 @@ enum EEPROMAddress {
   ADDR_ENG_CALIB_FLUSH_SEC = 482,    // Этап 2.2: calibFlushSec (int) — default 15; 482..485 (до CONFIG_VERSION=486)
   ADDR_CONFIG_VERSION = 486,         // Версия формата конфига (1 байт; миграция единиц *Ms→*Sec)
   ADDR_HEADS_MANUAL_ML = 487,        // Сессия 14: явный объём голов, мл (0 = авто; 487..490, EEPROM 512)
+  ADDR_INITIAL_REVIEW = 495,         // А18. Отдельно от настроек и версии формата.
   ADDR_ENG_TELO_REF_DELAY = 491      // Сессия 16: задержка захвата опорной T царги в ТЕЛО, мин (0 = сразу; 491..494, EEPROM 512)
 };
 
@@ -325,6 +326,7 @@ private:
   // А17. Сеть на другом ядре читает одно число без блокировки и без копии конфигурации.
   std::atomic<int> savedWifiMinutes{SettingRanges::wifiCheck.initial};
   ConfigReview review;
+  std::atomic<bool> initialPending{false}; // Не входит в профиль и обычные настройки.
   bool reviewMidterm();
   void migrateSettings();
   void markSettingsSaved();
@@ -348,6 +350,8 @@ public:
   bool saveChanges(const SettingsUpdate& changes, String* reason = nullptr);
   void flushStoppedProcess();
   
+  bool needsInitialReview() const { return initialPending.load(); }
+  bool confirmInitial(int razgon, bool nc, int stop, bool use, String& reason);
   bool startProcess(ProcessType process);
   void stopProcess();
   

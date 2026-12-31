@@ -87,6 +87,9 @@ void handleLoadProfileProbe(const SystemConfig& cfg) {
             raise ValueError("Проверить оба канала статуса: " + fragment)
     cfg_fn = extract(network, r"^String AppNetwork::buildCfgJson\(const SystemConfig& cfg\)\s*\{.*?^\}")
     fields = extract(cfg_fn, r'^ +json \+= .*?\\"emergencyTime\\".*?^ +json \+= .*?\\"speedBodyCorr\\"[^\n]+')
+    initial = extract(network, r"^void AppNetwork::handleInitialReview\(\)\s*\{.*?^\}")
+    wrapper += initial.replace("void AppNetwork::handleInitialReview() {",
+        "void initialRequest(FakeServer* server) { auto* configManager = &::configManager;") + "\n"
     settings = extract(network, r"^void AppNetwork::handleApiSettings\(\)\s*\{.*?^\}")
     wrapper += """
 String menuJson() {
@@ -166,6 +169,8 @@ CASES = [
     *[("A04", t, ONCE, "1", None) for t in ("reserve", "receipt", "order")],
     *[("A28", t, BOTH, "1", None) for t in ("restart", "repeat", "cancelTwice")],
     *[("A17", f"live.{n}", ONCE, "1", None) for n in range(11)],
+    *[("A18", "first18."+case, BOTH, "1", None) for case in
+      ("confirm","cancel","missing","invalid","stale","failed","readback","partial","existing","migration","profile")],
     ("A18", "blank18", ONCE, "1", None),
     *[("A18", f"slot18.{n}", BOTH, "1", None) for n in range(8)],
     ("A17", "kssLock", RECT, "1", None),
@@ -1218,6 +1223,11 @@ def main():
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "sensor"], ROOT))
             for page in ("index.html", "index_landscape_knob.html"):
                 checks.append(("A06", page + ".sensor", pages[page], "ok", None))
+        if "A18" in groups:
+            import json
+            pages = json.loads(execute(["node", str(HERE / "web.cjs"), "initial"], ROOT))
+            for page in ("index.html", "index_landscape_knob.html"):
+                checks.append(("A18", page + ".initial", pages[page], "ok", None))
         if "A14" in groups:
             import json
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "review"], ROOT))

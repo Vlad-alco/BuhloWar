@@ -634,6 +634,13 @@ EngineResponse ProcessEngine::answerSensorLoss(UiCommand command, int questionId
 }
 
 EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int measuredValve, int measurementId) {
+    // А18. Оба источника пуска получают отказ до проверки воды. STOP не затрагиваем.
+    if ((command == UiCommand::START_DIST || command == UiCommand::START_RECT) &&
+        configManager && configManager->needsInitialReview()) {
+        currentStatus.sensorErrorMsg = "CHECK LOCAL WEB";
+        postSensorEvent("START BLOCKED: initial settings require local web confirmation");
+        return EngineResponse::ERROR_INVALID_STATE;
+    }
     // СТОП имеет приоритет над диалогами, включая любой экран мастера.
     if (processRunning && (command == UiCommand::START_DIST || command == UiCommand::START_RECT))
         return EngineResponse::ERROR_BUSY;

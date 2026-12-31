@@ -215,6 +215,7 @@ static void storageProbe(const string& scenario) {
         reserve(ADDR_CONFIG_VERSION, 1);
         reserve(ADDR_HEADS_MANUAL_ML, 4);
         reserve(ADDR_ENG_TELO_REF_DELAY, 4);
+        reserve(ADDR_INITIAL_REVIEW, 1);
         out << separate;
         return;
     }
@@ -1350,6 +1351,66 @@ int main(int argc, char** argv) {
     }
     outputs.begin(cfg.bodyValveNC);
     engine.begin(&lcd, &sensors, &outputs, &configManager);
+    if (test.rfind("first18.",0)==0) {
+        const auto mode=test.substr(8);
+        const auto process=rect?PROCESS_RECT:PROCESS_DIST;
+        const auto command=rect?Cmd::START_RECT:Cmd::START_DIST;
+        EEPROM.bytes.fill(255);
+        if(mode=="partial") EEPROM.write(511,0);
+        if(mode=="existing"){
+            EEPROM.write(ADDR_CONFIG_VERSION,3);
+            configManager.writeInt(ADDR_BAK_STOP_TEMP,87);
+        }
+        EEPROM.persisted=EEPROM.bytes;
+        EEPROM.failCommit=mode=="migration";
+        configManager.begin();
+        if(mode=="partial" || mode=="existing"){
+            assert(!configManager.needsInitialReview() && EEPROM.read(ADDR_INITIAL_REVIEW)==255);
+            if(mode=="existing") assert(cfg.bakStopTemp==87);
+            else assert(EEPROM.read(511)==0);
+        } else {
+            assert(configManager.needsInitialReview());
+            assert(!configManager.startProcess(process));
+            assert(engine.handleCommand(command,0)==EngineResponse::ERROR_INVALID_STATE);
+            assert(engine.getStatus().sensorErrorMsg=="CHECK LOCAL WEB" && !powered());
+            EEPROM.failCommit=false;
+            if(mode=="migration"){
+                assert(configManager.startupReview().failed);
+                configManager.saveConfig();
+            }
+            if(mode!="invalid" && mode!="migration"){
+                assert(configManager.saveChanges(SettingsUpdate(R"({"bakStopTemp":85,"confirm":true})",mode=="profile")));
+                assert(configManager.needsInitialReview());
+            }
+            http.body=R"({"confirm":true,"razgonTemp":30,"bodyValveNC":false,"bakStopTemp":85,"valveuse":true})";
+            if(mode=="missing") http.body=R"({"confirm":true,"bakStopTemp":85})";
+            if(mode=="cancel") http.body=R"({"confirm":false,"razgonTemp":30,"bodyValveNC":false,"bakStopTemp":85,"valveuse":true})";
+            if(mode=="invalid") http.body=R"({"confirm":true,"razgonTemp":30,"bodyValveNC":false,"bakStopTemp":40,"valveuse":true})";
+            if(mode=="stale") cfg.bodyValveNC=true;
+            const auto prior=EEPROM.persisted;
+            EEPROM.failCommit=mode=="failed";
+            EEPROM.badReadback=mode=="readback";
+            if(mode!="profile") initialRequest(&http);
+            EEPROM.failCommit=EEPROM.badReadback=false;
+            const bool success=mode=="confirm";
+            if(success){
+                assert(http.code==200 && !configManager.needsInitialReview() && !cfg.processRunning && !powered());
+                initialRequest(&http);
+                assert(http.code==409);
+            } else {
+                if(mode!="profile") assert(http.code==400 || http.code==409);
+                assert(configManager.needsInitialReview() && prior==EEPROM.persisted);
+            }
+            EEPROM.bytes=EEPROM.persisted;
+            cfg=SystemConfig{};
+            configManager.begin();
+            assert(configManager.needsInitialReview()!=success);
+            if(success) assert(cfg.bakStopTemp==85 && cfg.razgonTemp==30 && !cfg.bodyValveNC && cfg.valveuse);
+            assert(configManager.startProcess(process)==success);
+        }
+        std::cout << 1;
+        return 0;
+    }
     if (test.rfind("slot18.",0)==0) {
         int mode=test.back()-'0';
         if(mode==5 || mode==6){

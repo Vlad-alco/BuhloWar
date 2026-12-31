@@ -251,6 +251,7 @@
 </head>
 <body class="min-h-screen bg-gray-900 text-gray-200">
     <!-- А06. Вопрос принадлежит движку. Закрываем его только по следующему снимку. -->
+    <div id="initial-review" hidden role="status" style="position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:88;max-width:95vw;background:#182331;color:#fff4d0;padding:5px 10px;pointer-events:none;font-size:13px;border-radius:6px"></div>
     <!-- А14. Неблокирующая сверка на время ожидания. Закрытие не меняет настройки. -->
     <aside id="config-review" role="status" hidden style="position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);z-index:90;width:min(90vw,36rem);max-height:35vh;overflow:auto;background:#182331;color:#fff4d0;padding:12px;border:1px solid #d6a64e;border-radius:10px">
         <button type="button" style="float:right;padding:4px 10px;color:inherit" onclick="currentData.reviewClosed=currentData.bootId;this.parentElement.hidden=true">Закрыть</button>
@@ -2126,6 +2127,27 @@
             end.onclick = () => answer('FINISH');
         }
 
+        async function reviewInitialSettings(values) {
+            if (cloudMode) return commandNotice('Подтвердите настройки в локальном вебе ESP32.');
+            const {razgonTemp:r,bodyValveNC:nc,bakStopTemp:t,valveuse:use} = values;
+            const summary = 'Первичная проверка без запуска\nRAZGON — ' + r + ' °C\nКлапан тела — ' +
+                (nc ? 'НЗ' : 'НО') + '\nBAKSTOP — ' + t + ' °C\nVALVE USE — ' + (use ? 'вкл.' : 'выкл.');
+            if (!Number.isInteger(t) || t < 50 || t > 100 || !Number.isInteger(r) || r < 30 || r > 80) {
+                alert(summary + '\nИсправьте и сохраните настройки дистилляции. RAZGON 30–80 °C, BAKSTOP 50–100 °C.');
+                return;
+            }
+            if (!confirm(summary + '\nПроверили все четыре значения? ОК сохранит подтверждение без запуска.')) return;
+            try {
+                const response = await fetch('/api/initial-review', {method:'POST',
+                    headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({confirm:true,razgonTemp:r,bodyValveNC:nc,bakStopTemp:t,valveuse:use})});
+                const text = await response.text();
+                alert(response.ok ? 'Проверка сохранена. Процесс не запущен.' : 'Проверка отклонена. ' + text);
+            } catch {
+                alert('Нет ответа ESP32. Обновите страницу для проверки результата.');
+            }
+        }
+
         function acceptFrame(data) {
             if (!data || data.snapshotStale || data.available === false) return false;
             if (!data.bootId) return !currentData.bootId;
@@ -2136,6 +2158,13 @@
             currentData.bootId = data.bootId;
             currentData.snapshot = data.snapshot;
             currentData.configReview = data.configReview;
+            currentData.initialReview = data.initialReview;
+            const first = document.getElementById('initial-review');
+            if (first) {
+                first.hidden = !data.initialReview;
+                first.textContent = cloudMode ? 'Пуск заблокирован. Проверьте настройки в локальном вебе.' :
+                    'Перед пуском проверьте четыре настройки. Нажмите СТАРТ для проверки без запуска.';
+            }
             currentData.sensorValid = data.sensorValid;
             currentData.readingAgeMs = data.readingAgeMs;
             if (data.runId && data.runId !== currentData.runId) {
@@ -2192,6 +2221,8 @@
             if (cmd !== 'STOP' && !sensor && now - lastCommandTime < 800) return;
             lastCommandTime = now;
             const start = cmd === 'START_RECT' || cmd === 'START_DIST';
+            // Первое нажатие только открывает сверку. Команда пуска не ставится в очередь.
+            if (start && currentData.initialReview) return reviewInitialSettings(currentData.initialReview);
             const local = !(cloudMode && cloudApiUrl);
             const label = cmd.startsWith('SENSOR_SAVE:') ? 'Сохранить адрес' :
                 cmd.startsWith('SENSOR_CANCEL:') ? 'Закрыть поиск' :

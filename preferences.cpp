@@ -239,10 +239,17 @@ bool ConfigManager::reviewMidterm() {
 
 // Один переход при загрузке, до запуска сетевой задачи. Все изменения и версия
 // попадают в одну запись. Обычный loadConfig() больше ничего не сохраняет.
+// Версия формата не означает, что оператор уже проверил новую плату.
+static constexpr byte INITIAL_PENDING = 0xA5;
+static constexpr byte INITIAL_DONE = 0x5A;
+
 void ConfigManager::migrateSettings() {
   const byte version = EEPROM.read(ADDR_CONFIG_VERSION);
   const bool legacy = version == 0xFF || version == 0;
-  if (!legacy && version > 3) return;
+  if (!legacy && version > 3) {
+    initialPending.store(false); // Чужой формат не является пустой памятью.
+    return;
+  }
 
   byte before[EEPROM_SIZE];
   bool empty = true;
@@ -250,6 +257,9 @@ void ConfigManager::migrateSettings() {
     before[i] = EEPROM.read(i);
     if (before[i] != 0xFF) empty = false;
   }
+  // А18. Смотрим все 512 исходных байтов до первой правки, включая адреса.
+  initialPending.store(empty || ((version == 3 || version == 0xFF) && before[ADDR_INITIAL_REVIEW] == INITIAL_PENDING));
+  if (empty) EEPROM.write(ADDR_INITIAL_REVIEW, INITIAL_PENDING);
   // А17. Исправление старой пары включаем в ту же запись, что MIDTERM и перенос формата.
   const float savedH = readFloat(ADDR_HISTERESIS, 0.24f);
   const float savedD = readFloat(ADDR_DELTA, 0.06f);
@@ -326,6 +336,8 @@ void ConfigManager::migrateSettings() {
   if (!saved || !verifySettings()) {
     // При ошибке оставляем исходный буфер, без ложной отметки об успешном переходе.
     for (int i = 0; i < EEPROM_SIZE; ++i) EEPROM.write(i, before[i]);
+    // После ошибки первой миграции даже последующая запись адреса не снимает запрет.
+    if (empty) EEPROM.write(ADDR_INITIAL_REVIEW, INITIAL_PENDING);
     review = ConfigReview{};
     review.failed = true;
     review.add(saved ? "Readback failed" : "Write failed",
@@ -335,6 +347,7 @@ void ConfigManager::migrateSettings() {
 
 // Основные методы
 void ConfigManager::begin() {
+  initialPending.store(true); // До чтения памяти запуск недоступен.
   review = ConfigReview{};
   if (!EEPROM.begin(EEPROM_SIZE)) {
     review.failed = true;
@@ -722,10 +735,51 @@ bool ConfigManager::saveChanges(const SettingsUpdate& changes, String* reason) {
   return writeFullConfig(snapshot, false, !changes.profile && changes.chekwifi.has_value());
 }
 
+// Только локальная страница. Не применяем присланные настройки: сверяем показанный снимок.
+bool ConfigManager::confirmInitial(int razgon, bool nc, int stop, bool use, String& reason) {
+  SettingsLock storage(eepromMutex);
+  SystemConfig snapshot;
+  if (!storage || !getConfigCopy(snapshot) || review.failed) {
+    reason = "Память недоступна. Проверьте устройство и повторите после перезапуска";
+    return false;
+  }
+  if (!needsInitialReview() || snapshot.processRunning) {
+    reason = "Первичная проверка сейчас недоступна";
+    return false;
+  }
+  if (snapshot.razgonTemp != razgon || snapshot.bodyValveNC != nc ||
+      snapshot.bakStopTemp != stop || snapshot.valveuse != use) {
+    reason = "Настройки изменились. Проверьте их заново";
+    return false;
+  }
+  if (SettingRanges::razgon.bounded(razgon) != razgon || SettingRanges::bakStop.bounded(stop) != stop) {
+    reason = "Проверьте RAZGON 30–80 и BAKSTOP 50–100 °C";
+    return false;
+  }
+  // Значения и отметка записываются вместе. Остальной конфиг не перезаписываем.
+  byte before[EEPROM_SIZE];
+  for (int i=0; i<EEPROM_SIZE; ++i) before[i] = EEPROM.read(i);
+  writeInt(ADDR_RAZGON_TEMP, razgon);
+  writeBool(ADDR_BODY_VALVE_NC, nc);
+  writeInt(ADDR_BAK_STOP_TEMP, stop);
+  writeBool(ADDR_VALVE_USE, use);
+  EEPROM.write(ADDR_INITIAL_REVIEW, INITIAL_DONE);
+  const bool saved = EEPROM.commit();
+  if (!saved || !verifySettings()) {
+    for (int i=0; i<EEPROM_SIZE; ++i) EEPROM.write(i, before[i]);
+    // При ошибке обратного чтения возвращаем прежнюю отметку и на носителе.
+    if (saved) EEPROM.commit();
+    reason = "Проверка записи не пройдена. Пуск заблокирован";
+    return false;
+  }
+  initialPending.store(false);
+  return true;
+}
+
 bool ConfigManager::startProcess(ProcessType process) {
   // Не запускаем процесс, если нельзя зарегистрировать его в памяти.
   SettingsLock storage(eepromMutex, 0);
-  if (!storage) return false;
+  if (!storage || needsInitialReview()) return false;
   const unsigned long started = millis();
   {
     SettingsLock ram(configMutex, 0);

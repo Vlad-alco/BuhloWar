@@ -77,6 +77,42 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if (process.argv[2] === 'initial') {
+        vm.runInContext(source(html,'reviewInitialSettings'),ctx);
+        const initial={razgonTemp:30,bodyValveNC:false,bakStopTemp:40,valveuse:true};
+        const note=nodes['initial-review']={};
+        const alerts=[],requests=[];
+        ctx.alert=t=>alerts.push(t);
+        ctx.confirm=()=>false;
+        ctx.fetch=async (url,opts)=>{
+            requests.push([url,JSON.parse(opts.body)]);
+            return {ok:true,text:async()=>''};
+        };
+        function refresh(snapshot){
+            assert.ok(ctx.acceptFrame({bootId:'board',snapshot,initialReview:initial,process:0}));
+            now+=1000;
+        }
+        refresh(1);
+        assert.equal(note.hidden,false);
+        await ctx.sendCommand('START_DIST');
+        assert.match(alerts.pop(),/BAKSTOP 50–100/);
+        initial.bakStopTemp=85;
+        refresh(2);
+        await ctx.sendCommand('START_RECT');
+        ctx.confirm=t=>{assert.match(t,/30.*\n.*НО.*\n.*85.*\n.*вкл/);return true;};
+        ctx.cloudMode=true;
+        refresh(3);
+        await ctx.sendCommand('START_DIST');
+        assert.equal(requests.length,0);
+        ctx.cloudMode=false;
+        refresh(4);
+        await ctx.sendCommand('START_RECT');
+        assert.deepEqual(requests,[['/api/initial-review',{confirm:true,...initial}]]);
+        assert.match(alerts.pop(),/не запущен/);
+        assert.ok(ctx.acceptFrame({bootId:'board',snapshot:5,process:0}));
+        assert.equal(note.hidden,true);
+        return 'ok';
+    }
     if (process.argv[2] === 'review') {
         // Исполняем фрагмент обеих страниц с настоящими acceptFrame и syncData.
         const panel = nodes['config-review'] = {};

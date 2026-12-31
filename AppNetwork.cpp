@@ -89,6 +89,7 @@ void AppNetwork::startWebServerEarly() {
     // Регистрируем обработчики API
     server->on("/api/status", [this]() { handleApiStatus(); });
     server->on("/api/command", HTTP_POST, [this]() { handleApiCommand(); });
+    server->on("/api/initial-review", HTTP_POST, [this]() { handleInitialReview(); });
     server->on("/api/settings", HTTP_POST, [this]() { handleApiSettings(); });
     server->on("/api/saveprofile", HTTP_POST, [this]() { handleSaveProfile(); });
     server->on("/api/listprofiles", HTTP_GET, [this]() { handleListProfiles(); });
@@ -706,6 +707,14 @@ static void appendSafety(String& json, const ProcessFrame& f) {
 static void appendFrameInfo(String& json, const ProcessFrame& f) {
     // А14. Общий снимок для двух страниц. Только фиксированный текст и числа,
     // сформированные при загрузке, без пользовательских строк и ключей.
+    // Значения только для просмотра. Подтвердить можно отдельным локальным POST.
+    if (::configManager.needsInitialReview()) {
+        const auto& c = f.config;
+        json += "\"initialReview\":{\"razgonTemp\":" + String(c.razgonTemp) +
+                ",\"bodyValveNC\":" + String(c.bodyValveNC ? "true" : "false") +
+                ",\"bakStopTemp\":" + String(c.bakStopTemp) +
+                ",\"valveuse\":" + String(c.valveuse ? "true" : "false") + "},";
+    }
     const auto& review = ::configManager.startupReview();
     if (review.count) json += "\"configReview\":\"" + review.details + "\",";
 
@@ -713,7 +722,9 @@ static void appendFrameInfo(String& json, const ProcessFrame& f) {
     appendSensorLoss(json, f.status.sensorLoss);
     const uint32_t age = uint32_t(millis() - f.atMs);
     // В сообщении только имена из фиксированного списка датчиков, без пользовательского ввода.
-    if (f.status.sensorErrorMsg.length())
+    if (f.status.sensorErrorMsg == "CHECK LOCAL WEB")
+        json += "\"sensorErrorMsg\":\"Проверьте настройки в локальном вебе\",";
+    else if (f.status.sensorErrorMsg.length())
         json += "\"sensorErrorMsg\":\"Нет достоверных данных: " + f.status.sensorErrorMsg + "\",";
     // Данные старше двух периодов облачной отправки не выдаём за свежие.
     json += "\"snapshotStale\":" + String(age > 4000 ? "true" : "false") + ",";
@@ -1069,6 +1080,32 @@ void AppNetwork::handleApiCommand() {
 
     if (!accepted) { server->send(503, "text/plain", "Command rejected"); return; }
     server->send(200, "text/plain", "OK");
+}
+
+// В обработчике облачных команд и при загрузке профиля такого действия нет.
+void AppNetwork::handleInitialReview() {
+    String reason;
+    const String body = server->arg("plain");
+    SettingsJson data(body, reason);
+    const auto confirm = data.getBool("confirm");
+    const auto r = data.getInt("razgonTemp");
+    const auto nc = data.getBool("bodyValveNC");
+    const auto stop = data.getInt("bakStopTemp");
+    const auto use = data.getBool("valveuse");
+    if (reason.length() || !confirm.value_or(false) || !r || !nc || !stop || !use) {
+        reason = "Требуется подтверждение всех четырёх настроек";
+        logger.log(String("[Initial] ") + reason);
+        server->send(400, "text/plain; charset=utf-8", reason);
+        return;
+    }
+    if (!configManager || !configManager->confirmInitial(*r, *nc, *stop, *use, reason)) {
+        if (!reason.length()) reason = "Настройки недоступны";
+        logger.log(String("[Initial] ") + reason);
+        server->send(409, "text/plain; charset=utf-8", reason);
+        return;
+    }
+    logger.log("[Initial] Четыре настройки подтверждены в локальном вебе");
+    server->send(200, "text/plain; charset=utf-8", "Проверка сохранена");
 }
 
 void AppNetwork::handleApiSettings() {
