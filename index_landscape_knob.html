@@ -3601,8 +3601,9 @@
             sv('cfg-valve0_body_capacity',cfg.valve0_body_capacity);
             const minOpen=(cfg.minOpenTime>=50&&cfg.minOpenTime<=2000)?cfg.minOpenTime:100;
             sv('cfg-minOpenTime',minOpen);if(cfg.minOpenTime!==minOpen)cfg.minOpenTime=minOpen;
-            const hc=(cfg.speedHeadCorr>=10&&cfg.speedHeadCorr<=200)?cfg.speedHeadCorr:100;
-            const bc=(cfg.speedBodyCorr>=10&&cfg.speedBodyCorr<=200)?cfg.speedBodyCorr:100;
+            // А17. До правки показываем старые 0–9% без подмены на 100%.
+            const hc=(cfg.speedHeadCorr>=0&&cfg.speedHeadCorr<=200)?cfg.speedHeadCorr:100;
+            const bc=(cfg.speedBodyCorr>=0&&cfg.speedBodyCorr<=200)?cfg.speedBodyCorr:100;
             sv('cfg-speedHeadCorr',hc);sv('cfg-speedBodyCorr',bc);
             // Cloud settings (Сессия 19: не затираем значение, пока поле в фокусе —
             // пользователь печатает, опрос не должен перезаписывать ввод)

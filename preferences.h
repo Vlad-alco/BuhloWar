@@ -19,6 +19,8 @@ namespace SettingRanges {
   // А17. Начальные значения структуры. Чтение пустой памяти отдельно задано в А18.
   constexpr Integer razgon{30, 80, 1, 78};
   constexpr Integer bakStop{50, 100, 1, 99};
+  // А17. У двух независимых поправок одинаковы пределы, шаг и начальное значение.
+  constexpr Integer speedCorr{10, 200, 1, 100};
   constexpr Integer cycle{1, 3, 1, 3};            // Циклы отбора RECT
   constexpr Integer minOpen{50, 2000, 10, 100};  // Минимальное открытие клапана, мс
   constexpr Integer power{100, 7000, 100, 3500};       // Вт
@@ -180,8 +182,8 @@ struct SystemConfig {
   
   // === НОВЫЕ ПАРАМЕТРЫ КАЛИБРОВКИ КЛАПАНОВ ===
   int minOpenTime = SettingRanges::minOpen.initial;        // Минимальное время открытия клапана (мс), по умолчанию 100
-  int speedHeadCorr = 100;      // Коррекция скорости голов (%), 10-200
-  int speedBodyCorr = 100;      // Коррекция скорости тела (%), 10-200
+  int speedHeadCorr = SettingRanges::speedCorr.initial;      // Коррекция скорости голов (%), 10-200
+  int speedBodyCorr = SettingRanges::speedCorr.initial;      // Коррекция скорости тела (%), 10-200
   // ==========================================
 
   // === ИНЖЕНЕРНОЕ МЕНЮ ===

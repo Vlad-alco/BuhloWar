@@ -357,8 +357,8 @@ void ConfigManager::loadConfig(bool restoreProcess) {
   
   // === НОВЫЕ ПАРАМЕТРЫ КАЛИБРОВКИ КЛАПАНОВ ===
   currentConfig.minOpenTime = readInt(ADDR_MIN_OPEN_TIME, SettingRanges::minOpen.initial);
-  currentConfig.speedHeadCorr = readInt(ADDR_SPEED_HEAD_CORR, 100);
-  currentConfig.speedBodyCorr = readInt(ADDR_SPEED_BODY_CORR, 100);
+  currentConfig.speedHeadCorr = readInt(ADDR_SPEED_HEAD_CORR, SettingRanges::speedCorr.initial);
+  currentConfig.speedBodyCorr = readInt(ADDR_SPEED_BODY_CORR, SettingRanges::speedCorr.initial);
   // ==========================================
   
   // === ОБЛАЧНЫЕ НАСТРОЙКИ ===

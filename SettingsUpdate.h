@@ -167,8 +167,8 @@ struct SettingsUpdate {
     if (valve_body_capacity) cfg.valve_body_capacity = *valve_body_capacity;
     if (valve0_body_capacity) cfg.valve0_body_capacity = *valve0_body_capacity;
     if (minOpenTime) cfg.minOpenTime = SettingRanges::minOpen.bounded(*minOpenTime);
-    if (speedHeadCorr) cfg.speedHeadCorr = *speedHeadCorr;
-    if (speedBodyCorr) cfg.speedBodyCorr = *speedBodyCorr;
+    if (speedHeadCorr) cfg.speedHeadCorr = SettingRanges::speedCorr.bounded(*speedHeadCorr);
+    if (speedBodyCorr) cfg.speedBodyCorr = SettingRanges::speedCorr.bounded(*speedBodyCorr);
     if (speedGolovyBase) cfg.speedGolovyBase = *speedGolovyBase;
     if (speedTeloBase) cfg.speedTeloBase = *speedTeloBase;
     if (distHeadsSpeed) cfg.distHeadsSpeed = *distHeadsSpeed;

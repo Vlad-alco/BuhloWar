@@ -508,8 +508,8 @@ def range_checks(tmp, exe):
             ("mixerOnTime", 1, 300, True), ("mixerOffTime", 1, 300, True),
             ("power", 100, 7000, True), ("asVolume", 1000, 10000, True),
             ("cycleLim", 1, 3, True), ("razgonTemp", 30, 80, True), ("bakStopTemp", 50, 100, True),
-            ("minOpenTime", 50, 2000, True), ("speedHeadCorr", 10, 200, False),
-            ("speedBodyCorr", 10, 200, False), ("headsManualMl", 0, 3000, True),
+            ("minOpenTime", 50, 2000, True), ("speedHeadCorr", 10, 200, True),
+            ("speedBodyCorr", 10, 200, True), ("headsManualMl", 0, 3000, True),
             ("midterm", 0, 98, True),
         ]:
             step = 0.1 if key == "midterm" else 1
@@ -540,6 +540,15 @@ def range_checks(tmp, exe):
             ("inside", {"razgonTemp": 65, "bakStopTemp": 98}, 65, 98),
         ]:
             for field, expected in (("razgonTemp", heat), ("bakStopTemp", stop)):
+                yield "A17", f"{mode}.{label}.{field}", read(mode, payload, field), [expected] * 2, None
+        # Отдельные поправки и совместная передача на противоположных границах.
+        for label, payload, head, body in [
+            ("absent", {}, 73, 126), ("head", {"speedHeadCorr": 0}, 10, 126),
+            ("body", {"speedBodyCorr": 0}, 73, 10),
+            ("both", {"speedHeadCorr": 201, "speedBodyCorr": 9}, 200, 10),
+            ("inside", {"speedHeadCorr": 81, "speedBodyCorr": 117}, 81, 117),
+        ]:
+            for field, expected in (("speedHeadCorr", head), ("speedBodyCorr", body)):
                 yield "A17", f"{mode}.{label}.{field}", read(mode, payload, field), [expected] * 2, None
         # Старые профили с пятью циклами, точные миллисекунды и независимость полей.
         for label, payload, cycles, opening in [
@@ -572,7 +581,12 @@ def range_checks(tmp, exe):
         yield "A17", "empty." + field, read("blankTemps", {}, field), [expected] * 2, None
     for field, expected in (("cycleLim", 3), ("minOpenTime", 100)):
         yield "A17", "empty." + field, read("blankCycleOpen", {}, field), [expected] * 2, None
+    for field in ("speedHeadCorr", "speedBodyCorr"):
+        yield "A17", "empty." + field, read("blankCorr", {}, field), [100, 100], None
+    corr_steps = [(-9, 10), (-10, 10), (10, 11), (-100, 99), (100, 101), (199, 200), (200, 200)]
     menu_cases = {
+        "headCorr": ("speedHeadCorr", corr_steps),
+        "bodyCorr": ("speedBodyCorr", corr_steps),
         "cycles": ("cycleLim", [(-1, 1), (1, 2), (-2, 1), (2, 3), (3, 3), (-5, 3)]),
         "opening": ("minOpenTime", [(-50, 50), (50, 60), (-1500, 1490), (1999, 2000), (2000, 2000)]),
         "distHeat": ("razgonTemp", [(-30, 30), (30, 31), (-78, 77), (79, 80), (80, 80), (-99, 80)]),
@@ -617,7 +631,7 @@ def range_checks(tmp, exe):
         yield "A17", file + ".saved", saved, [295, 295], None
         for key, target, portrait, landscape in [
             ("mixerOffTime", 295, None, None), ("power", 100, None, None),
-            ("cycleLim", 1, None, None), ("speedBodyCorr", 10, 9, None),
+            ("cycleLim", 1, None, None), ("speedBodyCorr", 10, None, None),
             ("minOpenTime", 1500, None, None),
         ]:
             known = portrait if file == "index.html" else landscape

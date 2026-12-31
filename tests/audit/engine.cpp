@@ -739,6 +739,9 @@ static void rangeProbe(const string& mode, const char* payload) {
     if (mode == "settings" || mode == "profile") {
         cfg.mixerOffTime = 87;
         cfg.mixerOnTime = 82;
+        // Отличаем пропуск поправки от подстановки начальных 100%.
+        cfg.speedHeadCorr = 73;
+        cfg.speedBodyCorr = 126;
     }
     configManager.saveConfig();
     configManager.writeInt(ADDR_ACTIVE_TEST, 123);
@@ -752,6 +755,24 @@ static void rangeProbe(const string& mode, const char* payload) {
             assert(engine.processRunning && engine.currentStage == Stage::WATER_TEST && !powered());
         }
         profileRequest(&http, payload);
+    } else if (mode == "blankCorr") {
+        assert(cfg.speedHeadCorr == 100 && cfg.speedBodyCorr == 100);
+        for (int address : {ADDR_SPEED_HEAD_CORR, ADDR_SPEED_BODY_CORR})
+            for (int i = 0; i < 4; ++i) EEPROM.write(address + i, 0xFF);
+        assert(EEPROM.commit());
+        cfg.speedHeadCorr = 73;
+        cfg.speedBodyCorr = 126;
+        configManager.loadConfig();
+    } else if (mode == "headCorr" || mode == "bodyCorr") {
+        // Направление кнопки задаёт знак, две поправки редактируются отдельно.
+        const int start = std::stoi(payload);
+        const bool head = mode == "headCorr";
+        cfg.speedHeadCorr = head ? std::abs(start) : 73;
+        cfg.speedBodyCorr = head ? 126 : std::abs(start);
+        configManager.saveConfig();
+        AppState state = STATE_SETTINGS_MENU;
+        SettingsMenu general(&lcd, &configManager, &state);
+        editItem(general, head ? 7 : 8, start < 0 ? -1 : 1, false);
     } else if (mode == "blankCycleOpen") {
         assert(cfg.cycleLim == 3 && cfg.minOpenTime == 100);
         for (int address : {ADDR_CYCLE_LIM, ADDR_MIN_OPEN_TIME})
@@ -844,6 +865,18 @@ static void rangeProbe(const string& mode, const char* payload) {
     EEPROM.bytes = EEPROM.persisted;
     cfg = SystemConfig{};
     configManager.loadConfig();
+    // Проверяем независимость поправок после чтения при мощности 2 кВт.
+    if (mode == "headCorr" || mode == "bodyCorr") {
+        if (mode == "headCorr") assert(cfg.speedBodyCorr == 126);
+        else assert(cfg.speedHeadCorr == 73);
+        cfg.power = 2000;
+        engine.currentGolovyStage = ProcessEngine::GolovyStage::ST_MAIN;
+        engine.countHeads();
+        assert(std::abs(engine.currentStatus.headsSpeed - cfg.speedHeadCorr) < 0.01f);
+        engine.currentGolovyStage = ProcessEngine::GolovyStage::KSS_AKATELO;
+        engine.countHeads();
+        assert(std::abs(engine.currentStatus.headsSpeed - 10 * cfg.speedBodyCorr) < 0.01f);
+    }
     // При доле открытия 1/4 пауза втрое длиннее прочитанного минимума.
     if (mode == "opening") {
         int open = 0, closed = 0;

@@ -1879,7 +1879,7 @@
             const minOpen = (cfg.minOpenTime >= 50 && cfg.minOpenTime <= 2000) ? cfg.minOpenTime : 100;
             setVal('cfg-minOpenTime', minOpen);
             if (cfg.minOpenTime !== minOpen) cfg.minOpenTime = minOpen;
-            // Валидация коррекции скорости (0-200%, default 100)
+            // А17. Старые 0–9% показываем как в расчёте до первой правки.
             const headCorr = (cfg.speedHeadCorr >= 0 && cfg.speedHeadCorr <= 200) ? cfg.speedHeadCorr : 100;
             const bodyCorr = (cfg.speedBodyCorr >= 0 && cfg.speedBodyCorr <= 200) ? cfg.speedBodyCorr : 100;
             setVal('cfg-speedHeadCorr', headCorr);
@@ -2264,9 +2264,9 @@
             if (key === 'power') cfg[key] = Math.max(100, Math.min(7000, cfg[key]));
             if (key === 'asVolume') cfg[key] = Math.max(1000, Math.min(10000, cfg[key]));
             if (key === 'mixerOnTime' || key === 'mixerOffTime') cfg[key] = Math.max(1, Math.min(300, cfg[key]));
-            // Ограничения диапазона для коррекции скорости (0-200%)
+            // А17. Новые поправки голов и тела ограничиваем отдельно (10–200%).
             if (key === 'speedHeadCorr' || key === 'speedBodyCorr') {
-                if (cfg[key] < 0) cfg[key] = 0;
+                if (cfg[key] < 10) cfg[key] = 10;
                 if (cfg[key] > 200) cfg[key] = 200;
             }
             // А17. Циклы сохраняются по кнопке, время открытия — сразу.

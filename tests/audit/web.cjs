@@ -651,7 +651,20 @@ function rangeProbe(file) {
     }
     // Проверяем реальную кнопку и показанное значение вплоть до края диапазона.
     const mixer = [1,5,6,10,299,300];
+    const corrections = [-9,-10,10,-100,100,199,200];
+    // Фактический расчёт индикатора тела при штатной базе 500 мл/ч на кВт.
+    const calc = file === 'index.html'
+        ? one(html, /const power = cfg\.power \|\| 3000;\s*const speedBodyCorr = [^\n]+\s*const bodySpeedCalc = [^\n]+\s*bodySpeedCalcEl\.textContent = bodySpeedCalc;/g)
+        : one(html, /const pw=cfg\.power\|\|3000;const sc=[^\n]+\s*hs\('mon-body-speed-calc',[^\n]+/g);
+    function verifyBody(percent) {
+        const node = {};
+        vm.runInNewContext(calc, {cfg:{power:2000,speedBodyCorr:percent}, bodySpeedCalcEl:node,
+            hs(id, value) { if (id === 'mon-body-speed-calc') node.textContent = value; }}, {timeout:1000});
+        assert.equal(Number(node.textContent), 10 * percent);
+    }
     for (const [group, key, cases, step] of [
+        ['headCorr','speedHeadCorr',corrections,1],
+        ['bodyCorr','speedBodyCorr',corrections,1],
         ['cycles','cycleLim',[-1,1,-2,2,3,-5],1],
         ['opening','minOpenTime',[-50,50,-1500,1999,2000],10],
         ['distHeat','razgonTemp',[-30,30,-78,79,80,-99],1],
@@ -677,25 +690,28 @@ function rangeProbe(file) {
                     return new Promise(() => {});
                 }
             });
-            // Горизонтальная форма передаёт эти два поля сразу.
-            const auto = key === 'minOpenTime' || (step === 100 && file !== 'index.html');
+            // Поправки и время открытия передаются сразу на обеих страницах.
+            const correction = group === 'headCorr' || group === 'bodyCorr';
+            const auto = correction || key === 'minOpenTime' || (step === 100 && file !== 'index.html');
             if (auto) vm.runInContext(source(html, 'autoSaveSetting'), ctx, {timeout:1000});
             const sign = (step === 5 ? start < 10 : input < 0) ? '-' : '';
             // Для общей температуры выбираем строку нужного меню и сверяем оба индикатора.
             const id = 'cfg-' + key + (group === 'rectHeat' ? '_rect' : '');
-            const markup = step === 1 ? html.split('\n').filter(line => line.includes('id="' + id + '"')).join('\n') : html;
+            const markup = step === 1 && !correction ? html.split('\n').filter(line => line.includes('id="' + id + '"')).join('\n') : html;
             const action = one(markup, new RegExp("adjCfg\\('" + key + "',\\s*" + sign + step + "\\)", 'g'));
             vm.runInContext(functions.join('\n'), ctx, {timeout:1000});
             // Перед нажатием проверяем открытие формы без подмены времени и отправки.
-            if (key === 'minOpenTime') {
+            if (correction || key === 'minOpenTime') {
                 ctx.updateConfigDisplay();
                 assert.equal(Number(node.textContent), start);
+                if (group === 'bodyCorr') verifyBody(start);
                 assert.equal(ctx.currentData.cfg[key], start);
                 assert.equal(row.body, undefined);
             }
             vm.runInContext(action, ctx, {timeout:1000});
             if (!auto) ctx.saveSettings();
             row.shown = Number(node.textContent);
+            if (group === 'bodyCorr') verifyBody(row.shown);
             if (key === 'razgonTemp') assert.equal(Number(mirror.textContent), row.shown);
             if (!auto && row.shown === start) assert.equal(row.body, undefined);
             else assert.deepEqual(row.body, {[key]:row.shown});

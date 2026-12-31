@@ -71,8 +71,8 @@ private:
       case 4: cfg.power = value; break;
       case 5: cfg.asVolume = value; break;
       case 6: cfg.minOpenTime = SettingRanges::minOpen.bounded(value); break;      // НОВЫЙ
-      case 7: cfg.speedHeadCorr = value; break;    // НОВЫЙ
-      case 8: cfg.speedBodyCorr = value; break;    // НОВЫЙ
+      case 7: cfg.speedHeadCorr = SettingRanges::speedCorr.bounded(value); break;    // НОВЫЙ
+      case 8: cfg.speedBodyCorr = SettingRanges::speedCorr.bounded(value); break;    // НОВЫЙ
       case 9: cfg.chekwifi = value; break;
     }
   }
@@ -128,6 +128,7 @@ public:
       tempEditValue += settingsItems[selectedItem].step;
       // А17. Учитываем и старые значения за пределами диапазона.
       if (selectedItem == 6) tempEditValue = SettingRanges::minOpen.bounded(tempEditValue);
+      if (selectedItem == 7 || selectedItem == 8) tempEditValue = SettingRanges::speedCorr.bounded(tempEditValue);
       if (tempEditValue > settingsItems[selectedItem].maxVal) {
         tempEditValue = settingsItems[selectedItem].maxVal;
       }
@@ -146,6 +147,7 @@ public:
       tempEditValue -= settingsItems[selectedItem].step;
       // А17. Учитываем и старые значения за пределами диапазона.
       if (selectedItem == 6) tempEditValue = SettingRanges::minOpen.bounded(tempEditValue);
+      if (selectedItem == 7 || selectedItem == 8) tempEditValue = SettingRanges::speedCorr.bounded(tempEditValue);
       if (tempEditValue < settingsItems[selectedItem].minVal) {
         tempEditValue = settingsItems[selectedItem].minVal;
       }
