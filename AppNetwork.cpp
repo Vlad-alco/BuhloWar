@@ -1162,12 +1162,12 @@ void AppNetwork::handleApiSettings() {
     int newMidterm = (newMidtermF >= 0.0f) ? (int)round(newMidtermF * 10.0f) : -1;
     int newMidtermAbv = (newMidtermAbvF >= 0.0f) ? (int)round(newMidtermAbvF * 10.0f) : -1;
 
+    // А15. Сравниваем целые десятые. Если изменились оба поля, ведёт температура.
     if (newMidterm != -1 && newMidterm != cfg.midterm) {
-        cfg.midterm = constrain(newMidterm, 0, 980); // 0..98.0°C (x10) — приведённая к 760
-        int calcAbv = (int)round(configManager->getOutputABVForTemp(cfg.midterm * 0.1f, midtermRefPressure) * 10.0f);
-        cfg.midterm_abv = constrain(calcAbv, 0, 980);
-    } 
-    else if (newMidtermAbv != -1 && newMidtermAbv > 0) {
+        configManager->setMidtermTemperature(cfg, constrain(newMidterm, 0, 980));
+    }
+    // Не пересчитываем температуру из прежней крепости при сохранении других полей.
+    else if (newMidtermAbv > 0 && newMidtermAbv != cfg.midterm_abv) {
         cfg.midterm_abv = constrain(newMidtermAbv, 0, 980); // 0..98.0% (x10)
         cfg.midterm = (int)round(configManager->getTempForOutputABV(cfg.midterm_abv * 0.1f, midtermRefPressure) * 10.0f);
         cfg.midterm = constrain(cfg.midterm, 0, 980);

@@ -63,7 +63,8 @@ private:
     switch(itemIndex) {
       case 0: cfg.razgonTemp = value; break;
       case 1: cfg.bakStopTemp = value; break;
-      case 2: cfg.midterm = value; break;      // НОВЫЙ CASE
+      // А15. При подтверждении обновляем обе уставки. «Назад» сюда не попадает.
+      case 2: config->setMidtermTemperature(cfg, value); break;
       case 3: cfg.heaterType = value; break;
       case 4: cfg.fullPwr = (value == 1); break;
       case 5: cfg.valveuse = (value == 1); break;

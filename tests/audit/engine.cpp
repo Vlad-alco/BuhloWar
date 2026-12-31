@@ -490,13 +490,54 @@ static void menuProbe(const string& scenario, const char* payload) {
         if (scenario == "webAbv") applyMidterm(cfg, R"({"midterm":92.0,"midterm_abv":49.2})");
         else applyMidterm(cfg, R"({"midterm":94.0,"midterm_abv":51.1})");
         handleApiSettingsProbe(cfg);
-    } else if (scenario == "low" || scenario == "lowpost") {
-        applyMidterm(cfg, R"({"midterm":35.0})");
-        handleApiSettingsProbe(cfg);
+    } else if (scenario == "low" || scenario == "lowpost" ||
+               scenario == "oldCancel" || scenario == "oldConfirm" || scenario == "oldOther") {
+        // Реальное старое значение загружается из памяти, а не задаётся новым запросом.
+        cfg.midterm = 350;
+        cfg.midterm_abv = 944;
+        configManager.saveConfig();
+        reload();
         if (scenario == "lowpost") {
             applyMidterm(cfg, payload);
             handleApiSettingsProbe(cfg);
+        } else if (scenario == "oldOther") {
+            editItem(dist, 4, -1, false);
+        } else if (scenario != "low") {
+            editItem(dist, 2, 570, scenario == "oldCancel");
         }
+    } else if (scenario == "manual" || scenario == "manualPost" ||
+               scenario == "manualSame" || scenario == "rounded" || scenario == "zeroAbv") {
+        // Обратный пересчёт из 97,0 дал бы 35,1 вместо введённых оператором 35,0.
+        applyMidterm(cfg, R"({"midterm_abv":35.0})");
+        handleApiSettingsProbe(cfg);
+        assert(cfg.midterm == 970 && cfg.midterm_abv == 350);
+        if (scenario == "manualSame") {
+            editItem(dist, 2, 0, false);
+        } else if (scenario != "manual") {
+            if (scenario == "rounded") applyMidterm(cfg, R"({"midterm":97.04,"midterm_abv":35.04})");
+            else if (scenario == "zeroAbv") applyMidterm(cfg, R"({"midterm_abv":0})");
+            else applyMidterm(cfg, payload);
+            handleApiSettingsProbe(cfg);
+        }
+    } else if (scenario == "lower" || scenario == "lowerPost") {
+        editItem(dist, 2, -135, false);
+        reload();
+        if (scenario == "lowerPost") {
+            applyMidterm(cfg, payload);
+            handleApiSettingsProbe(cfg);
+        }
+    } else if (scenario == "powerExit") {
+        // До выхода подтверждённая правка остаётся в ОЗУ. Соседние настройки не пишутся.
+        const auto initial = EEPROM.bytes;
+        for (int n = 0; n < 4; ++n) dist.handleDownButton();
+        dist.handleSetButton();
+        dist.handleDownButton();
+        dist.handleSetButton();
+        assert(!cfg.fullPwr && EEPROM.bytes == initial);
+        dist.handleBackButton();
+        auto expected = initial;
+        expected.at(ADDR_FULL_PWR) = 0;
+        assert(EEPROM.bytes == expected);
     } else if (scenario == "post") {
         editItem(dist, 2, 20, false);
         reload();

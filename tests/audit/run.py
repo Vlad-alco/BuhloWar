@@ -388,39 +388,51 @@ def menu_checks(tmp, exe):
                 raise ValueError("Исходное значение совпало с целью: " + key)
             expected = series([{key: float(target) if isinstance(before[key], float)
                                 else target}] * 3, key)
-            known = "False/True/True" if key == "fullPwr" else None
-            yield "A15", name + "." + key, series(rows, key), expected, known
+            yield "A15", name + "." + key, series(rows, key), expected, None
             if key == "midterm":
-                yield "A15", "abv", series(rows, "midterm_abv"), "49.2/49.2/49.2", "56.0/56.0/56.0"
+                yield "A15", "abv", series(rows, "midterm_abv"), "49.2/49.2/49.2", None
                 samples["mid"] = rows[-1]
             if key == "fullPwr":
                 samples["power"] = rows[-1]
 
-    for name, target, known in [
-        ("cancel", "True/True/True", None),
-        ("reverse", "True/True/True", "True/False/False"),
-        ("blank", "False/False/False", "False/True/True"),
-        ("masked", "False/False/False", None),
+    for name in ("cancel", "reverse", "blank", "masked", "powerExit"):
+        target = name in ("cancel", "reverse")
+        yield "A15", name, series(read(name)[1], "fullPwr"), "/".join([str(target)] * 3), None
+    yield "A15", "heater2", "/".join(map(str, read("heater")[1])), "0/0/0", None
+
+    def pairs(rows):
+        # Стенд String(float, 1) использует std::to_string, выводит шесть знаков.
+        # Проверяем шаг в одну десятую с допуском на перевод float в текст.
+        def tenth(v):
+            value = round(v, 1)
+            if abs(v - value) > 0.00001:
+                raise ValueError(f"Вне сетки десятых: {v}")
+            return value
+        return [(tenth(r["midterm"]), tenth(r["midterm_abv"])) for r in rows]
+
+    for name, target in [
+        ("webAbv", (94, 49.2)), ("webBoth", (94, 49.2)), ("lower", (78.5, 94.4)),
+        ("oldCancel", (35, 94.4)), ("oldOther", (35, 94.4)), ("oldConfirm", (92, 56)),
+        ("manual", (97, 35)), ("manualSame", (97, 35)), ("rounded", (97, 35)), ("zeroAbv", (97, 35)),
     ]:
-        yield "A15", name, series(read(name)[1], "fullPwr"), target, known
-    yield "A15", "heater2", "/".join(map(str, read("heater")[1])), "0/0/0", "0/1/1"
-    for name in ("webAbv", "webBoth"):
         rows = read(name)[1]
-        pairs = "/".join(f"{r['midterm']:.1f}+{r['midterm_abv']:.1f}" for r in rows)
-        yield "A15", name, pairs, "94.0+49.2/94.0+49.2/94.0+49.2", None
+        yield "A15", name, pairs(rows), [target] * 3, None
+        if name in ("manual", "lower"):
+            samples[name] = rows[-1]
     samples["web"] = read("web")[1][-1]
     samples["low"] = read("low")[1][-1]
     pages = json.loads(execute(["node", str(HERE / "web.cjs"), "menu", json.dumps(samples)], ROOT))
     for page in ("index.html", "index_landscape_knob.html"):
         data = pages[page]
-        yield "A15", page + ".power", data["power"]["full"], "NO", "YES"
+        yield "A15", page + ".power", data["power"]["full"], "NO", None
         yield "A15", page + ".web", data["web"]["pair"], "94.0/49.2", None
-        yield "A15", page + ".lcd", data["mid"]["pair"], "94.0/49.2", "94.0/56.0"
-        for which, name, target, known in [("mid", "post", 94, 92), ("low", "lowpost", 35, 78.5)]:
-            payload = data[which]["payload"]
-            rows = read(name, payload)[1]
-            yield "A15", page + "." + name, series(rows, "midterm"), "/".join(
-                [str(float(target))] * 3), "/".join([str(float(known))] * 3)
+        yield "A15", page + ".lcd", data["mid"]["pair"], "94.0/49.2", None
+        for which, name, target in [
+            ("mid", "post", (94, 49.2)), ("low", "lowpost", (35, 94.4)),
+            ("manual", "manualPost", (97, 35)), ("lower", "lowerPost", (78.5, 94.4)),
+        ]:
+            rows = read(name, data[which]["payload"])[1]
+            yield "A15", page + "." + name, pairs(rows), [target] * 3, None
 
 
 def overlap_checks(tmp, exe):

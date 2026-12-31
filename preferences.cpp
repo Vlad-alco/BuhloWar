@@ -502,9 +502,19 @@ void ConfigManager::saveConfig() {
   Serial.println("Full config saved to EEPROM");
 }
 
+// А15. Уставка относится к 760 мм рт. ст. Фактическое давление учитывает движок.
+// Повторное подтверждение прежнего числа не должно менять введённую вручную крепость.
+void ConfigManager::setMidtermTemperature(SystemConfig& cfg, int tenths) {
+  if (tenths == cfg.midterm) return;
+  cfg.midterm = tenths;
+  cfg.midterm_abv = (int)round(getOutputABVForTemp(tenths * 0.1f, 760.0f) * 10.0f);
+}
+
 void ConfigManager::saveDistConfig() {
   writeInt(ADDR_RAZGON_TEMP, currentConfig.razgonTemp);
   writeInt(ADDR_BAK_STOP_TEMP, currentConfig.bakStopTemp);
+  // А15. Сохраняем подтверждённый выбор DIST вместе с остальными полями этого меню.
+  writeBool(ADDR_FULL_PWR, currentConfig.fullPwr);
   writeInt(ADDR_HEATER_TYPE, currentConfig.heaterType);
   writeBool(ADDR_MIXER_ENABLED, currentConfig.mixerEnabled);
   writeInt(ADDR_MIXER_ON_TIME, currentConfig.mixerOnTime);

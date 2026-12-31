@@ -259,6 +259,9 @@ public:
     float getTempForOutputABV(float targetAbv, float pressure_mmHg);
     // Расчет крепости в струе по температуре куба
     float getOutputABVForTemp(float temp, float pressure_mmHg);
+
+  // А15. Общий пересчёт для меню DIST и полученной копии веб-настроек.
+  void setMidtermTemperature(SystemConfig& cfg, int tenths);
     // ================================================
 
 private:
