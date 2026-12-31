@@ -76,6 +76,19 @@ struct CommandEndpoint {
     void handleApiCommand();
 };
 // run.py берёт актуальные функции из .ino и AppNetwork.cpp при каждой сборке.
+// Изолированный экран для проверки однократного сообщения А14.
+namespace migrationScreen {
+    AppState currentState = STATE_MAIN_MENU;
+    struct Screen {
+        std::array<string, 4> lines;
+        int row = 0;
+        void clear() { lines.fill(""); }
+        void setCursor(int, int n) { row = n; }
+        void print(const char* line) { lines.at(row) = line; }
+        void display() { clear(); lines[0] = "menu"; }
+    } lcd;
+    Screen* mainMenu = &lcd;
+}
 #include "extracted.inc"
 
 void tick(int ms) {
@@ -196,7 +209,6 @@ static void storageProbe(const string& scenario) {
             }
         };
         reserve(ADDR_ENG_CALIB_CAP_SEC, 4);
-        reserve(ADDR_VALVE_BODY_CAP_HEADS, 4);
         reserve(ADDR_ENG_CALIB_FLUSH_SEC, 4);
         reserve(ADDR_CONFIG_VERSION, 1);
         reserve(ADDR_HEADS_MANUAL_ML, 4);
@@ -204,12 +216,28 @@ static void storageProbe(const string& scenario) {
         out << separate;
         return;
     }
+    // А13. Старое число из общей ячейки не определяет производительность.
+    if (scenario == "ambiguous" || scenario == "equal" || scenario == "zero") {
+        int prior = scenario == "ambiguous" ? 125 : scenario == "equal" ? 15 : 0;
+        EEPROM.write(ADDR_CONFIG_VERSION, 2);
+        configManager.writeInt(ADDR_ENG_CALIB_FLUSH_SEC, prior);
+        configManager.writeInt(ADDR_VALVE_BODY_CAP, 290);
+        configManager.begin();
+        assert(cfg.calibFlushSec == 15 && cfg.valve_body_capacity == 290);
+        assert(configManager.startupReview().count == 1);
+        assert(configManager.startupReview().details.find(std::to_string(prior)) != string::npos);
+        cfg.calibFlushSec = 27;
+        configManager.saveConfig();
+        configManager.saveRectConfig();
+        EEPROM.bytes = EEPROM.persisted;
+        configManager.begin();
+        assert(!configManager.startupReview().count);
+        out << cfg.valve_body_capacity << "/" << cfg.calibFlushSec;
+        return;
+    }
     configManager.begin();
     const auto version = EEPROM.read(ADDR_CONFIG_VERSION);
     const bool valve = scenario == "standard" || scenario == "kss" || scenario == "control";
-    cfg.valve_body_capacity_heads = 125;
-    if (valve || scenario == "zero") cfg.valve_body_capacity_heads = 0;
-    if (scenario == "equal") cfg.valve_body_capacity_heads = 15;
     cfg.calibFlushSec = 15;
     cfg.headsManualMl = 234;
     cfg.teloRefDelayMin = 7;
@@ -218,16 +246,6 @@ static void storageProbe(const string& scenario) {
     cfg.valve_body_capacity = 100;
     cfg.minOpenTime = 100;
     cfg.speedHeadCorr = 100;
-    if (scenario == "ambiguous") {
-        // Одинаковы ли все 512 байт после записи разных калибровок при том же сливе?
-        cfg.valve_body_capacity_heads = 0;
-        configManager.saveConfig();
-        const auto first = EEPROM.bytes;
-        cfg.valve_body_capacity_heads = 125;
-        configManager.saveConfig();
-        out << (EEPROM.bytes == first);
-        return;
-    }
     const bool web = scenario == "web" || scenario == "profile" || scenario == "flush";
     if (web) {
         if (scenario == "profile") handleLoadProfileProbe(cfg);
@@ -265,9 +283,9 @@ static void storageProbe(const string& scenario) {
             if (!i) { out << "|"; reload(); }
         }
     } else {
-        out << cfg.valve_body_capacity_heads << "/" << cfg.calibFlushSec << "|";
+        out << cfg.valve_body_capacity << "/" << cfg.calibFlushSec << "|";
         reload();
-        out << cfg.valve_body_capacity_heads << "/" << cfg.calibFlushSec;
+        out << cfg.valve_body_capacity << "/" << cfg.calibFlushSec;
     }
 }
 
@@ -276,6 +294,54 @@ static void storageProbe(const string& scenario) {
 static void migrationProbe(const string& scenario) {
     auto& cfg = configManager.getConfig();
     auto& out = std::cout;
+    if (scenario == "powerCut") {
+        // Пропадание питания до и после единственной записи, без частичной порчи блока.
+        configManager.writeInt(ADDR_HEAD_OPEN_SEC, 1200);
+        configManager.writeInt(ADDR_MIDTERM, 92);
+        configManager.writeInt(ADDR_ENG_CALIB_FLUSH_SEC, 125);
+        const auto old = EEPROM.bytes;
+        EEPROM.trace = true;
+        configManager.begin();
+        const auto updated = EEPROM.persisted;
+        assert(EEPROM.snapshots.size() == 1 && updated != old);
+        for (const auto& image : {old, updated}) {
+            EEPROM.bytes = EEPROM.persisted = image;
+            EEPROM.snapshots.clear();
+            configManager.begin();
+            assert(EEPROM.snapshots.size() == (image == old ? 1 : 0));
+            assert(EEPROM.persisted == updated && cfg.midterm == 920 && cfg.headOpenSec == 1);
+            assert(cfg.calibFlushSec == 15 && !configManager.startupReview().failed);
+        }
+        out << 1; return;
+    }
+    if (scenario == "review") {
+        EEPROM.write(ADDR_CONFIG_VERSION, 2);
+        configManager.writeInt(ADDR_HEAD_OPEN_SEC, 1200);
+        configManager.writeInt(ADDR_MIDTERM, 92);
+        configManager.writeInt(ADDR_MIDTERM_ABV, 43);
+        configManager.writeInt(ADDR_ENG_CALIB_FLUSH_SEC, 27);
+        configManager.begin();
+        const auto& r = configManager.startupReview();
+        assert(!r.failed && r.count == 4 && r.details.find("1200") != string::npos);
+        migrationScreen::logReview();
+        assert(logger.count("EEPROM v3:") == 1 && logger.count("1200") == 1);
+        auto& lines = migrationScreen::lcd.lines;
+        migrationScreen::showConfigReview();
+        assert(lines[0].find("15s") != string::npos && lines[1] == "Old:27");
+        assert(lines[2].find("1200 s") != string::npos);
+        clockms += 6000;
+        migrationScreen::showConfigReview();
+        assert(lines[1] == "TEMP 9.2 C" && lines[2] == "ABV 4.3 %");
+        clockms += 6000;
+        migrationScreen::showConfigReview();
+        assert(lines[0] == "menu");
+        assert(cfg.headOpenSec == 1200 && cfg.midterm == 92 && cfg.midterm_abv == 43);
+        assert(cfg.calibFlushSec == 15 && EEPROM.read(ADDR_CONFIG_VERSION) == 3);
+        EEPROM.bytes = EEPROM.persisted;
+        configManager.begin();
+        assert(!r.count && cfg.headOpenSec == 1200 && cfg.midterm == 92 && cfg.midterm_abv == 43);
+        out << 1; return;
+    }
     const bool v1 = scenario == "v1";
     const bool v2 = scenario == "current" || scenario == "small";
     const bool blank = scenario == "blank";
@@ -290,7 +356,26 @@ static void migrationProbe(const string& scenario) {
         configManager.writeInt(ADDR_BAK_STOP_TEMP, 99);
         configManager.writeInt(ADDR_HEADS_MANUAL_ML, 234);
     }
+    if (scenario == "writeError" || scenario == "readError")
+        configManager.writeInt(ADDR_ENG_CALIB_FLUSH_SEC, 125);
     const auto original = EEPROM.bytes;
+    if (scenario == "writeError" || scenario == "readError") {
+        EEPROM.persisted = original;
+        EEPROM.failCommit = scenario == "writeError";
+        EEPROM.badReadback = !EEPROM.failCommit;
+        configManager.begin();
+        assert(configManager.startupReview().failed && EEPROM.bytes == original);
+        migrationScreen::logReview();
+        assert(logger.count("EEPROM ERROR") == 1 && !logger.count("Config loaded OK"));
+        migrationScreen::showConfigReview();
+        assert(migrationScreen::lcd.lines[0] == "EEPROM ERROR");
+        assert(cfg.headOpenSec == 1 && cfg.midterm == 920 && cfg.calibFlushSec == 15);
+        EEPROM.bytes = EEPROM.persisted;
+        EEPROM.failCommit = EEPROM.badReadback = false;
+        configManager.begin();
+        assert(!configManager.startupReview().failed && cfg.headOpenSec == 1 && cfg.midterm == 920);
+        out << 1; return;
+    }
     EEPROM.trace = true;
     configManager.begin();
     EEPROM.trace = false;
@@ -302,6 +387,7 @@ static void migrationProbe(const string& scenario) {
     if (scenario == "commits") {
         // Ни одна сохранённая версия не должна обещать пересчёт, которого ещё нет.
         bool times = true, tenths = true, reached = false;
+        assert(EEPROM.snapshots.size() == 1 && EEPROM.read(ADDR_CONFIG_VERSION) == 3);
         for (const auto& saved : EEPROM.snapshots) {
             EEPROM.bytes = saved;
             const auto v = EEPROM.read(ADDR_CONFIG_VERSION);
@@ -325,7 +411,7 @@ static void migrationProbe(const string& scenario) {
         // Пропускаем только поля обеих миграций и ячейки из А13.
         for (int addr : {ADDR_HEAD_OPEN_SEC, ADDR_HEAD_CLOSE_SEC, ADDR_BODY_OPEN_SEC,
                          ADDR_BODY_CLOSE_SEC, ADDR_MIDTERM, ADDR_MIDTERM_ABV,
-                         ADDR_VALVE_BODY_CAP_HEADS, ADDR_ENG_CALIB_FLUSH_SEC})
+                         ADDR_ENG_CALIB_FLUSH_SEC})
             for (int i = 0; i < 4; ++i) after.at(addr+i) = original.at(addr+i);
         after.at(ADDR_CONFIG_VERSION) = original.at(ADDR_CONFIG_VERSION);
         out << (after == original);
@@ -380,7 +466,6 @@ static void menuProbe(const string& scenario, const char* payload) {
     cfg = SystemConfig{};
     cfg.power = 1000;
     cfg.tsaLimit = 50;
-    cfg.valve_body_capacity_heads = cfg.calibFlushSec; // изолируем А13
     cfg.fullPwr = scenario != "reverse";
     EEPROM.write(ADDR_CONFIG_VERSION, 2); // пересчёт А14 уже выполнен
     cfg.midterm = 900;
@@ -450,7 +535,6 @@ static void overlapProbe(const string& scenario, const char* arg) {
     auto& cfg = configManager.getConfig();
     cfg.mixerEnabled = true;
     cfg.razgonTemp = 78;
-    cfg.valve_body_capacity_heads = cfg.calibFlushSec;
     cfg.midterm = 920;
     cfg.midterm_abv = 560;
     EEPROM.write(ADDR_CONFIG_VERSION, 2);
@@ -563,7 +647,6 @@ static void overlapProbe(const string& scenario, const char* arg) {
 static void rangeProbe(const string& mode, const char* payload) {
     auto& cfg = configManager.getConfig();
     cfg = SystemConfig{};
-    cfg.valve_body_capacity_heads = cfg.calibFlushSec; // изолируем А13
     cfg.midterm = 920;
     cfg.midterm_abv = 560;
     EEPROM.write(ADDR_CONFIG_VERSION, 2);
@@ -1827,7 +1910,6 @@ int main(int argc, char** argv) {
             cfg.speedHeadCorr = 80;
             cfg.speedBodyCorr = 90;
             cfg.valve_body_capacity = 100;
-            cfg.valve_body_capacity_heads = 100;
             engine.changeStage(Stage::GOLOVY);
             engine.speedGolovy = 360;
             engine.speedTelo = 700;
@@ -2333,6 +2415,24 @@ int main(int argc, char** argv) {
             assert(!data.isTsaValid() && data.tsa.fresh() && engine.alarmTSA_Active);
         }
         out << 1;
+        return 0;
+    }
+    if (test == "bch.oldProfile" || test == "bch.oldSettings") {
+        // Реальный разбор старого поля и полного запроса, включая сохранение.
+        configManager.begin();
+        cfg.calibFlushSec = 27;
+        configManager.saveConfig();
+        const char* payload = R"({"valve_body_capacity_heads":999,"valve_body_capacity":290})";
+        if (test == "bch.oldProfile") profileRequest(&http, payload);
+        else {
+            http.body = payload;
+            settingsRequest(&http, [](){});
+        }
+        assert(http.code == 200 && cfg.valve_body_capacity == 290 && cfg.calibFlushSec == 27);
+        assert(menuJson().find("valve_body_capacity_heads") == string::npos);
+        cfg = SystemConfig{};
+        configManager.loadConfig();
+        out << cfg.valve_body_capacity << "/" << cfg.calibFlushSec;
         return 0;
     }
     if (test.rfind("range.", 0) == 0) {

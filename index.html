@@ -251,6 +251,12 @@
 </head>
 <body class="min-h-screen bg-gray-900 text-gray-200">
     <!-- А06. Вопрос принадлежит движку. Закрываем его только по следующему снимку. -->
+    <!-- А14. Неблокирующая сверка на время ожидания. Закрытие не меняет настройки. -->
+    <aside id="config-review" role="status" hidden style="position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);z-index:90;width:min(90vw,36rem);max-height:35vh;overflow:auto;background:#182331;color:#fff4d0;padding:12px;border:1px solid #d6a64e;border-radius:10px">
+        <button type="button" style="float:right;padding:4px 10px;color:inherit" onclick="currentData.reviewClosed=currentData.bootId;this.parentElement.hidden=true">Закрыть</button>
+        <strong>Проверка настроек при включении</strong>
+        <div id="config-review-text"></div>
+    </aside>
     <dialog id="loss-panel" aria-labelledby="loss-heading" oncancel="event.preventDefault()">
         <div id="loss-alarm" role="alert" hidden></div>
         <h2 id="loss-heading">Потеря показаний</h2>
@@ -1284,7 +1290,7 @@
                 if (newData.cfg) {
                     currentData.cfg = newData.cfg;
                     if (pendingCfg) {
-                        ['valve_head_capacity','valve_body_capacity','valve0_body_capacity','valve_body_capacity_heads'].forEach(k => {
+                        ['valve_head_capacity','valve_body_capacity','valve0_body_capacity'].forEach(k => {
                             if (newData.cfg[k] !== undefined) pendingCfg[k] = newData.cfg[k];
                         });
                     }
@@ -1324,6 +1330,13 @@
             if (currentData.stage === 'FINISHING' || currentData.stage === 'FINISHING_WORK') {
                 const wizard = document.getElementById('calib-wizard-panel');
                 if (wizard) wizard.style.display = 'none';
+            }
+            // Не закрываем органы управления при процессе или ожидающем запуске.
+            const review = document.getElementById('config-review');
+            if (review) {
+                review.hidden = active || !!currentData.startPending || !currentData.configReview ||
+                    currentData.reviewClosed === currentData.bootId;
+                if (!review.hidden) document.getElementById('config-review-text').textContent = currentData.configReview;
             }
             const wd = document.getElementById('wdt-state');
             if (wd) {
@@ -2132,6 +2145,7 @@
             if (currentData.bootId && currentData.bootId !== data.bootId) currentData.retiredBoot = currentData.bootId;
             currentData.bootId = data.bootId;
             currentData.snapshot = data.snapshot;
+            currentData.configReview = data.configReview;
             currentData.sensorValid = data.sensorValid;
             currentData.readingAgeMs = data.readingAgeMs;
             if (data.runId && data.runId !== currentData.runId) {

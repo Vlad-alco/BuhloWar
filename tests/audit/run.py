@@ -116,6 +116,9 @@ void profileRequest(FakeServer* server, String content) {
     auto constrain = [](int v, int lo, int hi) { return std::clamp(v, lo, hi); };
     String filename = "test";
 """ + extract(profile, r"^    SystemConfig cfg;.*?^\}") + "\n"
+    # А14. Дисплей и строки журнала из фактической загрузки, без запуска сети.
+    wrapper += "\nnamespace migrationScreen {\n" + extract(ino, r"^static void showConfigReview\(\) \{.*?^\}") + "\n"
+    wrapper += "void logReview() {\n" + extract(ino, r"^  const auto& review = configManager.startupReview\(\);\n  if \(review.count\).*?^  if \(!review.failed\).*?;") + "\n}\n}\n"
     (tmp / "extracted.inc").write_text(buttons + "\n" + endpoint + wrapper, encoding="utf-8")
     exe = tmp / "model"
     execute([os.environ.get("CXX", "g++"), "-std=c++17", "-I.", "engine.cpp", "-o", str(exe)], tmp)
@@ -129,8 +132,6 @@ RECT = ("RECT",)
 ONCE = ("host",)
 # А14. До и после повторного чтения данных старой платы.
 corrected = "1/3/2/4/920/430|1/3/2/4/920/430"
-stale = "1/3/2/4/920/430|1200/3000/2000/4000/92/43"
-old_threshold = "1/3/2/4/920/430|1/3/2/4/92/43"
 CASES = [
     *[("A04", t, ONCE, "1", None) for t in ("reserve", "receipt", "order")],
     *[("A28", t, BOTH, "1", None) for t in ("restart", "repeat", "cancelTwice")],
@@ -269,40 +270,42 @@ CASES = [
     ("A12", "bmeLog", BOTH, "1/1/0", None),
     ("A12", "returnValid", RECT, "1/0", None),
     ("A12", "returnAbsent", RECT, "1/0", None),
+    ("A13", "bch.oldProfile", ONCE, "290/27", None),
+    ("A13", "bch.oldSettings", ONCE, "290/27", None),
     ("A13", "mem.cloudStrings", ONCE, "1", None),
-    ("A13", "mem.layout", ONCE, "1", "0"),
-    ("A13", "mem.ambiguous", ONCE, "0", "1"),
-    ("A13", "mem.blank", ONCE, "0/15|0/15", None),
-    ("A13", "mem.dist", ONCE, "0/15|0/15", None),
-    ("A13", "mem.equal", ONCE, "15/15|15/15", None),
+    # С55-03. BCH удалён. Теперь сверяем основную производительность и время слива.
+    ("A13", "mem.layout", ONCE, "1", None),
+    ("A13", "mem.ambiguous", ONCE, "290/27", None),
+    ("A13", "mem.equal", ONCE, "290/27", None),
+    ("A13", "mem.zero", ONCE, "290/27", None),
     ("A13", "mem.neighbors", ONCE, "234/7|234/7", None),
-    ("A13", "mem.zero", ONCE, "0/15|0/15", "15/15|15/15"),
-    ("A13", "mem.full", ONCE, "125/15|125/15", "15/15|15/15"),
-    ("A13", "mem.rect", ONCE, "125/15|125/15", "125/125|125/125"),
-    ("A13", "mem.pw", ONCE, "125/15|125/15", "125/125|125/125"),
-    ("A13", "mem.web", ONCE, "125/15|125/15", "125/125|125/125"),
-    ("A13", "mem.profile", ONCE, "125/15|125/15", "125/125|125/125"),
-    ("A13", "mem.flush", ONCE, "15", "125"),
+    *(("A13", "mem." + name, ONCE, "100/15|100/15", None)
+      for name in ("blank", "dist", "full", "rect", "pw", "web", "profile")),
+    ("A13", "mem.flush", ONCE, "15", None),
     ("A13", "mem.control", RECT, "100/11900", None),
-    ("A13", "mem.standard", RECT, "100/11900", "100/1700"),
-    ("A13", "mem.kss", RECT, "100/11900", "100/1700"),
-    # А14. Четыре времени клапанов, температура и крепость в десятых долях.
-    ("A14", "mig.blank", ONCE, "1/10/2/10/350/0|1/10/2/10/350/0", "1/10/2/10/350/0|1/10/2/10/35/0"),
-    ("A14", "mig.old", ONCE, corrected, stale),
-    ("A14", "mig.v1", ONCE, corrected, old_threshold),
+    ("A13", "mem.standard", RECT, "100/11900", None),
+    ("A13", "mem.kss", RECT, "100/11900", None),
+    # А14. Для новой памяти по А17 пороги 92,0 °C и 56,0%.
+    ("A14", "mig.blank", ONCE, "1/10/2/10/920/560|1/10/2/10/920/560", None),
+    ("A14", "mig.powerCut", ONCE, "1", None),
+    ("A14", "mig.review", ONCE, "1", None),
+    ("A14", "mig.writeError", ONCE, "1", None),
+    ("A14", "mig.readError", ONCE, "1", None),
+    ("A14", "mig.old", ONCE, corrected, None),
+    ("A14", "mig.v1", ONCE, corrected, None),
     ("A14", "mig.current", ONCE, corrected, None),
     ("A14", "mig.small", ONCE, "1/3/2/4/92/43|1/3/2/4/92/43", None),
     ("A14", "mig.full", ONCE, corrected, None),
-    ("A14", "mig.dist", ONCE, corrected, "1/3/2/4/920/430|1200/3000/2000/4000/920/430"),
-    ("A14", "mig.rect", ONCE, corrected, old_threshold),
+    ("A14", "mig.dist", ONCE, corrected, None),
+    ("A14", "mig.rect", ONCE, corrected, None),
     ("A14", "mig.both", ONCE, corrected, None),
-    ("A14", "mig.commits", ONCE, "1/1/1", "1/0/0"),
+    ("A14", "mig.commits", ONCE, "1/1/1", None),
     ("A14", "mig.untouched", ONCE, "1", None),
     ("A14", "mig.repeat", ONCE, "1", None),
     ("A14", "mig.threshold1", ("DIST",), "0", None),
-    ("A14", "mig.threshold2", ("DIST",), "0", "1"),
+    ("A14", "mig.threshold2", ("DIST",), "0", None),
     ("A14", "mig.head1", ONCE, "1/3", None),
-    ("A14", "mig.head2", ONCE, "1/3", "1200/3000"),
+    ("A14", "mig.head2", ONCE, "1/3", None),
 ]
 
 
@@ -854,6 +857,11 @@ def main():
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "sensor"], ROOT))
             for page in ("index.html", "index_landscape_knob.html"):
                 checks.append(("A06", page + ".sensor", pages[page], "ok", None))
+        if "A14" in groups:
+            import json
+            pages = json.loads(execute(["node", str(HERE / "web.cjs"), "review"], ROOT))
+            for page in ("index.html", "index_landscape_knob.html"):
+                checks.append(("A14", page + ".review", pages[page], "ok", None))
         if "A12" in groups:
             import json
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "bme"], ROOT))

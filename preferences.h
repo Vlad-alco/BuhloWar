@@ -57,7 +57,6 @@ enum EEPROMAddress {
   ADDR_VALVE_HEAD_CAP = 196,    // HCAP (мл/мин)
   ADDR_VALVE_BODY_CAP = 200,    // BCAP (мл/мин)
   ADDR_VALVE0_BODY_CAP = 204,   // B0CAP (мл/мин) для НО клапана
-  ADDR_VALVE_BODY_CAP_HEADS = 482,  // BCH (мл/мин) — capacity BODY NC на скорости голов
   ADDR_FULL_PWR = 208,
   ADDR_MIDTERM_ABV = 212,   // Крепость смены тары (%)     
   
@@ -155,7 +154,6 @@ struct SystemConfig {
   int valve_head_capacity = 100; // HCAP
   int valve_body_capacity = 100; // BCAP — capacity для скорости тела
   int valve0_body_capacity = 100; // B0CAP
-  int valve_body_capacity_heads = 0; // BCH — capacity BODY NC на скорости голов (0 = не калибровано)
   bool fullPwr = true; // Использовать полную мощность при разгоне (DIST)
   
   // === НОВЫЕ ПАРАМЕТРЫ КАЛИБРОВКИ КЛАПАНОВ ===
@@ -206,12 +204,24 @@ struct SystemConfig {
   // =============================
 };
 
+// А13/А14. Только результат текущей загрузки. После запуска сети данные не меняются.
+struct ConfigReview {
+  bool failed = false;
+  String details;
+  uint8_t count = 0;
+  char rows[7][21] = {};  // Слив, четыре времени и два порога. LCD 20 символов.
+  void add(const char* line, const String& explanation);
+};
+
 class ConfigManager {
 private:
   SystemConfig currentConfig;
+  ConfigReview review;
+  void migrateSettings();
   
 public:
   ConfigManager() {}
+  const ConfigReview& startupReview() const { return review; }
   
   void begin();
   void loadConfig(bool restoreProcess = true);

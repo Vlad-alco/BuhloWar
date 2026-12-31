@@ -100,6 +100,37 @@ static void reportWatchdog(const char* reason) {
   if (currentState == STATE_MAIN_MENU && mainMenu) mainMenu->display();
 }
 
+// Разовая сверка А13/А14. Две строки на страницу, без задержки загрузки.
+// При выходе из главного меню или старте приоритет у штатного экрана.
+static void showConfigReview() {
+  static bool finished = false;
+  static uint8_t next = 0;
+  static unsigned long shownAt = 0;
+  if (finished) return;
+  const auto& review = configManager.startupReview();
+  if (!review.count || currentState != STATE_MAIN_MENU || processEngine.isProcessRunning()
+      || sensorLossLcd.visible()) {
+    finished = true;
+    return;
+  }
+  if (next && millis() - shownAt < 6000) return;
+  if (next >= review.count) {
+    finished = true;
+    mainMenu->display();
+    return;
+  }
+  shownAt = millis();
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print(review.failed ? "EEPROM ERROR" : "EEPROM v3 Flush 15s");
+  for (int row = 1; row <= 2 && next < review.count; ++row) {
+    lcd.setCursor(0, row);
+    lcd.print(review.rows[next++]);
+  }
+  lcd.setCursor(0, 3);
+  lcd.print(review.failed ? "See system.log" : "Check units / log");
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.println("BuhloWar System v2.0");
@@ -168,7 +199,10 @@ void setup() {
   configManager.begin();
   bootMark("config", "done", stageStart);
 
-  logger.log("Config loaded OK");
+  // А13/А14. Один отчёт о переходе до запуска сети. Ошибка не считается успехом.
+  const auto& review = configManager.startupReview();
+  if (review.count) logger.log(String(review.failed ? "EEPROM ERROR: " : "EEPROM v3: ") + review.details);
+  if (!review.failed) logger.log("Config loaded OK");
   
   // Проверка "призрачного" процесса
   if (configManager.isProcessRunning()) {
@@ -574,6 +608,7 @@ void loop() {
   // 6. Кнопки
   const bool sensorWasVisible = sensorLossLcd.visible();
   checkButtons();
+  showConfigReview();
   
     // 7. Обновление экрана по таймеру (500ms - баланс между отзывчивостью и нагрузкой)
   trace.buttons = esp_timer_get_time();

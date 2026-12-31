@@ -1735,15 +1735,11 @@ void ProcessEngine::startStandardGolovy(SystemConfig& cfg) {
         if (cfg.bodyValveNC) {
             // Конфиг 3: Body(NC). Импульсный режим с capacity для голов
             // Сессия 18: capacity берём от ТОГО клапана, через который идёт отбор.
-            // При откалиброванном BCH (старые платы с 2-точечной калибровкой) — он;
-            // иначе BCAP (valve_body_capacity) — откалиброванная capacity этого же
-            // НЗ клапана. Прежний fallback на valve_head_capacity был ошибкой:
-            // клапана голов в этой конфигурации НЕТ, и тайминги считались от
-            // дефолтной/чужой capacity — фактическая скорость отличалась от
-            // настроенной в BCAP/HCAP раз, а счётчик объёма считал по цели.
+            // А13. Для голов через клапан тела НЗ используем его основную
+            // производительность. Скорость и поправка голов остаются отдельными.
             int openMs, closeMs;
             float targetSpeed = speedGolovy * (cfg.speedHeadCorr / 100.0f);
-            float bodyCapHeads = cfg.valve_body_capacity_heads > 0 ? (float)cfg.valve_body_capacity_heads : (float)cfg.valve_body_capacity;
+            float bodyCapHeads = (float)cfg.valve_body_capacity;
             calcValveTiming(targetSpeed, bodyCapHeads, openMs, closeMs);
             logger.log("GOLOVY ST: BodyNC heads timing: target=" + String(targetSpeed, 1)
                      + " ml/h, cap=" + String(bodyCapHeads, 1) + " ml/min");
@@ -1765,8 +1761,7 @@ float vHeadMin = 0;
 // Определяем актуальную пропускную способность в зависимости от конфига клапана
 // Сессия 18: клапан открыт НАСТОЯЩУЮ (не импульсит) — течёт его полная
 // пропускная способность: HCAP для клапана голов, BCAP для НЗ клапана тела,
-// B0CAP для НО клапана. BCH (импульсная capacity на скорости голов) тут не
-// применим, а главное — ЗНАЧЕНИЕ должно совпадать со счётчиком объёма в
+// B0CAP для НО клапана. Значение должно совпадать со счётчиком объёма в
 // handleGolovy (строка ~1152), иначе длительность этапа и накопленный объём
 // расходятся.
 float cap = cfg.useHeadValve    ? (float)cfg.valve_head_capacity :
@@ -1846,12 +1841,12 @@ void ProcessEngine::startKssStandard(SystemConfig& cfg) {
     } else {
         if (cfg.bodyValveNC) {
             // Сессия 18: как в startStandardGolovy — capacity ТОГО клапана, что
-            // импульсит (BCH при наличии, иначе BCAP этого же НЗ клапана).
+            // импульсит. Берём основную производительность этого НЗ клапана.
             // Прежний fallback на valve_head_capacity (клапана голов нет) давал
             // неверные тайминги — см. комментарий в startStandardGolovy.
             int openMs, closeMs;
             float targetSpeed = speedGolovy * (cfg.speedHeadCorr / 100.0f);
-            float bodyCapHeads = cfg.valve_body_capacity_heads > 0 ? (float)cfg.valve_body_capacity_heads : (float)cfg.valve_body_capacity;
+            float bodyCapHeads = (float)cfg.valve_body_capacity;
             calcValveTiming(targetSpeed, bodyCapHeads, openMs, closeMs);
             logger.log("GOLOVY KSS_STD: BodyNC heads timing: target=" + String(targetSpeed, 1)
                      + " ml/h, cap=" + String(bodyCapHeads, 1) + " ml/min");

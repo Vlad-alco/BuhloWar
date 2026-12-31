@@ -702,6 +702,11 @@ static void appendSafety(String& json, const ProcessFrame& f) {
 }
 
 static void appendFrameInfo(String& json, const ProcessFrame& f) {
+    // А14. Общий снимок для двух страниц. Только фиксированный текст и числа,
+    // сформированные при загрузке, без пользовательских строк и ключей.
+    const auto& review = ::configManager.startupReview();
+    if (review.count) json += "\"configReview\":\"" + review.details + "\",";
+
     json += "\"sensorSearch\":" + String(f.status.sensorSearch ? "true" : "false") + ",";
     appendSensorLoss(json, f.status.sensorLoss);
     const uint32_t age = uint32_t(millis() - f.atMs);
@@ -1187,7 +1192,6 @@ void AppNetwork::handleApiSettings() {
     
     cfg.valve_head_capacity = getInt("valve_head_capacity", cfg.valve_head_capacity);
     cfg.valve_body_capacity = getInt("valve_body_capacity", cfg.valve_body_capacity);
-    cfg.valve_body_capacity_heads = getInt("valve_body_capacity_heads", cfg.valve_body_capacity_heads);
     cfg.valve0_body_capacity = getInt("valve0_body_capacity", cfg.valve0_body_capacity);
     cfg.minOpenTime = getInt("minOpenTime", cfg.minOpenTime);
     cfg.speedHeadCorr = getInt("speedHeadCorr", cfg.speedHeadCorr);
@@ -1421,7 +1425,6 @@ String AppNetwork::buildCfgJson(const SystemConfig& cfg) {
     json += "\"calibration\":" + String(cfg.calibration ? "true" : "false") + ",";
     json += "\"valve_head_capacity\":" + String(cfg.valve_head_capacity) + ",";
     json += "\"valve_body_capacity\":" + String(cfg.valve_body_capacity) + ",";
-    json += "\"valve_body_capacity_heads\":" + String(cfg.valve_body_capacity_heads) + ",";
     json += "\"valve0_body_capacity\":" + String(cfg.valve0_body_capacity) + ",";
     json += "\"minOpenTime\":" + String(cfg.minOpenTime) + ",";
     json += "\"speedHeadCorr\":" + String(cfg.speedHeadCorr) + ",";
@@ -1587,7 +1590,6 @@ void AppNetwork::handleSaveProfile() {
     json += "\"calibration\":" + String(cfg.calibration ? "true" : "false") + ",";
     json += "\"valve_head_capacity\":" + String(cfg.valve_head_capacity) + ",";
     json += "\"valve_body_capacity\":" + String(cfg.valve_body_capacity) + ",";
-    json += "\"valve_body_capacity_heads\":" + String(cfg.valve_body_capacity_heads) + ",";
     json += "\"valve0_body_capacity\":" + String(cfg.valve0_body_capacity) + ",";
     json += "\"minOpenTime\":" + String(cfg.minOpenTime) + ",";
     json += "\"speedHeadCorr\":" + String(cfg.speedHeadCorr) + ",";
@@ -1951,7 +1953,6 @@ void AppNetwork::handleLoadProfile() {
     cfg.calibration = getBool("calibration", cfg.calibration);
     cfg.valve_head_capacity = getInt("valve_head_capacity", cfg.valve_head_capacity);
     cfg.valve_body_capacity = getInt("valve_body_capacity", cfg.valve_body_capacity);
-    cfg.valve_body_capacity_heads = getInt("valve_body_capacity_heads", cfg.valve_body_capacity_heads);
     cfg.valve0_body_capacity = getInt("valve0_body_capacity", cfg.valve0_body_capacity);
     cfg.minOpenTime = getInt("minOpenTime", cfg.minOpenTime);
     cfg.speedHeadCorr = getInt("speedHeadCorr", cfg.speedHeadCorr);

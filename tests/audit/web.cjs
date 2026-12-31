@@ -77,6 +77,35 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if (process.argv[2] === 'review') {
+        // Исполняем фрагмент обеих страниц с настоящими acceptFrame и syncData.
+        const panel = nodes['config-review'] = {};
+        const text = nodes['config-review-text'] = {};
+        const display = one(source(html, 'updateUI'), /const review = document.getElementById\('config-review'\);[\s\S]*?\n            \}/g);
+        const close = one(html, /currentData\.reviewClosed=currentData\.bootId;this\.parentElement\.hidden=true/g);
+        vm.runInContext('function notice(){const active=Boolean(currentData.process);\n' + display + '\n}', ctx);
+        for (const remote of [false,true]) {
+            const bootId = remote ? 'cloud' : 'local';
+            const event = {bootId, snapshot:1, process:0, stage:'IDLE', configReview:'9.2 °C <img>'};
+            await read(remote,0,20,25,0,event);
+            ctx.notice();
+            assert.ok(!panel.hidden);
+            assert.equal(text.textContent,event.configReview);
+            ctx.panel = panel;
+            vm.runInContext('(function(){' + close + '}).call({parentElement:panel})',ctx);
+            assert.ok(panel.hidden);
+            await read(remote,0,20,25,0,{...event,snapshot:2});
+            ctx.notice();
+            assert.ok(panel.hidden);
+            await read(remote,0,20,25,0,{...event,bootId:bootId+'2',process:2});
+            ctx.notice();
+            assert.ok(panel.hidden);
+            await read(remote,0,20,25,0,{...event,bootId:bootId+'2',snapshot:2,configReview:undefined});
+            ctx.notice();
+            assert.ok(panel.hidden);
+        }
+        return 'ok';
+    }
     if (process.argv[2] === 'bme') {
         vm.runInContext(source(html,'bmeDisplay') + '\n' + source(html,'updateBarometer'), ctx);
         const bar = nodes['baro-mercury'] = {style:{}};

@@ -146,17 +146,25 @@ struct Memory {
     // А14. Снимки содержимого при успешных commit только в опытах миграции.
     bool trace = false;
     std::vector<std::array<byte, 512>> snapshots;
+    // Образ после последнего успешного сохранения отдельно от рабочего буфера.
+    std::array<byte, 512> persisted{};
+    bool badReadback = false;
     bool failCommit = false;
     unsigned commitDelayMs = 0;
     bool commit() {
         clockms += commitDelayMs;
         if (failCommit) return false;
+        persisted = bytes;
         if (trace) snapshots.push_back(bytes);
         return true;
     }
     void write(int i, byte v) { bytes.at(i) = v; }
     byte read(int i) { return bytes.at(i); }
 } EEPROM;
+struct EEPROMClass {
+    bool begin(int size) { return size == 512; }
+    byte read(int i) { return EEPROM.persisted.at(i) ^ (EEPROM.badReadback && i == 486); }
+};
 
 // Четыре адреса DS18B20. Порядок адресов задаётся в engine.cpp.
 struct OneWire { OneWire(int) {} };
