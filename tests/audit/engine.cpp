@@ -140,6 +140,8 @@ struct Endpoint {
 };
 }
 #include "extracted.inc"
+#include <sstream>
+#include "csv25.inc"
 
 void tick(int ms) {
     // Соблюдаем порядок loop и даём датчикам закончить преобразование.
@@ -1648,6 +1650,80 @@ int main(int argc, char** argv) {
     }
     // А24. Будущий клапан тела проверяется даже при исправном отдельном клапане голов.
     // А24–А25. Сверяем две схемы подключения с независимым расчётом за интервал.
+    if (test.rfind("extra25.",0)==0) {
+        const int n=std::stoi(test.substr(8));
+        cfg.useHeadValve=n!=5 && n!=6 && n!=8;
+        cfg.bodyValveNC=true;cfg.headsTypeKSS=n==7 || n==8;
+        cfg.cycleLim=(n==4 || n==6)?1:3;
+        cfg.minBodySpeed=300;cfg.minOpenTime=100;cfg.teloRefDelayMin=0;
+        cfg.power=1000;cfg.speedGolovyBase=50;cfg.speedTeloBase=500;
+        cfg.speedHeadCorr=cfg.speedBodyCorr=100;cfg.distHeadsSpeed=n==3?80:50;
+        cfg.asVolume=5000;cfg.headsManualMl=100;
+        cfg.headsShareKssSpit=.02f;cfg.headsShareKssStd=.03f;cfg.headsShareKssAkatelo=.15f;
+        cfg.valve_head_capacity=cfg.valve_body_capacity=100;
+        assert(cmd(Cmd::START_RECT)==EngineResponse::SHOW_WATER_TEST);
+        engine.update();cmd(Cmd::DIALOG_YES);
+        engine.changeStage(Stage::GOLOVY);
+        auto step=[&](unsigned long ms) {
+            clockms+=ms;data.tsar.readAt=millis();
+            engine.handleRectProcess();engine.updateRectWebInfo();
+        };
+        step(0);
+        if (cfg.headsTypeKSS) {step(60000);step(10800000);step(5400000);}
+        else step(7200000);
+        const float goal=cfg.headsTypeKSS?1000:100;
+        assert(engine.currentStage==Stage::GOLOVY_OK && std::abs(state.primaryHeadsTarget-goal)<.01f);
+        if (n==9) step(720000);
+        assert(cmd(Cmd::DIALOG_YES)==EngineResponse::SHOW_PROCESS_SCREEN);
+        if (n==1 || n==2) cfg.speedHeadCorr=n==1?50:200;
+        if (n==14) { cfg.distHeadsSpeed=10; cfg.speedHeadCorr=10; }
+        if (n==15) { cfg.valve_head_capacity=5; cfg.distHeadsSpeed=200; }
+        step(0);
+        const float start=goal+(n==9?10:0);
+        assert(std::abs(engine.headsVolDone-start)<.01f);
+        assert(state.extraHeadsActive==cfg.useHeadValve);
+        float rate=!cfg.useHeadValve?0:n==1?25:n==2?100:n==3?80:n==14?6:n==15?150:50;
+        assert(std::abs(state.headsSpeed-rate)<.01f);
+        auto checkRow=[&](float ml,float speed) {
+            auto line=csv25(rows.back());
+            std::istringstream input(line);
+            String fields[16];string cell;int k=0;
+            while(std::getline(input,cell,';')) {assert(k<16);fields[k++]=cell;}
+            assert(k==16 && std::abs(fields[9].toFloat()-speed)<.01f);
+            assert(std::abs(report25(fields)-ml/1000.f)<.00001f);
+        };
+        if (n==10) {
+            step(500);outputs.update();assert(!outputs.isHeadValveOpen() && state.extraHeadsActive);
+            cfg.speedHeadCorr=50;step(3599500);
+            assert(state.headsSpeed==25 && std::abs(engine.headsVolDone-150)<.001f);
+            step(3600000);assert(std::abs(engine.headsVolDone-175)<.001f);
+        } else if (n==11) {
+            step(360000);engine.processPaused=true;step(3600000);
+            assert(!state.extraHeadsActive && state.headsSpeed==0);
+            engine.processPaused=false;step(0);step(360000);
+            assert(std::abs(engine.headsVolDone-110)<.001f);
+        } else if (n==12) {
+            step(360000);outputs.stopValveCycling();engine.changeStage(Stage::NASEBYA);
+            assert(!state.extraHeadsActive && state.headsSpeed==0);
+            clockms+=600000;engine.changeStage(Stage::TELO);step(0);step(360000);
+            assert(std::abs(engine.headsVolDone-110)<.001f);
+        } else if (n==13) {
+            clockms+=360000;cmd(Cmd::STOP_PROCESS);
+            assert(!state.extraHeadsActive && !outputs.isHeadValveCycling());
+            checkRow(105,0);
+        } else {
+            for(int i=0;i<60;i++) step(60000);
+            assert(std::abs(engine.headsVolDone-start-rate)<.01f && std::abs(engine.bodyVolDone-500)<.01f);
+            assert(std::abs(state.primaryHeadsTarget-goal)<.01f);
+            const float left=4250-engine.headsVolDone-engine.bodyVolDone;
+            assert(std::abs(state.rectTimeRemaining-int(left*3600/500))<=1);
+            engine.logSnapshot();engine.writeCsvRow();checkRow(start+rate,rate);
+            if(cfg.useHeadValve) assert(logger.count("ДООТБОР")>0);
+            cmd(Cmd::STOP_PROCESS);checkRow(start+rate,0);
+            assert(!state.extraHeadsActive && state.headsSpeed==0);
+        }
+        out<<1;return 0;
+    }
     if (test.rfind("heads25.",0)==0) {
         const int n=std::stoi(test.substr(8)), mode=n/2;
         const bool head=n%2;

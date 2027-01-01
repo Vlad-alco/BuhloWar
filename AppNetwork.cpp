@@ -740,6 +740,7 @@ static void appendFrameInfo(String& json, const ProcessFrame& f) {
     json += "\"snapshotMs\":" + String(f.atMs) + ",\"snapshotAgeMs\":" + String(age) + ",";
     json += "\"running\":" + String(f.status.isRunning ? "true" : "false") + ",";
     json += "\"paused\":" + String(f.status.isPaused ? "true" : "false") + ",";
+    json += "\"extraHeadsActive\":" + String(f.status.extraHeadsActive && !f.status.isPaused ? "true" : "false") + ",";
     json += "\"headValveOpen\":" + String(f.head ? "true" : "false") + ",";
     json += "\"bodyValveOpen\":" + String(f.body ? "true" : "false") + ",";
     json += "\"headValveCycling\":" + String(f.headCycling ? "true" : "false") + ",";
@@ -851,7 +852,7 @@ void AppNetwork::handleApiStatus() {
     // === Общий объём голов ===
     // Сессия 14: в ST при заданном ручном объёме показываем его (иначе шапка
     // «ГОЛОВЫ X/Y» показывает 10% АС, а реальная цель — ручная)
-    const float headsTotalTarget = cfg.headsTargetMl();
+    const float headsTotalTarget = status.primaryHeadsTarget>=0 ? status.primaryHeadsTarget : cfg.headsTargetMl();
     json += "\"headsTotalTarget\":" + String((int)roundf(headsTotalTarget)) + ",";
 
     // --- Настройки ---
@@ -931,7 +932,7 @@ String AppNetwork::buildTelemetryJson() {
     const SensorData& sensors = frame.sensors;
     const SystemConfig& cfg = frame.config;
 
-    const float headsTotalTarget = cfg.headsTargetMl();
+    const float headsTotalTarget = status.primaryHeadsTarget>=0 ? status.primaryHeadsTarget : cfg.headsTargetMl();
 
     String json = "{";
     appendRunDiagnostics(json);

@@ -1040,6 +1040,8 @@ bool ProcessEngine::startProcess(ProcessType type) {
     activeProcess = type;
     runId = bootId + "-" + String(++runNumber);
     rectVolumes = type == PROCESS_RECT;
+    currentStatus.primaryHeadsTarget=-1;
+    currentStatus.extraHeadsActive=false;
     bodyVolDone = headsVolSub = 0;
     currentStatus.bodyVolDone = currentStatus.headsVolDone = currentStatus.headsVolSub = 0;
     currentStatus.bodySpeedCalc = currentStatus.bodySpeed = currentStatus.headsSpeed = currentStatus.headsSpeedCalc = 0;
@@ -1984,6 +1986,8 @@ void ProcessEngine::startKssAkaTelo(SystemConfig& cfg) {
 void ProcessEngine::finishGolovyStage() {
     // Сохраняем подэтап для расчёта доотбора до фактической остановки клапана.
     countHeads();
+    // Последующие правки настроек не меняют исходную цель в отчёте оператора.
+    currentStatus.primaryHeadsTarget=configManager->getConfig().headsTargetMl();
     Serial.println("[Process] -> GOLOVY OK?");
     
     // Клапан (голова или тело) ПРОДОЛЖАЕТ работать в том же режиме до подтверждения
@@ -1997,12 +2001,26 @@ void ProcessEngine::finishGolovyStage() {
 
 // ==================== TELO LOGIC ====================
 
+// А25. Прибавляем только прошедший интервал предыдущей команды.
+// Считаем по циклу, а не по мгновенному уровню на реле. Мелкие прибавки
+// суммируем с двойной точностью, чтобы они не терялись при большом объёме.
+void ProcessEngine::countExtraHeads() {
+    const unsigned long now=millis();
+    if (currentStatus.extraHeadsActive && !processPaused && outputManager->isHeadValveCycling()) {
+        extraHeadsTotal+=double(now-extraHeadsAt)*currentStatus.headsSpeed/3600000.0;
+        currentStatus.headsVolDone=headsVolDone=float(extraHeadsTotal);
+    }
+    extraHeadsAt=now;
+}
+
 void ProcessEngine::handleTelo() {
     currentStatus.stageName = "TELO";
     
     SystemConfig& cfg = configManager->getConfig();
     const SensorData& data = sensorAdapter->getData();
 
+    // До изменения скорости или остановки завершаем предыдущий интервал.
+    countExtraHeads();
     // Согласуем тип канала перед первой командой изменённого метода.
     if (outputManager->bodyIsNC() != cfg.bodyValveNC)
         outputManager->setBodyValveType(cfg.bodyValveNC);
@@ -2285,11 +2303,14 @@ void ProcessEngine::handleTelo() {
     // Запускается каждый цикл loop, пока мы в TELO.
     // Если был Залёт -> мы ушли в return выше -> эта часть не выполняется -> клапан закрыт.
     // Если пришли из NASEBYA -> выполняется -> клапан открывается снова.
-    // ВАЖНО: Доотбор голов на RECT не зависит от мощности, всегда 50 мл/ч
+    // Скорость доотбора не зависит от мощности. Учитываем поправку и пределы.
+    const bool wasActive=currentStatus.extraHeadsActive;
+    currentStatus.extraHeadsActive=false;
+    currentStatus.headsSpeed=0;
     if (cfg.useHeadValve) {
         const float target=cfg.distHeadsSpeed*(cfg.speedHeadCorr/100.0f);
         int limit;
-        pulseRate(target,cfg.valve_head_capacity,cfg.minOpenTime,limit);
+        const float rate=pulseRate(target,cfg.valve_head_capacity,cfg.minOpenTime,limit);
         setHeadsLimit(limit);
         if (limit>=3) {
             outputManager->stopHeadValveTest();
@@ -2298,6 +2319,11 @@ void ProcessEngine::handleTelo() {
             int openMs,closeMs;
             calcValveTiming(target,cfg.valve_head_capacity,openMs,closeMs);
             outputManager->setHeadsPulse(true,openMs,closeMs);
+            if (!processPaused && outputManager->isHeadValveCycling()) {
+                if (!wasActive) extraHeadsAt=millis();
+                currentStatus.extraHeadsActive=true;
+                currentStatus.headsSpeed=rate;
+            }
         }
     }
 }
@@ -2428,6 +2454,8 @@ void ProcessEngine::logSnapshot() {
         s += " СКОР --";
     }
 
+    if (currentStatus.extraHeadsActive)
+        s += " ДООТБОР " + String(currentStatus.headsSpeed,1) + " мл/ч";
     // Объёмы нарастающим итогом (в литрах) — берём ЧЛЕНЫ движка, а не копию
     // статуса: они всегда свежие независимо от порядка обновления статус-копии
     s += " ГОЛ " + String(headsVolDone / 1000.0f, 2) + " л";
@@ -2495,6 +2523,8 @@ void ProcessEngine::changeStage(Stage newStage) {
         if (currentStage == Stage::GOLOVY_OK && processRunning) countHeads();
         // Единый вход для ручного СТОП, тревоги и штатного окончания.
         if (!processRunning || currentStage == Stage::FINISHING_WORK) return;
+        // Последняя доля доотбора входит в итоговую строку до отключения выходов.
+        if (currentStage==Stage::TELO) countExtraHeads();
         outputManager->switchToCooling();
         dialogPending = false;
         if (valveCalMenu) valveCalMenu->abortForStop();
@@ -2511,6 +2541,14 @@ void ProcessEngine::changeStage(Stage newStage) {
             SystemConfig::CapacityPhase::Idle : SystemConfig::CapacityPhase::Body;
     }
     if (currentStage==Stage::SET_PW_AS && setPwAsMenu) setPwAsMenu->resetChoice();
+    // При возврате после стабилизации продолжаем с уже накопленной суммы.
+    if (newStage==Stage::TELO || currentStage==Stage::TELO) {
+        currentStatus.extraHeadsActive=false;
+        currentStatus.headsSpeed=0;
+        currentStatus.headsLimit=0;
+        extraHeadsTotal=headsVolDone;
+        extraHeadsAt=millis();
+    }
     if (newStage!=Stage::TELO) currentStatus.bodyLimit=0;
     if (newStage!=Stage::GOLOVY && newStage!=Stage::GOLOVY_OK && newStage!=Stage::TELO)
         currentStatus.headsLimit=0;
@@ -2843,7 +2881,7 @@ void ProcessEngine::updateRectWebInfo() {
     // Сброс при выходе из этапа
     else if (currentStage != Stage::GOLOVY_OK) {
         currentStatus.rectMethodName = "";
-        currentStatus.headsSpeed = 0.0f;
+        if (currentStage!=Stage::TELO) currentStatus.headsSpeed = 0.0f;
         currentStatus.rectSubStage = "";
         currentStatus.rectTimeRemaining = 0;
         currentStatus.rectVolumeTarget = 0;
@@ -2861,7 +2899,7 @@ void ProcessEngine::updateRectWebInfo() {
         // Для НЗ значение уже записано при выдаче импульса. НО регулируется вручную.
         if (!cfg.bodyValveNC) currentStatus.bodySpeed=currentStatus.bodySpeedCalc;
         
-        // headsSpeed на TELO не нужен (не показываем) - не перезаписываем
+        // headsSpeed уже задан командой доотбора, прогноз тела учитывает сумму голов.
         
         // Цикл
         currentStatus.bodyCycle = counter;

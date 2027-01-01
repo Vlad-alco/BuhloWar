@@ -1720,12 +1720,13 @@
                         </div>
                         <div class="calc-row-data">
                             <span class="label">ОБЪЁМ</span>
-                            <span class="value amber"><span id="mon-head-total">--</span>/<span id="mon-head-done" class="green">--</span> мл</span>
+                            <span class="value amber">Цель <span id="mon-head-total">--</span> мл · Всего <span id="mon-head-done" class="green">--</span> мл</span>
                         </div>
-                        <div class="calc-row-data">
+                        <div class="calc-row-data" style="flex-wrap:wrap">
                             <span class="label">СКОРОСТЬ</span>
                             <span class="value green"><span id="mon-head-speed-calc">--</span>/<span id="mon-head-speed-real">--</span> мл/ч</span>
                             <span id="head-rate-notice" hidden role="status" style="color:#ffac54;font-size:12px"></span>
+                            <span id="extra-heads" hidden role="status" style="color:#36daa3;font-size:12px;flex-basis:100%"></span>
                         </div>
                         <div class="calc-row-data">
                             <span class="label">МЕТОД / ПОДЭТ</span>
@@ -3101,7 +3102,7 @@
                 hs('mon-head-remain','--:--');
             }else if(isRect&&stage=='TELO'){
                 hs('mon-head-speed-calc','--');hs('mon-head-speed-real','--');
-                hs('mon-head-method',cfg.headsTypeKSS?'KSS':'ST');hs('mon-head-substage','ОТОБРАНО');
+                hs('mon-head-method',cfg.headsTypeKSS?'KSS':'ST');hs('mon-head-substage',currentData.extraHeadsActive?'ДООТБОР':'ОТОБРАНО');
                 hs('mon-head-vol-target','--');hs('mon-head-vol','--');
                 hs('mon-head-total',currentData.headsTotalTarget||'--');hs('mon-head-done',Math.round(currentData.headsVolDone||0));
                 hs('mon-head-remain','--:--');
@@ -3753,6 +3754,15 @@
             currentData.snapshot = data.snapshot;
             currentData.configReview = data.configReview;
             // А24. Предел относится только к действующей команде отбора тела.
+            // Команду доотбора определяет плата. Закрытая часть цикла не означает остановку.
+            currentData.extraHeadsActive=data.process==2 && data.stage==='TELO' && !data.paused &&
+                data.extraHeadsActive===true && Number.isFinite(data.headsSpeed) && data.headsSpeed>0;
+            const extra=document.getElementById('extra-heads');
+            if (extra) {
+                extra.hidden=!currentData.extraHeadsActive;
+                extra.textContent=currentData.extraHeadsActive
+                    ? 'Идёт доотбор, '+data.headsSpeed.toLocaleString('ru-RU',{maximumFractionDigits:1})+' мл/ч' : '';
+            }
             const headNotice=document.getElementById('head-rate-notice');
             if (headNotice) {
                 const cause=['','Головы: нижний предел','Головы: верхний предел','Головы: скорость 0','Головы: нет производительности'];

@@ -166,6 +166,8 @@ struct SystemStatus {
     float bodySpeedCalc = 0.0f;   // По настройкам до снижений, мл/ч
     float bodySpeed = 0.0f;          // Текущая скорость тела (мл/час)
     float bodyVolDone = 0.0f;        // Накопленный объём тела (мл)
+    bool extraHeadsActive=false; // Действует цикл доотбора во время тела, включая паузу между импульсами.
+    float primaryHeadsTarget=-1; // Цель на момент окончания основного отбора, мл.
     int headsLimit = 0; // Те же коды, что у тела. 4 — нет данных рабочего клапана.
     float headsSpeed = 0.0f;         // Реальная скорость голов (мл/час) - по capacity клапана
     float headsSpeedCalc = 0.0f;     // Расчётная скорость голов (мл/час) - эмпирическая для времени

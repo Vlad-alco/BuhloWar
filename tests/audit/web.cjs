@@ -78,6 +78,20 @@ async function probe(file, landscape) {
     }
 
     if (process.argv[2] === 'heads25') {
+        assert.ok(html.includes('Цель <span id="mon-head-total"') && html.includes('Всего <span id="mon-head-done"'));
+        const indicator=nodes['extra-heads']={};
+        const extraCases=[
+            [true,false,'TELO',50,true],[true,false,'TELO',25,true],[true,false,'TELO',100,true],
+            [true,false,'TELO',6,true],[true,false,'TELO',0,false],[true,true,'TELO',50,false],
+            [false,false,'TELO',50,false],[true,false,'NASEBYA',50,false],
+            [false,false,'GOLOVY_OK',50,false],[false,false,'FINISHING_WORK',0,false]
+        ];
+        for(const [i,[active,paused,stage,speed,show]] of extraCases.entries()) {
+            assert.ok(ctx.acceptFrame({bootId:'extra',runId:'extra-1',snapshot:i+1,stage,process:2,extraHeadsActive:active,
+                paused,headsSpeed:speed,headValveOpen:false,headsTotalTarget:100,headsVolDone:160}));
+            assert.equal(indicator.hidden,!show);
+            assert.equal(indicator.textContent,show?'Идёт доотбор, '+speed+' мл/ч':'');
+        }
         const warning=nodes['head-rate-notice']={};
         for(const [i,label] of ['','нижний','верхний','скорость 0','нет производительности',''].entries()){
             assert.ok(ctx.acceptFrame({bootId:'b',runId:'r',snapshot:i+1,stage:'GOLOVY',process:2,headsLimit:i%5}));

@@ -155,6 +155,17 @@ void profileRequest(FakeServer* server, String content) {
     wrapper += "\nnamespace migrationScreen {\n" + extract(ino, r"^static void showConfigReview\(\) \{.*?^\}") + "\n"
     wrapper += "void logReview() {\n" + extract(ino, r"^  const auto& review = configManager.startupReview\(\);\n  if \(review.count\).*?^  if \(!review.failed\).*?;") + "\n}\n}\n"
     (tmp / "extracted.inc").write_text(buttons + "\n" + endpoint + wrapper, encoding="utf-8")
+    # А25. Исполняем сборку настоящей строки CSV и чтение последнего итога отчётом.
+    csv = (ROOT / "TelemetryLogger.cpp").read_text(encoding="utf-8")
+    report = (ROOT / "ReportGenerator.cpp").read_text(encoding="utf-8")
+    row = extract(csv, r"^    String row = String\(s.tSec\);.*?^    appendLine\(row\);")
+    result = extract(report, r"^        if \(parseF\(fl\[10\], v\)\) \{[^\n]*\n            if \(v > sc.volMax\).*?^        \}")
+    parser = extract(report,r"^static bool parseF\(const String& s, float& v\) \{.*?^\}")
+    parser = parser.replace("s.charAt(0)","s[0]").replace("isDigit(c)","std::isdigit(c)").replace("s.toFloat()", "String(s).toFloat()")
+    (tmp / "csv25.inc").write_text(parser + "\nstatic String csv25(const TelemetrySample& s) {\n" +
+        row.replace("appendLine(row);","return row;") +
+        "\n}\nstatic float report25(String* fl) { float v; struct { float volMax=0,volHeadsLast=-1; bool hasHeads=false; } sc;\n" +
+        result + "\n return sc.volHeadsLast;\n}\n",encoding="utf-8")
     exe = tmp / "model"
     execute([os.environ.get("CXX", "g++"), "-std=c++17", "-I.", "engine.cpp", "-o", str(exe)], tmp)
     return exe
@@ -255,6 +266,7 @@ CASES = [
     ("A17", "after.shpora.priority", RECT, "0/0", None),
     *[("A17", "mig.shpora." + mode, ONCE, "1", None)
       for mode in ("blank", "valid", "old", "corr", "nan", "pause", "both")],
+    *[("A25",f"extra25.{n}",RECT,"1",None) for n in range(16)],
     *[("A25",f"heads25.{n}",RECT,"1",None) for n in range(46)],
     *[("A24",f"ready24.{n}",RECT,"1",None) for n in range(12)],
     *[("A24",f"reset24.{n}",RECT,"1",None) for n in range(14)],

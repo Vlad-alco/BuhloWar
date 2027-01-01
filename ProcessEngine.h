@@ -254,6 +254,10 @@ private:
     void handleGolovyOk();
     void updateHeadsPulse(const SystemConfig& cfg, bool first);
     void setHeadsLimit(int code);
+    // Отдельный отсчёт исключает пересечение с ожиданием подтверждения и счётчиком тела.
+    unsigned long extraHeadsAt=0;
+    double extraHeadsTotal=0;
+    void countExtraHeads();
     void countHeads(); // Только расчёт, без запуска следующего подэтапа.
     EngineResponse confirmHeads(const char* source);
     bool returnBlocked = false; // Одно сообщение за непрерывное ожидание TSAR.

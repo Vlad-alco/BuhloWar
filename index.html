@@ -450,14 +450,15 @@
                     <!-- Row 2: РАСЧЕТЫ -->
                     <div class="flex gap-2 items-stretch justify-center w-full">
                         <div class="glass-card rounded-lg p-4 flex-1 flex flex-col">
-                            <h3 class="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wider">РЕКТИФИКАЦИЯ (расч/факт)</h3>
+                            <h3 class="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wider">РЕКТИФИКАЦИЯ (расчёт)</h3>
                             
                             <!-- ГОЛОВЫ -->
                             <div class="mb-2 border-b border-gray-700 pb-2">
-                                <div class="flex justify-between items-center">
-                                    <span class="text-gray-500 font-bold text-xs">ГОЛОВЫ: <span id="mon-head-total" class="text-amber">--</span>/<span id="mon-head-done" class="text-green">--</span> мл</span>
+                                <div class="flex justify-between items-center" style="flex-wrap:wrap">
+                                    <span class="text-gray-500 font-bold text-xs">ГОЛОВЫ: Цель <span id="mon-head-total" class="text-amber">--</span> мл · Всего <span id="mon-head-done" class="text-green">--</span> мл</span>
                                     <span class="text-cyan font-bold text-xs"><span id="mon-head-speed-calc">--</span>/<span id="mon-head-speed-real" class="text-green">--</span> мл/ч</span>
                             <span id="head-rate-notice" hidden role="status" style="color:#ffac54;font-size:12px"></span>
+                            <span id="extra-heads" hidden role="status" style="color:#36daa3;font-size:12px;flex-basis:100%"></span>
                                 </div>
                                 <div class="flex justify-between items-center mt-1">
                                     <span class="text-[10px] text-gray-400">Коррекция:</span>
@@ -1619,7 +1620,7 @@
                 if (headSpeedCalcEl) headSpeedCalcEl.textContent = "--";
                 if (headSpeedRealEl) headSpeedRealEl.textContent = "--";
                 headMethodEl.textContent = cfg.headsTypeKSS ? "KSS" : "ST";
-                headSubstageEl.textContent = "ОТОБРАНО";
+                headSubstageEl.textContent = currentData.extraHeadsActive ? "ДООТБОР" : "ОТОБРАНО";
                 headVolTargetEl.textContent = "--";
                 headVolEl.textContent = "--";
                 headRemainEl.textContent = "--:--";
@@ -2177,6 +2178,15 @@
             currentData.snapshot = data.snapshot;
             currentData.configReview = data.configReview;
             // А24. Предел относится только к действующей команде отбора тела.
+            // Команду доотбора определяет плата. Закрытая часть цикла не означает остановку.
+            currentData.extraHeadsActive=data.process==2 && data.stage==='TELO' && !data.paused &&
+                data.extraHeadsActive===true && Number.isFinite(data.headsSpeed) && data.headsSpeed>0;
+            const extra=document.getElementById('extra-heads');
+            if (extra) {
+                extra.hidden=!currentData.extraHeadsActive;
+                extra.textContent=currentData.extraHeadsActive
+                    ? 'Идёт доотбор, '+data.headsSpeed.toLocaleString('ru-RU',{maximumFractionDigits:1})+' мл/ч' : '';
+            }
             const headNotice=document.getElementById('head-rate-notice');
             if (headNotice) {
                 const cause=['','Головы: нижний предел','Головы: верхний предел','Головы: скорость 0','Головы: нет производительности'];
