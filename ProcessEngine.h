@@ -252,6 +252,8 @@ private:
     bool checkRectCapacity(bool beforeHeat);
     void handleRectProcess(); 
     void handleGolovyOk();
+    void updateHeadsPulse(const SystemConfig& cfg, bool first);
+    void setHeadsLimit(int code);
     void countHeads(); // Только расчёт, без запуска следующего подэтапа.
     EngineResponse confirmHeads(const char* source);
     bool returnBlocked = false; // Одно сообщение за непрерывное ожидание TSAR.

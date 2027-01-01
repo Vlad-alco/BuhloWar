@@ -457,6 +457,7 @@
                                 <div class="flex justify-between items-center">
                                     <span class="text-gray-500 font-bold text-xs">ГОЛОВЫ: <span id="mon-head-total" class="text-amber">--</span>/<span id="mon-head-done" class="text-green">--</span> мл</span>
                                     <span class="text-cyan font-bold text-xs"><span id="mon-head-speed-calc">--</span>/<span id="mon-head-speed-real" class="text-green">--</span> мл/ч</span>
+                            <span id="head-rate-notice" hidden role="status" style="color:#ffac54;font-size:12px"></span>
                                 </div>
                                 <div class="flex justify-between items-center mt-1">
                                     <span class="text-[10px] text-gray-400">Коррекция:</span>
@@ -2176,6 +2177,12 @@
             currentData.snapshot = data.snapshot;
             currentData.configReview = data.configReview;
             // А24. Предел относится только к действующей команде отбора тела.
+            const headNotice=document.getElementById('head-rate-notice');
+            if (headNotice) {
+                const cause=['','Головы: нижний предел','Головы: верхний предел','Головы: скорость 0','Головы: нет производительности'];
+                headNotice.textContent=cause[data.headsLimit] || '';
+                headNotice.hidden=!headNotice.textContent;
+            }
             const rateNotice=document.getElementById('body-rate-notice');
             if (rateNotice) {
                 const cause=['','Нижний предел импульсов','Верхний предел импульсов','Отбор тела остановлен: скорость 0','Отбор тела остановлен: BCAP 0'];

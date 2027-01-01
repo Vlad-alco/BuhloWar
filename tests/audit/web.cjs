@@ -77,6 +77,24 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if (process.argv[2] === 'heads25') {
+        const warning=nodes['head-rate-notice']={};
+        for(const [i,label] of ['','нижний','верхний','скорость 0','нет производительности',''].entries()){
+            assert.ok(ctx.acceptFrame({bootId:'b',runId:'r',snapshot:i+1,stage:'GOLOVY',process:2,headsLimit:i%5}));
+            assert.equal(warning.hidden,!label);
+            assert.ok(warning.textContent.includes(label));
+        }
+        const lines=landscape ? [/hs\('mon-head-speed-real',\(currentData.headsSpeed[^\n]+/g,/hs\('mon-head-remain',formatTime[^\n]+/g]
+            : [/if \(headSpeedRealEl\) headSpeedRealEl.textContent = \(currentData.headsSpeed[^\n]+/g,/headRemainEl.textContent = formatTime[^\n]+/g];
+        const shown={};
+        ctx.hs=(id,v)=>{shown[id]=v;};
+        ctx.headSpeedRealEl={};ctx.headRemainEl={};
+        Object.assign(ctx.currentData,{headsSpeed:25,rectTimeRemaining:7200});
+        for (const re of lines) vm.runInContext(one(html,re),ctx);
+        assert.equal(landscape?shown['mon-head-speed-real']:ctx.headSpeedRealEl.textContent,'25');
+        assert.equal(landscape?shown['mon-head-remain']:ctx.headRemainEl.textContent,'02:00:00');
+        return 'ok';
+    }
     if (process.argv[2] === 'pulse24') {
         const warning=nodes['body-rate-notice']={};
         for (const [i,label] of ['','Нижний','Верхний','скорость 0','BCAP 0',''].entries()) {

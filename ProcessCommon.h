@@ -166,6 +166,7 @@ struct SystemStatus {
     float bodySpeedCalc = 0.0f;   // По настройкам до снижений, мл/ч
     float bodySpeed = 0.0f;          // Текущая скорость тела (мл/час)
     float bodyVolDone = 0.0f;        // Накопленный объём тела (мл)
+    int headsLimit = 0; // Те же коды, что у тела. 4 — нет данных рабочего клапана.
     float headsSpeed = 0.0f;         // Реальная скорость голов (мл/час) - по capacity клапана
     float headsSpeedCalc = 0.0f;     // Расчётная скорость голов (мл/час) - эмпирическая для времени
     float headsVolDone = 0.0f;       // Накопленный объём голов (мл) - общий за все подэтапы

@@ -1625,12 +1625,12 @@ void ProcessEngine::calcValveTiming(float targetSpeed, float capacity, int& open
     SystemConfig& cfg = configManager->getConfig();
     int minOpen = cfg.minOpenTime > 0 ? cfg.minOpenTime : 100;
     
-    if (capacity <= 0) {
-        openMs = minOpen;
-        closeMs = 1000;
+    // Ноль не должен превращаться в запасной импульс.
+    if (capacity<=0 || targetSpeed<=0) {
+        openMs=closeMs=0;
         return;
     }
-    
+
     float dutyCycle = targetSpeed / (capacity * 60.0f);
     if (dutyCycle > 0.9f) dutyCycle = 0.9f;
     if (dutyCycle < 0.001f) dutyCycle = 0.001f;
@@ -1661,6 +1661,60 @@ void ProcessEngine::calcValveTiming(float targetSpeed, float capacity, int& open
     if (closeMs < 100) closeMs = 100;
 }
 
+// Предупреждение пишем только один раз при смене причины.
+void ProcessEngine::setHeadsLimit(int code) {
+    if (currentStatus.headsLimit==code) return;
+    currentStatus.headsLimit=code;
+    const char* cause=code==1?"LOW":code==2?"HIGH":code==3?"ZERO SPEED":code==4?"NO CAPACITY":"OK";
+    logger.log(String("GOLOVY: pulse ")+cause);
+}
+
+// А24, А25. Выполняем после начисления старого интервала. На «Спите» импульсов нет.
+void ProcessEngine::updateHeadsPulse(const SystemConfig& cfg, bool first) {
+    if (currentGolovyStage==GolovyStage::IDLE || processPaused) return;
+    const bool head=cfg.useHeadValve;
+    const float cap=head ? cfg.valve_head_capacity : cfg.valve_body_capacity;
+    if (currentGolovyStage==GolovyStage::KSS_SPIT) {
+        currentStatus.headsSpeedCalc=currentStatus.headsSpeed=cap*60.0f;
+        setHeadsLimit(0);
+        return;
+    }
+    const bool aka=currentGolovyStage==GolovyStage::KSS_AKATELO;
+    const float base=aka ? speedTelo : speedGolovy;
+    const float target=base*((aka ? cfg.speedBodyCorr : cfg.speedHeadCorr)/100.0f);
+    currentStatus.headsSpeedCalc=base;
+    if (!head && !cfg.bodyValveNC) {
+        // Ручной режим не подчиняется ограничениям импульсов.
+        currentStatus.headsSpeed=target;
+        if (first) outputManager->openBodyValve();
+        return;
+    }
+    if (first && head) outputManager->closeBodyValve();
+    int limit;
+    const float rate=pulseRate(target,cap,cfg.minOpenTime,limit);
+    const bool cycling=head ? outputManager->isHeadValveCycling() : outputManager->isBodyValveCycling();
+    // Не возобновляем канал, остановленный защитой или при ожидании подтверждения.
+    if (!first && !cycling && currentStatus.headsLimit<3) {
+        currentStatus.headsSpeed=0;
+        return;
+    }
+    setHeadsLimit(limit);
+    currentStatus.headsSpeed=rate;
+    if (limit>=3) {
+        if (head) {
+            outputManager->stopHeadValveTest();
+            if (outputManager->isHeadValveOpen()) outputManager->closeHeadValve();
+        } else {
+            outputManager->stopBodyValveTest();
+            if (outputManager->isBodyValveOpen()) outputManager->closeBodyValve();
+        }
+        return;
+    }
+    int openMs,closeMs;
+    calcValveTiming(target,cap,openMs,closeMs);
+    outputManager->setHeadsPulse(head,openMs,closeMs);
+}
+
 void ProcessEngine::countHeads() {
     SystemConfig& cfg = configManager->getConfig();
     // === Расчет накопленного объема голов (Вариант A) ===
@@ -1677,44 +1731,18 @@ void ProcessEngine::countHeads() {
         currentStatus.headsSpeed = 0;
         return;
     }
-    // Расчёт скорости отбора
-    float accumSpeed = 0.0f;
-    float corrFactor = cfg.speedHeadCorr / 100.0f;  // Коррекция скорости голов (0-200%)
-    
-    // === ВАЖНО: Рассчитываем скорости ВСЕГДА ===
-    koff = cfg.power / 1000.0f;
-    speedGolovy = koff * (float)cfg.speedGolovyBase;
-    speedTelo = koff * (float)cfg.speedTeloBase;
-    // ===============================================================
-    
-    if (currentGolovyStage != GolovyStage::IDLE) {
-        if (currentGolovyStage == GolovyStage::KSS_SPIT) {
-            // Spit: клапан открыт постоянно → реальная пропускная способность
-            float cap = cfg.useHeadValve    ? (float)cfg.valve_head_capacity :
-                        cfg.bodyValveNC     ? (float)cfg.valve_body_capacity :
-                                              (float)cfg.valve0_body_capacity;
-            accumSpeed = cap * 60.0f;  // перевести мл/мин в мл/ч
-        }
-        else {
-            // Standard/AkaTelo: используем эталонную скорость
-            // speedGolovy уже рассчитана как 50 * koff для голов
-            // speedTelo рассчитана по инженерной базе и мощности
-            if (currentGolovyStage == GolovyStage::KSS_STANDARD || 
-                currentGolovyStage == GolovyStage::ST_MAIN) {
-                accumSpeed = speedGolovy * corrFactor;
-            } else {
-                // KSS_AKATELO - используем скорость тела
-                accumSpeed = speedTelo * (cfg.speedBodyCorr / 100.0f);
-            }
-        }
-    }
+    // Весь истекший интервал относится к предыдущей команде.
+    const float accumSpeed=currentGolovyStage==GolovyStage::IDLE ? 0 : currentStatus.headsSpeed;
+    koff=cfg.power/1000.0f;
+    speedGolovy=koff*cfg.speedGolovyBase;
+    speedTelo=koff*cfg.speedTeloBase;
     headsVolDone += accumSpeed * dt_h;
     headsVolSub += accumSpeed * dt_h;  // Также считаем объём для текущего подэтапа
 
     // Обновляем статус для веба
     currentStatus.headsVolDone = headsVolDone;
     currentStatus.headsVolSub = headsVolSub;  // Добавлено: объём для подэтапа
-    currentStatus.headsSpeed = accumSpeed;        // Реальная скорость по capacity клапана
+
 }
 
 void ProcessEngine::handleGolovy() {
@@ -1722,7 +1750,9 @@ void ProcessEngine::handleGolovy() {
     SystemConfig& cfg = configManager->getConfig();
 
     countHeads();
-    currentStatus.headsSpeedCalc = speedGolovy;   // Расчётная скорость для времени этапа
+    // Обновление не должно выдать лишний импульс в момент достижения цели.
+    if (currentGolovyStage!=GolovyStage::IDLE && headsVolSub<currentStatus.rectVolumeTarget)
+        updateHeadsPulse(cfg,false);
     currentStatus.bodySpeed = 0.0f;
     // ==============================================
     
@@ -1798,6 +1828,7 @@ EngineResponse ProcessEngine::confirmHeads(const char* source) {
 
 void ProcessEngine::handleGolovyOk() {
     countHeads();
+    updateHeadsPulse(configManager->getConfig(),false);
     currentStatus.stageName = "GOLOVY_OK";  // Исправлено: было "GOLOVY OK?" (с пробелом)
     outputManager->openWaterValve();
 }
@@ -1811,14 +1842,15 @@ void ProcessEngine::startStandardGolovy(SystemConfig& cfg) {
     // 0 = авто — прежний расчёт от АС. KSS этот параметр не использует (см. updateRectWebInfo).
     float headVol = (cfg.headsManualMl > 0) ? (float)cfg.headsManualMl
                                             : cfg.asVolume * cfg.headsShareStd;
-    float vHeadMin = (headVol / speedGolovy) * 60.0f;
-    golovyTargetTime = (unsigned long)(vHeadMin * 60.0f); 
-
     currentGolovyStage = GolovyStage::ST_MAIN;
     stageStartTime = millis();  // Этап 2.1: таймер этапа в сим-времени
     
+    // Одна команда задаёт импульсы, расчётную скорость и исходный прогноз.
+    updateHeadsPulse(cfg,true);
+    const float vHeadMin=currentStatus.headsSpeed>0 ? headVol*60.0f/currentStatus.headsSpeed : 0;
+    golovyTargetTime=(unsigned long)(vHeadMin*60.0f);
     // === СБРОС СЧЁТЧИКА ОБЪЁМА ПОДЭТАПА ===
-    headsVolSub = 0.0f;
+    headsVolSub = currentStatus.headsVolSub = 0.0f;
     currentStatus.headsVolTarget = (int)headVol;
     currentStatus.rectVolumeTarget = (int)headVol;  // Используется для проверки завершения
     // =====================================
@@ -1832,36 +1864,6 @@ void ProcessEngine::startStandardGolovy(SystemConfig& cfg) {
     Serial.print("[GOLOVY] ST Method. Time: "); Serial.print(vHeadMin); Serial.println(" min");
     Serial.print("[GOLOVY] ST Method. Speed: "); Serial.print(speedGolovy, 1); Serial.println(" ml/h");
 
-    if (cfg.useHeadValve) {
-        // Конфиг 1 или 2: Есть клапан голов
-        int openMs, closeMs;
-        float targetSpeed = speedGolovy * (cfg.speedHeadCorr / 100.0f);
-        calcValveTiming(targetSpeed, (float)cfg.valve_head_capacity, openMs, closeMs);
-        Serial.printf("[GOLOVY] ST: Calc timing - open=%dms, close=%dms, target=%.1f ml/h\n", 
-            openMs, closeMs, targetSpeed);
-        outputManager->startHeadValveCycling(openMs, closeMs);
-        outputManager->closeBodyValve(); // Тело закрыто
-    } else {
-        // Нет клапана голов, работаем через тело
-        if (cfg.bodyValveNC) {
-            // Конфиг 3: Body(NC). Импульсный режим с capacity для голов
-            // Сессия 18: capacity берём от ТОГО клапана, через который идёт отбор.
-            // А13. Для голов через клапан тела НЗ используем его основную
-            // производительность. Скорость и поправка голов остаются отдельными.
-            int openMs, closeMs;
-            float targetSpeed = speedGolovy * (cfg.speedHeadCorr / 100.0f);
-            float bodyCapHeads = (float)cfg.valve_body_capacity;
-            calcValveTiming(targetSpeed, bodyCapHeads, openMs, closeMs);
-            logger.log("GOLOVY ST: BodyNC heads timing: target=" + String(targetSpeed, 1)
-                     + " ml/h, cap=" + String(bodyCapHeads, 1) + " ml/min");
-            outputManager->startBodyValveCycling(openMs, closeMs);
-        } else {
-            // Конфиг 4: Body(NO). Ручной режим.
-            outputManager->openBodyValve(); // Открыть (LOW)
-            Serial.println("[GOLOVY] Manual mode (NO valve)");
-            logger.log("[GOLOVY] Manual mode (NO valve)");
-        }
-    }
 }
 
 // --- KSS Spit ---
@@ -1899,10 +1901,11 @@ void ProcessEngine::startKssSpit(SystemConfig& cfg) {
 
     golovyTargetTime = (unsigned long)(vHeadMin * 60.0f); 
     currentGolovyStage = GolovyStage::KSS_SPIT;
+    updateHeadsPulse(cfg,true);
     stageStartTime = millis();  // Этап 2.1: таймер этапа в сим-времени
     
     // === СБРОС СЧЁТЧИКА ОБЪЁМА ПОДЭТАПА ===
-    headsVolSub = 0.0f;
+    headsVolSub = currentStatus.headsVolSub = 0.0f;
     currentStatus.headsVolTarget = (int)headVol;
     currentStatus.rectVolumeTarget = (int)headVol;  // Используется для проверки завершения
     // =====================================
@@ -1927,14 +1930,15 @@ void ProcessEngine::startKssSpit(SystemConfig& cfg) {
 // --- KSS Standard ---
 void ProcessEngine::startKssStandard(SystemConfig& cfg) {
     float headVol = cfg.asVolume * cfg.headsShareKssStd;
-    float vHeadMin = (headVol / speedGolovy) * 60.0f;
-    golovyTargetTime = (unsigned long)(vHeadMin * 60.0f); 
-    
     currentGolovyStage = GolovyStage::KSS_STANDARD;
     stageStartTime = millis();  // Этап 2.1: таймер этапа в сим-времени
     
+    // Одна команда задаёт импульсы, расчётную скорость и исходный прогноз.
+    updateHeadsPulse(cfg,true);
+    const float vHeadMin=currentStatus.headsSpeed>0 ? headVol*60.0f/currentStatus.headsSpeed : 0;
+    golovyTargetTime=(unsigned long)(vHeadMin*60.0f);
     // === СБРОС СЧЁТЧИКА ОБЪЁМА ПОДЭТАПА ===
-    headsVolSub = 0.0f;
+    headsVolSub = currentStatus.headsVolSub = 0.0f;
     currentStatus.headsVolTarget = (int)headVol;
     currentStatus.rectVolumeTarget = (int)headVol;  // Используется для проверки завершения
     // =====================================
@@ -1949,42 +1953,20 @@ void ProcessEngine::startKssStandard(SystemConfig& cfg) {
     logger.log("  Duration: " + String(vHeadMin, 1) + " min");
     // ==================
 
-    if (cfg.useHeadValve) {
-        int openMs, closeMs;
-        float targetSpeed = speedGolovy * (cfg.speedHeadCorr / 100.0f);
-        calcValveTiming(targetSpeed, (float)cfg.valve_head_capacity, openMs, closeMs);
-        Serial.printf("[GOLOVY] KSS_STD: Calc timing - open=%dms, close=%dms, target=%.1f ml/h\n", 
-            openMs, closeMs, targetSpeed);
-        outputManager->startHeadValveCycling(openMs, closeMs);
-        outputManager->closeBodyValve();
-    } else {
-        if (cfg.bodyValveNC) {
-            // Сессия 18: как в startStandardGolovy — capacity ТОГО клапана, что
-            // импульсит. Берём основную производительность этого НЗ клапана.
-            // Прежний fallback на valve_head_capacity (клапана голов нет) давал
-            // неверные тайминги — см. комментарий в startStandardGolovy.
-            int openMs, closeMs;
-            float targetSpeed = speedGolovy * (cfg.speedHeadCorr / 100.0f);
-            float bodyCapHeads = (float)cfg.valve_body_capacity;
-            calcValveTiming(targetSpeed, bodyCapHeads, openMs, closeMs);
-            logger.log("GOLOVY KSS_STD: BodyNC heads timing: target=" + String(targetSpeed, 1)
-                     + " ml/h, cap=" + String(bodyCapHeads, 1) + " ml/min");
-            outputManager->startBodyValveCycling(openMs, closeMs);
-        }
-    }
 }
 
 // --- KSS AkaTelo ---
 void ProcessEngine::startKssAkaTelo(SystemConfig& cfg) {
     float headVol = cfg.asVolume * cfg.headsShareKssAkatelo;
-    float vHeadMin = (headVol / speedTelo) * 60.0f;
-    golovyTargetTime = (unsigned long)(vHeadMin * 60.0f); 
-    
     currentGolovyStage = GolovyStage::KSS_AKATELO;
     stageStartTime = millis();  // Этап 2.1: таймер этапа в сим-времени
     
+    // Одна команда задаёт импульсы, расчётную скорость и исходный прогноз.
+    updateHeadsPulse(cfg,true);
+    const float vHeadMin=currentStatus.headsSpeed>0 ? headVol*60.0f/currentStatus.headsSpeed : 0;
+    golovyTargetTime=(unsigned long)(vHeadMin*60.0f);
     // === СБРОС СЧЁТЧИКА ОБЪЁМА ПОДЭТАПА ===
-    headsVolSub = 0.0f;
+    headsVolSub = currentStatus.headsVolSub = 0.0f;
     currentStatus.headsVolTarget = (int)headVol;
     currentStatus.rectVolumeTarget = (int)headVol;  // Используется для проверки завершения
     // =====================================
@@ -1997,32 +1979,6 @@ void ProcessEngine::startKssAkaTelo(SystemConfig& cfg) {
     logger.log("  Duration: " + String(vHeadMin, 1) + " min");
     // ==================
 
-    if (cfg.useHeadValve) {
-        int openMs, closeMs;
-        float targetSpeed = speedTelo * (cfg.speedBodyCorr / 100.0f);
-        // Сессия 18: импульс идёт по КЛАПАНУ ГОЛОВ — его собственная capacity
-        // (HCAP). Прежний valve_body_capacity (BCAP — клапан ТЕЛА) давал
-        // фактическую скорость target*HCAP/BCAP вместо target: duty считался
-        // от чужой пропускной способности.
-        float cap = (float)cfg.valve_head_capacity;
-        calcValveTiming(targetSpeed, cap, openMs, closeMs);
-        Serial.printf("[GOLOVY] KSS_AKATELO: Calc timing - open=%dms, close=%dms, target=%.1f ml/h\n", 
-            openMs, closeMs, targetSpeed);
-        outputManager->startHeadValveCycling(openMs, closeMs);
-        outputManager->closeBodyValve();
-    } else {
-        if (cfg.bodyValveNC) {
-            int openMs, closeMs;
-            float targetSpeed = speedTelo * (cfg.speedBodyCorr / 100.0f);
-            float cap = (float)cfg.valve_body_capacity;
-            calcValveTiming(targetSpeed, cap, openMs, closeMs);
-            outputManager->startBodyValveCycling(openMs, closeMs);
-        } else {
-            // Body(NO) -> Ручной
-            outputManager->openBodyValve();
-            Serial.println("[GOLOVY] Manual mode (KSS AkaTelo)");
-        }
-    }
 }
 
 void ProcessEngine::finishGolovyStage() {
@@ -2331,10 +2287,18 @@ void ProcessEngine::handleTelo() {
     // Если пришли из NASEBYA -> выполняется -> клапан открывается снова.
     // ВАЖНО: Доотбор голов на RECT не зависит от мощности, всегда 50 мл/ч
     if (cfg.useHeadValve) {
-        int openMs, closeMs;
-        float targetSpeed = (float)cfg.distHeadsSpeed * (cfg.speedHeadCorr / 100.0f);
-        calcValveTiming(targetSpeed, (float)cfg.valve_head_capacity, openMs, closeMs);
-        outputManager->startHeadValveCycling(openMs, closeMs);
+        const float target=cfg.distHeadsSpeed*(cfg.speedHeadCorr/100.0f);
+        int limit;
+        pulseRate(target,cfg.valve_head_capacity,cfg.minOpenTime,limit);
+        setHeadsLimit(limit);
+        if (limit>=3) {
+            outputManager->stopHeadValveTest();
+            if (outputManager->isHeadValveOpen()) outputManager->closeHeadValve();
+        } else {
+            int openMs,closeMs;
+            calcValveTiming(target,cfg.valve_head_capacity,openMs,closeMs);
+            outputManager->setHeadsPulse(true,openMs,closeMs);
+        }
     }
 }
 void ProcessEngine::finishTelo(SystemConfig& cfg) {
@@ -2548,6 +2512,8 @@ void ProcessEngine::changeStage(Stage newStage) {
     }
     if (currentStage==Stage::SET_PW_AS && setPwAsMenu) setPwAsMenu->resetChoice();
     if (newStage!=Stage::TELO) currentStatus.bodyLimit=0;
+    if (newStage!=Stage::GOLOVY && newStage!=Stage::GOLOVY_OK && newStage!=Stage::TELO)
+        currentStatus.headsLimit=0;
     previousStage = currentStage;
     currentStage = newStage;
     // Снимок делаем при переходе, до следующего прохода обработчика.
@@ -2700,7 +2666,8 @@ void ProcessEngine::updateDisplayData() {
             currentStatus.line0 = " GOLOVY OK?";
             currentStatus.line1 = data.isTsarValid() ? "> YES" : "TSAR: TELO BLOCKED";
             currentStatus.line2 = String("HEADS ~") + String(headsVolDone, 1) + " ml";
-            currentStatus.line3 = "";
+            const int limit=currentStatus.headsLimit;
+            currentStatus.line3=limit==1?"HEAD MIN":limit==2?"HEAD MAX":limit==3?"HEAD SPEED 0":limit==4?"HEAD CAP 0":"";
         } else {
             const char* methodStr = "ST"; 
             if (cfg.headsTypeKSS) methodStr = "KSS";
@@ -2727,8 +2694,7 @@ void ProcessEngine::updateDisplayData() {
                  }
             } 
             else if (currentStage == Stage::GOLOVY && golovyTargetTime > 0) {
-                 long elapsed = currentStatus.stageTimeSec;
-                 long remainSec = (elapsed < (long)golovyTargetTime) ? ((long)golovyTargetTime - elapsed) : 0;
+                 const long remainSec=currentStatus.rectTimeRemaining;
                  int remainMin = (remainSec + 59) / 60; 
                  
                  const char* subName = "GOLOVY";
@@ -2761,6 +2727,11 @@ void ProcessEngine::updateDisplayData() {
             }
             else if (currentStatus.safety == SafetyState::EMERGENCY) strcpy(statusBuf, "EMERGENCY");
             // Предупреждение о пределе не вытесняет тревоги.
+            else if (currentStatus.headsLimit && (currentStage==Stage::GOLOVY || currentStage==Stage::GOLOVY_OK ||
+                     (currentStage==Stage::TELO && !currentStatus.bodyLimit))) {
+                const int code=currentStatus.headsLimit;
+                strcpy(statusBuf,code==1?"HEAD MIN":code==2?"HEAD MAX":code==3?"HEAD SPEED 0":"HEAD CAP 0");
+            }
             else if (currentStage==Stage::TELO && currentStatus.bodyLimit) {
                 const int code=currentStatus.bodyLimit;
                 strcpy(statusBuf,code==1?"BODY MIN":code==2?"BODY MAX":code==3?"BODY SPEED 0":"BCAP 0");
@@ -2863,11 +2834,12 @@ void ProcessEngine::updateRectWebInfo() {
         
         currentStatus.rectVolumeTarget = (int)targetVol;
         
-        // Время (golovyTargetTime в секундах)
-        long elapsed = currentStatus.stageTimeSec;
-        long remain = (long)golovyTargetTime - elapsed;
-        currentStatus.rectTimeRemaining = (remain > 0) ? (int)remain : 0;
-    } 
+        // А25. Остаток объёма текущего подэтапа по действующей команде.
+        const float left=currentStatus.rectVolumeTarget-headsVolSub;
+        const float rate=currentStatus.headsSpeed;
+        currentStatus.rectTimeRemaining=left>0 && rate>0 ? (int)ceilf(left*3600.0f/rate) : 0;
+        golovyTargetTime=currentStatus.rectTimeRemaining;
+    }
     // Сброс при выходе из этапа
     else if (currentStage != Stage::GOLOVY_OK) {
         currentStatus.rectMethodName = "";

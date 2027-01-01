@@ -242,6 +242,33 @@ void OutputManager::startRectificationMode() {
     setHeater(false);
 }
 
+// А25. Сохраняем долю прошедшего времени текущего открытия или паузы.
+// Обычный запуск нужен только при первом импульсе. Калибровка использует прежние команды.
+void OutputManager::setHeadsPulse(bool separate, int openMs, int closeMs) {
+    if (emergencyState || openMs<=0 || closeMs<=0) return;
+    if (!(separate ? headValveCycling : bodyValveCycling)) {
+        if (separate) startHeadValveCycling(openMs,closeMs);
+        else startBodyValveCycling(openMs,closeMs);
+        return;
+    }
+    int& oldOpen=separate ? headValveOpenMs : bodyValveOpenMs;
+    int& oldClose=separate ? headValveCloseMs : bodyValveCloseMs;
+    if (oldOpen==openMs && oldClose==closeMs) return;
+    unsigned long& start=separate ? headValveCycleStart : bodyValveCycleStart;
+    const unsigned long now=millis();
+    const unsigned long pos=(now-start) % (oldOpen+oldClose);
+    const bool opened=separate ? valveHead.read() : valveBody.read();
+    unsigned long phase=opened ? 0 : openMs;
+    if (opened && pos<(unsigned long)oldOpen)
+        phase=uint64_t(pos)*openMs/oldOpen;
+    else if (!opened && pos>=(unsigned long)oldOpen)
+        phase+=uint64_t(pos-oldOpen)*closeMs/oldClose;
+    start=now-phase;
+    oldOpen=openMs;
+    oldClose=closeMs;
+    logger.log(String("GOLOVY: pulse ms ")+String(openMs)+"/"+String(closeMs));
+}
+
 void OutputManager::startHeadValveCycling(int openMs, int closeMs) {
     if (emergencyState) return;
 

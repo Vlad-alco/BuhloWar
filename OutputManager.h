@@ -45,6 +45,8 @@ void setHeaterPowerOff();
     void startRectificationMode();
     void startHeadValveCycling(int openMs, int closeMs);
     void startBodyValveCycling(int openMs, int closeMs);
+    // Меняет длительности уже идущего отбора голов без дополнительного открытия.
+    void setHeadsPulse(bool separate, int openMs, int closeMs);
     void stopValveCycling();
     // А21. Считаем только команды выбранного клапана в пределах одного замера.
     void beginValveTiming(bool heads);

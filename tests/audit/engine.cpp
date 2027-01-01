@@ -1291,9 +1291,11 @@ static void rangeProbe(const string& mode, const char* payload) {
         cfg.power = 2000;
         engine.currentGolovyStage = ProcessEngine::GolovyStage::ST_MAIN;
         engine.countHeads();
+        engine.updateHeadsPulse(cfg,true);
         assert(std::abs(engine.currentStatus.headsSpeed - cfg.speedHeadCorr) < 0.01f);
         engine.currentGolovyStage = ProcessEngine::GolovyStage::KSS_AKATELO;
         engine.countHeads();
+        engine.updateHeadsPulse(cfg,true);
         assert(std::abs(engine.currentStatus.headsSpeed - 10 * cfg.speedBodyCorr) < 0.01f);
     }
     // При доле открытия 1/4 пауза втрое длиннее прочитанного минимума.
@@ -1645,6 +1647,98 @@ int main(int argc, char** argv) {
         out << 1; return 0;
     }
     // А24. Будущий клапан тела проверяется даже при исправном отдельном клапане голов.
+    // А24–А25. Сверяем две схемы подключения с независимым расчётом за интервал.
+    if (test.rfind("heads25.",0)==0) {
+        const int n=std::stoi(test.substr(8)), mode=n/2;
+        const bool head=n%2;
+        cfg.useHeadValve=head;cfg.bodyValveNC=true;
+        cfg.headsTypeKSS=(mode>=3 && mode<12) || mode==13 || mode==15;
+        cfg.power=1000;cfg.speedGolovyBase=50;cfg.speedTeloBase=500;
+        cfg.asVolume=5000;cfg.headsManualMl=100;cfg.minOpenTime=100;
+        cfg.headsShareKssSpit=.02f;cfg.headsShareKssStd=.03f;cfg.headsShareKssAkatelo=.15f;
+        cfg.valve_head_capacity=cfg.valve_body_capacity=100;
+        cfg.speedHeadCorr=cfg.speedBodyCorr=100;
+        if(mode<12) {
+            const int corr[]={50,100,200};
+            if (mode>=6 && mode<9) cfg.speedBodyCorr=corr[mode%3];
+            else cfg.speedHeadCorr=corr[mode%3];
+        }
+        if(mode>=12 && mode<16) {
+            cfg.power=2000;cfg.speedGolovyBase=200;
+            if (mode<14) (head?cfg.valve_head_capacity:cfg.valve_body_capacity)=10;
+        }
+        if (mode>=16 && mode<=18) cfg.speedHeadCorr=mode==16?10:mode==17?12:15;
+        assert(cmd(Cmd::START_RECT)==EngineResponse::SHOW_WATER_TEST);
+        engine.update();cmd(Cmd::DIALOG_YES);
+        engine.changeStage(Stage::GOLOVY);
+        if(mode==20) cfg.speedHeadCorr=0;
+        auto step=[&](unsigned long ms) {
+            clockms+=ms;
+            engine.handleRectProcess();
+            engine.updateRectWebInfo();
+        };
+        auto cycling=[&](){return head?outputs.isHeadValveCycling():outputs.isBodyValveCycling();};
+        auto opened=[&](){return head?outputs.isHeadValveOpen():outputs.isBodyValveOpen();};
+        auto advance=[&](float ml,float rate) {
+            step((unsigned long)std::lround(ml*3600000.0/rate));
+        };
+        step(0);
+        if (mode<12) {
+            if (mode>=3 && mode<9) advance(100,6000);
+            if (mode>=6 && mode<9) advance(150,50);
+            const float rates[]={25,50,100,25,50,100,250,500,1000,6000,6000,6000};
+            const int halfSeconds[]={7200,3600,1800,10800,5400,2700,5400,2700,1350,30,30,30};
+            step(halfSeconds[mode]*1000);
+            assert(std::abs(state.headsSpeed-rates[mode])<.01f);
+            assert(std::abs(state.rectTimeRemaining-halfSeconds[mode])<=1);
+            assert(std::abs(engine.headsVolSub-state.rectVolumeTarget*.5f)<.01f);
+        } else if (mode<16) {
+            const int rate=mode<14?300:400;
+            if (cfg.headsTypeKSS) advance(100,mode<14?600:6000);
+            assert(state.headsSpeed==rate && state.headsLimit==(mode<14?2:0));
+            const int duration=cfg.headsTypeKSS?540000/rate:360000/rate;
+            assert(state.rectTimeRemaining==duration);
+            for(int i=1;i<duration;i++) step(1000);
+            assert(engine.currentStage==Stage::GOLOVY && engine.headsVolSub<state.rectVolumeTarget);
+            step(1000);
+            if (cfg.headsTypeKSS) {
+                assert(engine.currentGolovyStage==ProcessEngine::GolovyStage::KSS_AKATELO);
+                const int aka=mode<14?300:1000;
+                assert(state.headsSpeed==aka);
+                advance(750,aka);
+            }
+            assert(engine.currentStage==Stage::GOLOVY_OK && cycling());
+            const float before=engine.headsVolDone;
+            step(60000);
+            assert(std::abs(engine.headsVolDone-before-state.headsSpeed/60)<.01f);
+        } else if (mode<=18) {
+            step(3600000);
+            const float expected=mode==18?7.5f:6.f;
+            assert(std::abs(engine.headsVolDone-expected)<.01f && state.headsLimit==(mode==16?1:0));
+        } else if (mode==19) {
+            const auto start=engine.stageStartTime;
+            clockms+=3599500;outputs.update();
+            assert(!opened());
+            http.body=R"({"speedHeadCorr":50})";
+            settingsRequest(&http,[](){});assert(http.code==200);
+            const auto writes=pinWrites;
+            step(500);
+            assert(!opened() && writes==pinWrites && engine.stageStartTime==start);
+            assert(std::abs(engine.headsVolDone-50)<.001f && state.headsSpeed==25);
+            assert(state.rectTimeRemaining==7200);
+            step(3600000);
+            assert(std::abs(engine.headsVolDone-75)<.001f && state.rectTimeRemaining==3600);
+        } else {
+            if(mode==21) cfg.speedHeadCorr=0;
+            if(mode==22) (head?cfg.valve_head_capacity:cfg.valve_body_capacity)=0;
+            step(0);
+            assert(!cycling() && !opened() && state.headsSpeed==0);
+            assert(state.headsLimit==(mode==22?4:3));
+            step(60000);
+            assert(engine.headsVolDone==0 && state.rectTimeRemaining==0);
+        }
+        out<<1;return 0;
+    }
     if (test.rfind("ready24.",0)==0) {
         const int n=std::stoi(test.substr(8)), mode=n/2;
         cfg.headsTypeKSS=n%2;

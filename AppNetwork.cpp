@@ -826,6 +826,7 @@ void AppNetwork::handleApiStatus() {
     json += "\"bodyLimit\":" + String(status.bodyLimit) + ",";
     json += "\"bodyVolDone\":" + (frame.rectVolumes ? String(status.bodyVolDone, 1) : String("null")) + ",";
     json += "\"headsSpeed\":" + String(status.headsSpeed, 1) + ",";
+    json += "\"headsLimit\":" + String(status.headsLimit) + ",";
     json += "\"headsSpeedCalc\":" + String(status.headsSpeedCalc, 1) + ",";
     json += "\"bodyCycle\":" + String(status.bodyCycle) + ",";
     
@@ -964,6 +965,7 @@ String AppNetwork::buildTelemetryJson() {
     json += "\"bodyVolDone\":" + (frame.rectVolumes ? String(status.bodyVolDone, 1) : String("null")) + ",";
     json += "\"bodyCycle\":" + String(status.bodyCycle) + ",";
     json += "\"headsSpeed\":" + String(status.headsSpeed, 1) + ",";
+    json += "\"headsLimit\":" + String(status.headsLimit) + ",";
     json += "\"headsSpeedCalc\":" + String(status.headsSpeedCalc, 1) + ",";
     json += "\"headsVolDone\":" + (frame.rectVolumes ? String(status.headsVolDone, 0) : String("null")) + ",";
     json += "\"headsVolSub\":" + (frame.rectVolumes ? String(status.headsVolSub, 1) : String("null")) + ",";
