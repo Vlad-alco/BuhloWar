@@ -994,17 +994,7 @@ String AppNetwork::buildTelemetryJson() {
     // Используем готовый buildCfgJson(cfg)
     json += "\"cfg\": " + buildCfgJson(cfg);
     
-    // === ОТПРАВКА НОВЫХ ЛОГОВ В ОБЛАКО ===
-    String newLogs = logger.readNewLog(lastLogSize);
-    if (newLogs.length() > 0) {
-        newLogs.replace("\\", "\\\\");
-        newLogs.replace("\"", "\\\"");
-        newLogs.replace("\n", "\\n");
-        newLogs.replace("\r", "");
-        json += ",\"new_logs\":\"" + newLogs + "\"";
-    }
-    // =========================================
-    
+    // Журнал прикладывает фоновая задача после получения свежего снимка.
     json += "}";
     
     return json;

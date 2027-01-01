@@ -185,6 +185,142 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 $method = $_SERVER['REQUEST_METHOD'];
 
+// А31. Журнал и подтверждённая позиция меняются одним переименованием.
+// Файлы состояния закрыты от прямого вывода PHP, исходный журнал сохраняем отдельно.
+function bw31Read($path) {
+    $guard = "<?php exit; ?>\n";
+    $raw = @file_get_contents($path);
+    if ($raw === false || substr($raw, 0, strlen($guard)) !== $guard) return null;
+    return json_decode(substr($raw, strlen($guard)), true);
+}
+
+function bw31Store($path, $value) {
+    $json = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($json === false) return false;
+    $raw = "<?php exit; ?>\n" . $json;
+    $tmp = $path . '.new.php';
+    if (@file_put_contents($tmp, $raw, LOCK_EX) !== strlen($raw) ||
+        @file_get_contents($tmp) !== $raw || !@rename($tmp, $path)) {
+        @unlink($tmp);
+        return false;
+    }
+    return true;
+}
+
+// В неполной строке могут остаться байты многобайтового символа.
+// До перевода строки храним их без преобразования, в окно журнала не выводим.
+function bw31Line(&$state, $bytes, $finish) {
+    $raw = base64_decode($state['tail'], true) . $bytes;
+    $end = strrpos($raw, "\n");
+    if ($finish && $raw !== '' && substr($raw, -1) !== "\n") {
+        $raw .= "\n";
+        $end = strlen($raw)-1;
+    }
+    $lines = $end === false ? '' : substr($raw, 0, $end+1);
+    $tail = substr($raw, strlen($lines));
+    if (strlen($tail) > 102400) {
+        $lines .= "[SD] Пропуск: строка больше окна журнала\n";
+        $tail = '';
+        $state['skip'] = true;
+    }
+    $state['tail'] = base64_encode($tail);
+    if (!preg_match('//u', $lines)) {
+        $good = '';
+        foreach (explode("\n", rtrim($lines, "\n")) as $line)
+            $good .= (preg_match('//u', $line) ? $line : '[SD] Пропуск: испорчена строка') . "\n";
+        $lines = $good;
+    }
+    $state['text'] .= $lines;
+    if (strlen($state['text']) > 102400) {
+        // Отбрасываем старые строки целиком, даже если граница попала на кириллицу.
+        $cut = strpos($state['text'], "\n", strlen($state['text'])-81920-1);
+        $state['text'] = substr($state['text'], $cut+1);
+        if ($state['text'] === '') {
+            $last = strrpos(rtrim($lines, "\n"), "\n");
+            $whole = $last === false ? $lines : substr($lines, $last+1);
+            $state['text'] = strlen($whole)<=102400 ? $whole : "[SD] Пропуск: строка больше окна журнала\n";
+        }
+    }
+}
+
+function bw31Receive($dir, $block, $legacy = '') {
+    $file = $dir . '/bw31_state.php';
+    $old = $dir . '/buhlo_cloud.log';
+    $lock = @fopen($dir . '/bw31.lock', 'c');
+    if (!$lock) return null;
+    try {
+        if (!flock($lock, LOCK_EX | LOCK_NB)) return null;
+        // До первого обращения новой платы поддерживаем прежний формат.
+        if ($block === null) {
+            if ($legacy !== '' && !file_exists($file)) {
+                $text = @file_get_contents($old);
+                if ($text === false && file_exists($old)) return null;
+                $s = ['text'=>(string)$text, 'tail'=>''];
+                bw31Line($s, str_replace('\\n', "\n", $legacy), true);
+                if (@file_put_contents($old.'.tmp', $s['text'], LOCK_EX) === strlen($s['text']))
+                    @rename($old.'.tmp', $old);
+            }
+            return null;
+        }
+        if (!is_array($block)) return null;
+        if (!file_exists($file)) {
+            // Лишь явный запрос позиции начинает переход. Старый файл не очищаем.
+            if ($block !== ['hello'=>1]) return null;
+            $archive = $dir . '/bw31_before.php';
+            if (file_exists($old)) {
+                $bytes = @file_get_contents($old);
+                if ($bytes === false) return null;
+                $backup = ['bytes'=>base64_encode($bytes)];
+                if (!file_exists($archive) && !bw31Store($archive, $backup)) return null;
+                if (bw31Read($archive) !== $backup) return null;
+            }
+            $s = ['cursor'=>'0:0','text'=>'','tail'=>'','skip'=>false];
+            if (!bw31Store($file, $s)) return null;
+        } else {
+            $s = bw31Read($file);
+            if (!isset($s['cursor'], $s['text'], $s['tail'], $s['skip'])) return null;
+        }
+        // Об отказе SD сообщаем один раз, не продвигая позицию чтения.
+        if (isset($block['unavailable']) || isset($block['available'])) {
+            $offline=isset($block['unavailable']);
+            if (($s['offline'] ?? false)!==$offline) {
+                $s['offline']=$offline;
+                if (!bw31Store($file,$s)) return null;
+            }
+            return $s['cursor'];
+        }
+        // Повтор после потери ответа и восстановление после перезагрузки.
+        if (($block['from'] ?? null) !== $s['cursor']) return $s['cursor'];
+        $id = $block['to'] ?? '';
+        if (!is_string($id) || !preg_match('/^([1-9][0-9]{0,9}):([0-9]{1,10})$/D', $id, $m)) return null;
+        [$prev,$pos] = array_map('intval', explode(':', $s['cursor']));
+        $gen = (int)$m[1];
+        $end = (int)$m[2];
+        if ($gen < $prev || ($gen === $prev && $end <= $pos)) return null;
+        $data = $block['data'] ?? null;
+        if (!is_string($data) || strlen($data)>2732) return null;
+        $bytes = base64_decode($data,true);
+        if ($bytes === false || strlen($bytes)>2048 || strlen($bytes)!==$end-($gen===$prev?$pos:0)) return null;
+        if ($gen !== $prev) {
+            bw31Line($s,'',true);
+            $s['skip']=false;
+            if ($prev && $gen>$prev+1) bw31Line($s,"[SD] Пропуск: архив недоступен\n",true);
+            if (substr($bytes,0,3)==="\xEF\xBB\xBF") $bytes=substr($bytes,3);
+        }
+        if ($s['skip']) {
+            $break=strpos($bytes,"\n");
+            if ($break!==false) $s['skip']=false;
+            $bytes=$break===false?'':substr($bytes,$break+1);
+        }
+        bw31Line($s,$bytes,false);
+        $s['offline']=false;
+        $s['cursor']=$id;
+        return bw31Store($file,$s) ? $id : null;
+    } finally {
+        fclose($lock);
+    }
+}
+
 // ========== TELEMETRY ==========
 if (isset($_GET['telemetry']) && $method === 'POST') {
     checkApiKey($config);  // Этап 5: защита от поддельной телеметрии
@@ -193,29 +329,23 @@ if (isset($_GET['telemetry']) && $method === 'POST') {
     
     if ($data) {
         $telemetry = readJson($config['db_file']);
+        $block=$data['log31'] ?? null;
+        $legacy=$data['new_logs'] ?? '';
+        unset($data['log31'],$data['new_logs']);
         $telemetry['last_update'] = time();
         $telemetry['data'] = normalizeSafety($data);
         writeJson($config['db_file'], $telemetry);
         
-        // === СОХРАНЕНИЕ ЛОГОВ ===
-        if (isset($data['new_logs']) && strlen($data['new_logs']) > 0) {
-            $logFile = dirname(__FILE__) . '/buhlo_cloud.log';
-            $newLogs = $data['new_logs'];
-            // Раскодируем \n обратно в переносы строк
-            $newLogs = str_replace('\\n', "\n", $newLogs);
-            // Дописываем в файл (LOCK_EX — этап 5: без блокировки параллельные записи перемешивались)
-            file_put_contents($logFile, $newLogs, FILE_APPEND | LOCK_EX);
-            
-            // Ограничиваем размер файла 100KB
-            if (filesize($logFile) > 102400) {
-                $content = file_get_contents($logFile);
-                $content = substr($content, -81920); // Оставляем последние 80KB
-                file_put_contents($logFile, $content, LOCK_EX);
+        // Подтверждение журнала отдельно от статуса самой телеметрии.
+        $answer=['success'=>true,'timestamp'=>time()];
+        if ($block !== null || $legacy !== '') {
+            $ack=bw31Receive(__DIR__, $block, $legacy);
+            if ($ack!==null) {
+                $answer['log31']=$ack;
+                if (isset($block['available'])) $answer['available31']=true;
             }
         }
-        // ==========================
-        
-        echo json_encode(['success' => true, 'timestamp' => time()]);
+        echo json_encode($answer);
     } else {
         http_response_code(400);
         echo json_encode(['error' => 'Invalid JSON']);
@@ -364,7 +494,12 @@ if (isset($_GET['settings']) && $method === 'POST') {
 // ========== GET LOGS ==========
 if (isset($_GET['logs']) && $method === 'GET') {
     $logFile = dirname(__FILE__) . '/buhlo_cloud.log';
-    if (file_exists($logFile)) {
+    if (file_exists(__DIR__.'/bw31_state.php')) {
+        $state=bw31Read(__DIR__.'/bw31_state.php');
+        header('Content-Type: text/plain; charset=utf-8');
+        if (!isset($state['text'])) { http_response_code(503); echo 'Журнал недоступен'; }
+        else echo $state['text'] . (!empty($state['offline']) ? "[SD] Карта недоступна, журнал может быть неполным\n" : "");
+    } elseif (file_exists($logFile)) {
         $logs = file_get_contents($logFile);
         header('Content-Type: text/plain; charset=utf-8');
         echo $logs;

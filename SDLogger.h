@@ -27,13 +27,13 @@ class SDScopeLock {
 public:
     bool locked = false;  // Флаг: мьютекс успешно захвачен
 
-    SDScopeLock() {
+    explicit SDScopeLock(unsigned waitMs=500) {
         if (sdMutex) {
             // Таймаут 500 мс вместо 5000 мс (Причина №4).
             // Вызывается из Core 1 (logger.log) и Core 0 (readLastLog).
             // Если мьютекс недоступен — лучше пропустить операцию,
             // чем блокировать поток на 5 секунд.
-            locked = xSemaphoreTake(sdMutex, pdMS_TO_TICKS(500));
+            locked = xSemaphoreTake(sdMutex, pdMS_TO_TICKS(waitMs));
         }
     }
     ~SDScopeLock() {
@@ -283,6 +283,45 @@ public:
         return newContent;
     }
     
+    // Один блок для облачной задачи. Если карта занята, немедленно
+    // уступаем её без ожидания. -1 означает недоступные данные.
+    int cloudChunk(uint32_t previous, unsigned long offset, uint32_t& gen,
+                   unsigned long& pos,uint8_t* bytes) {
+        SDScopeLock lock(0);
+        if (!lock.locked) return 0;
+        if (!sdAvailable) return -1;
+        const uint32_t current=generation();
+        if (!current || previous>current) return -1;
+        // Во время незаконченного сдвига в ряду архивов бывает свободное место.
+        // Считаем только существующие файлы от текущего к старым.
+        static const char* names[]={"/system.log","/system1.log","/system2.log",
+                                    "/system3.log","/system4.log","/system5.log"};
+        uint8_t active[6]={};
+        unsigned count=1;
+        if (previous!=current) {
+            for (int i=1;i<=5;i++) if (SD.exists(names[i])) active[count++]=i;
+        }
+        for (int i=int(count)-1;i>=0;--i) {
+            gen=current-i;
+            if (gen<previous) continue;
+            File file=SD.open(names[active[i]],FILE_READ);
+            if (!file) return -1;
+            const size_t size=file.size();
+            pos=gen==previous?offset:0;
+            if (pos>size) { file.close(); return -1; }
+            if (pos==size) { file.close(); continue; }
+            if (pos && !file.seek(pos)) { file.close(); return -1; }
+            size_t want=size-pos;
+            if (want>2048) want=2048;
+            size_t got=file.read(bytes,want);
+            file.close();
+            if (got!=want) return -1;
+            pos+=got;
+            return int(got);
+        }
+        return 0;
+    }
+
     bool isSdAvailable() { return sdAvailable; }
 
 private:
@@ -317,6 +356,40 @@ private:
         }
     }
 
+    // А31. Старые system5…system получили номера 1…6. Дальше номер
+    // переходит вместе с файлом. Подготовленный следующий журнал позволяет
+    // завершить оборванную смену после перезапуска, без зависимости от RTC.
+    bool rotationPending=true;
+    bool recoverLog() {
+        if (SD.exists("/system.log") || !SD.exists("/system.next")) return true;
+        return SD.rename("/system.next","/system.log");
+    }
+
+    uint32_t generation() {
+        File file=SD.open("/system.log",FILE_READ);
+        if (!file) return 0;
+        uint8_t head[21]={};
+        size_t need=file.size()<20?file.size():20;
+        size_t got=file.read(head,need);
+        file.close();
+        if (got!=need) return 0;
+        if (got<10 || memcmp(head,"\xEF\xBB\xBF[BW31:",9)!=0) return 6;
+        char* end=nullptr;
+        auto id=strtoul((char*)head+9,&end,10);
+        return *end==']' && id>6 && id<=UINT32_MAX ? uint32_t(id) : 0;
+    }
+
+    bool prepareLog() {
+        auto id=generation();
+        if (!id || id==UINT32_MAX) return false;
+        File file=SD.open("/system.next",FILE_WRITE);
+        if (!file) return false;
+        String line="\xEF\xBB\xBF[BW31:"+String(id+1)+"] Начало журнала";
+        size_t written=file.println(line);
+        file.close();
+        return written==line.length()+2;
+    }
+
     // Открываем без очистки. Прежняя граница — три попытки.
     bool openLog(File& file) {
         for (int attempt=0;attempt<3;attempt++) {
@@ -329,6 +402,8 @@ private:
 
     bool appendLocked(const String& line) {
         File file;
+        if (rotationPending && !recoverLog()) return false;
+        rotationPending=false;
         if (!openLog(file)) return false;
         currentFileSize=file.size();
         if (currentFileSize>MAX_LOG_SIZE) {
@@ -336,7 +411,11 @@ private:
             // При отказе не обнулять размер и не удалять ещё один архив.
             if (!rotateLogs()) return false;
             currentFileSize=0;
+            rotationPending=true;
+            if (!recoverLog()) return false;
+            rotationPending=false;
             if (!openLog(file)) return false;
+            currentFileSize=file.size();
         }
         static const uint8_t bom[]={0xEF,0xBB,0xBF};
         bool ok=true;
@@ -368,6 +447,7 @@ private:
     // Вызывается с захваченным sdMutex. При частичном сдвиге продолжить
     // до первого свободного места, не вытеснять пятый архив повторно.
     bool rotateLogs() {
+        if (!prepareLog()) return false;
         static const char* names[]={"/system.log","/system1.log","/system2.log",
                                     "/system3.log","/system4.log","/system5.log"};
         int slot=1;

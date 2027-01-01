@@ -39,8 +39,10 @@ def build(tmp):
     # А12/А31. Запись, сдвиг архивов и чтение из текущей версии.
     sd = (ROOT / "SDLogger.h").read_text(encoding="utf-8")
     (tmp / "system_log.inc").write_text("\n".join(
-        extract(sd,r"^    (?:bool|void|String) "+name+r"\([^\n]*\) \{\n.*?^    \}")
-        for name in ("log","openLog","appendLocked","rotateLogs","readNewLog")),encoding="utf-8")
+        extract(sd,r"^    (?:bool|void|String|uint32_t|int) "+name+r"\([^)]*\) \{\n.*?^    \}")
+        for name in ("log","openLog","appendLocked","rotateLogs","readNewLog","recoverLog","generation","prepareLog","cloudChunk")),encoding="utf-8")
+    delivery=(ROOT / "LogDelivery.h").read_text(encoding="utf-8")
+    (tmp / "delivery.inc").write_text(delivery[delivery.index("class LogDelivery"):],encoding="utf-8")
     shutil.copy(HERE / "engine.cpp", tmp)
     (tmp / "freertos").mkdir()
     for module in ("LiquidCrystal_I2C", "EEPROM", "FS", "SD", "SDLogger", "Wire", "OneWire",
@@ -197,7 +199,7 @@ CASES = [
       for v in (1,2,3) for mode in range(6) if (v!=3 or mode in (2,3,4))],
     *[("A22",f"typeLock.{n}",ONCE,"1",None) for n in range(24)],
     ("A17", "kssLock", RECT, "1", None),
-    *[("A31",f"log31.{n}",ONCE,"1",None) for n in range(20)],
+    *[("A31",f"log31.{n}",ONCE,"1",None) for n in range(26)],
     *[("A29",f"report29.{n}",ONCE,"1",None) for n in range(26)],
     *[("A29",f"archive29.{n}",ONCE,"1",None) for n in range(25)],
     ("A28", "legacyValve", ONCE, "1", None),
@@ -989,6 +991,17 @@ def safety_checks(tmp, exe):
 
 
 def native_checks(tmp, groups, frames):
+    if "A31" in groups:
+        php = os.getenv("PHP_CLI") or shutil.which("php")
+        if php:
+            execute([php,"-n","-l",str(ROOT/"api.php")],tmp)
+            api=(ROOT/"api.php").read_text(encoding="utf-8")
+            probe=tmp/"cloud31.php"
+            probe.write_text("<?php\n"+api[api.index("function bw31Read"):api.index("// ========== TELEMETRY")] +
+                (HERE/"cloud31.php.txt").read_text(encoding="utf-8"),encoding="utf-8")
+            names=execute([php,"-n",str(probe)],tmp).splitlines()
+            if len(names)!=19: raise ValueError(f"A31: неполный запуск PHP {names}")
+            for name in names: yield "A31","php."+name,"ok","ok",None
     exe = build(tmp)
     if "A10" in groups:
         yield from safety_checks(tmp, exe)

@@ -1,0 +1,57 @@
+// Запуск только из run.py с временным каталогом вместо хостинга.
+$dir=__DIR__;
+$old=$dir.'/buhlo_cloud.log';
+$file=$dir.'/bw31_state.php';
+function verify31($test,$name) {
+    if (!$test) {fwrite(STDERR,"A31: $name\n");exit(1);}
+    echo $name,"\n";
+}
+function state31(){return bw31Read($GLOBALS['file']);}
+function send31($data){return bw31Receive(__DIR__,$data);}
+function part31($prev,$gen,$start,$bytes){
+    return ['from'=>$prev,'to'=>$gen.':'.($start+strlen($bytes)),'data'=>base64_encode($bytes)];
+}
+$hello=['hello'=>1];
+$legacy="\xEF\xBB\xBFстарый\nархив\xFF";
+file_put_contents($old,$legacy);
+mkdir($dir.'/bw31_state.php.new.php');
+verify31(send31($hello)===null && !file_exists($file),'interrupted');
+rmdir($dir.'/bw31_state.php.new.php');
+verify31(send31($hello)==='0:0' && state31()['text']==='','first');
+verify31(base64_decode(bw31Read($dir.'/bw31_before.php')['bytes'])===$legacy && file_get_contents($old)===$legacy,'backup');
+$body="\xEF\xBB\xBF".str_repeat('a',2044)."Я\n";
+$a=part31('0:0',1,0,substr($body,0,2048));
+verify31(send31($a)==='1:2048' && state31()['text']==='','split');
+verify31(send31($a)==='1:2048' && send31($hello)==='1:2048','restart');
+$b=part31('1:2048',1,2048,substr($body,2048));
+verify31(send31($b)==='1:2050' && state31()['text']===substr($body,3),'utf8');
+verify31(send31($b)==='1:2050' && state31()['text']===substr($body,3),'lostAck');
+verify31(send31($a)==='1:2050' && state31()['text']===substr($body,3),'stale');
+$c=part31('1:2050',2,0,$body);
+verify31(send31($c)===null && state31()['cursor']==='1:2050','oversize');
+$c=part31('1:2050',2,0,"B\n");
+$h=fopen($dir.'/bw31.lock','c');
+flock($h,LOCK_EX);
+verify31(send31($c)===null && state31()['cursor']==='1:2050','busy');
+fclose($h);
+mkdir($dir.'/bw31_state.php.new.php');
+verify31(send31($c)===null && state31()['cursor']==='1:2050','writeFail');
+rmdir($dir.'/bw31_state.php.new.php');
+verify31(send31($c)==='2:2' && substr(state31()['text'],-2)==="B\n",'recover');
+verify31(send31(part31('2:2',4,0,"C\n"))==='4:2' && strpos(state31()['text'],'Пропуск')!==false,'gap');
+verify31(send31(['unavailable'=>1])==='4:2' && state31()['offline'],'noSd');
+verify31(send31(['available'=>1])==='4:2' && !state31()['offline'],'sdBack');
+$pos=2;
+for($i=0;$i<65;$i++){
+    $line=$i.':'.str_repeat('я',940)."\n";
+    $p=part31('4:'.$pos,4,$pos,$line);
+    $pos+=strlen($line);
+    if(send31($p)!=='4:'.$pos)throw new Exception('rotation');
+}
+$text=state31()['text'];
+verify31(strlen($text)<=102400 && preg_match('/^\d+:я/u',$text) && substr($text,-strlen($line))===$line,'rotation');
+verify31(send31($hello)==='4:'.$pos && state31()['text']===$text,'preserve');
+bw31Receive($dir,null,"old sender\n");
+verify31(file_get_contents($old)===$legacy && state31()['text']===$text,'legacyFrozen');
+file_put_contents($file,"broken");
+verify31(send31($hello)===null && file_get_contents($file)==='broken','corrupt');

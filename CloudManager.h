@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include "LogDelivery.h"
 #include <cstring>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -85,6 +86,7 @@ private:
     // HTTP методы — вызываются ТОЛЬКО из cloud задачи (core 0)
     // =================================================================
 
+    LogDelivery logDelivery;
     bool sendTelemetry(const String& jsonData) {
         if (!isConfigured()) return false;
 
@@ -98,10 +100,21 @@ private:
         String authHeader = "Bearer " + apiKey;
         http.addHeader("Authorization", authHeader.c_str());
 
-        int httpCode = http.POST(jsonData);
+        // Одно соединение, но отдельные буферы и подтверждения.
+        String block=logDelivery.block();
+        String packet;
+        if (block.length() && jsonData.endsWith("}") &&
+            packet.reserve(jsonData.length()+block.length()+12)) {
+            packet=jsonData;
+            packet.remove(packet.length()-1);
+            packet+=",\"log31\":";
+            packet+=block;
+            packet+="}";
+        }
+        int httpCode=http.POST(packet.length()?packet:jsonData);
 
         if (httpCode == 200) {
-            http.getString();  // drain response
+            logDelivery.accept(http.getString());
             http.end();
             return true;
         } else {

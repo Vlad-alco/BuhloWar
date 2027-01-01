@@ -142,6 +142,18 @@ struct Endpoint {
 #include "extracted.inc"
 #include <sstream>
 #include "csv25.inc"
+// Транспорт сохраняет сырые байты для сравнения, размер соответствует Base64.
+namespace cloud31 {
+LogCard logger;
+struct base64 {
+    static inline String last;
+    static String encode(uint8_t* bytes,int n){
+        last=string((char*)bytes,n);
+        return string(4*((n+2)/3),'A');
+    }
+};
+#include "delivery.inc"
+}
 // А29. Подменяем файловую систему, но строим HTML настоящим генератором.
 namespace report29 {
 int mode=0, pass=0, waits=0;
@@ -1797,6 +1809,68 @@ int main(int argc, char** argv) {
         auto write=[](string name,string text){std::ofstream(name,std::ios::binary)<<text;};
         auto read=[](string name){std::ifstream f(name,std::ios::binary);return string(std::istreambuf_iterator<char>(f),{});};
         auto path=[&](int i){return root+"system"+std::to_string(i)+".log";};
+        if(n>=20) {
+            auto& stream=cloud31::logger;
+            stream.sdAvailable=true;
+            cloud31::LogDelivery sender;
+            auto ack=[](String pos){return String("{\"success\":true,\"log31\":\""+pos+"\"}");};
+            assert(sender.block()=="{\"hello\":1}");
+            sender.accept("{\"success\":true}");
+            assert(sender.block()=="{\"hello\":1}");
+            sender.accept(ack("0:0"));
+            if(n==20){
+                write(current,"A\n");
+                auto first=sender.block();
+                assert(first.indexOf("\"to\":\"6:2\"")>=0);
+                write(current,"A\nB\n");
+                sender.accept(ack("6:4"));assert(sender.block()==first);
+                sender.accept(ack("6:2"));
+                assert(sender.block().indexOf("\"from\":\"6:2\"")>=0);
+                cloud31::LogDelivery reboot;
+                reboot.accept(ack("6:2"));
+                assert(reboot.block()==sender.block());
+                reboot.accept(ack("6:4"));assert(!reboot.block().length());
+            } else if(n==21){
+                write(current,"C\n");write(path(1),"B\n");write(path(2),"A\n");
+                for(int i=4;i<=6;++i) {
+                    assert(sender.block().indexOf(String("\"to\":\"")+String(i)+":2\"")>=0);
+                    assert(cloud31::base64::last==String(char('A'+i-4))+"\n");
+                    sender.accept(ack(String(i)+":2"));
+                }
+                assert(sender.block()=="");
+            } else if(n==22 || n==23){
+                write(current,string(102401,'X'));
+                LogCard::fault=n==23?7:0;
+                stream.log("новый");
+                if(n==23){
+                    assert(read(current).empty() && !read(root+"system.next").empty());
+                    LogCard::fault=0;LogCard reboot;reboot.log("после сбоя");
+                }
+                auto fresh=read(current);
+                assert(fresh.find(bom+"[BW31:7]")==0);
+                write(current,fresh+string(102401-fresh.size(),'X'));
+                cloud31::LogDelivery after;
+                after.accept(ack("6:102401"));
+                assert(after.block().indexOf("\"to\":\"7:2048\"")>=0);
+            } else if(n==24){
+                write(current,"A\n");
+                LogCard::fault=1;
+                assert(sender.block().empty());
+                LogCard::fault=11;
+                assert(sender.block()=="{\"unavailable\":1}");
+                LogCard::fault=0;
+                assert(sender.block().indexOf("\"to\":\"6:2\"")>=0);
+            } else {
+                string body=bom+string(2044,'x')+"Я\n";
+                write(current,body);
+                assert(sender.block().indexOf("\"to\":\"6:2048\"")>=0);
+                auto first=cloud31::base64::last;
+                sender.accept(ack("6:2048"));
+                assert(sender.block().indexOf("\"to\":\"6:2050\"")>=0);
+                assert(first+cloud31::base64::last==body);
+            }
+            out<<1;return 0;
+        }
         if(n<12){
             LogCard::fault=n;
             if(n>=5&&n<=10){

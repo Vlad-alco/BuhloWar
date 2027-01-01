@@ -106,19 +106,20 @@ struct LiquidCrystal_I2C {
 } Serial;
 // А12/А31. Реальные файлы только во временной папке стенда.
 struct LogCard {
-    enum Mode { FILE_READ, FILE_APPEND };
+    enum Mode { FILE_READ, FILE_APPEND, FILE_WRITE };
     static inline int fault=0, moves=0;
     static inline bool held=false;
     static inline string prefix;
     struct SDScopeLock {
         bool locked=fault!=1;
-        SDScopeLock(){assert(!held);held=locked;}
+        explicit SDScopeLock(unsigned=500){assert(!held);held=locked;}
         ~SDScopeLock(){held=false;}
     };
     struct File {
         std::fstream stream;
         explicit operator bool() const { return stream.is_open(); }
-        size_t size() { assert(held);return size_t(stream.tellp()); }
+        size_t fileSize=0;
+        size_t size() { assert(held);return fileSize; }
         void close() { stream.close(); }
         size_t write(const uint8_t* bytes, size_t count) {
             assert(held);
@@ -150,11 +151,15 @@ struct LogCard {
         File open(const string& s, Mode mode=FILE_READ) {
             File f;
             if(fault!=11)f.stream.open(path(s), std::ios::binary | std::ios::ate |
-                          (mode == FILE_READ ? std::ios::in : std::ios::out | std::ios::app));
+                          (mode == FILE_READ ? std::ios::in : std::ios::out | (mode==FILE_WRITE?std::ios::trunc:std::ios::app)));
+            if(f){
+                f.fileSize=size_t(f.stream.tellp());
+                if(mode==FILE_READ)f.stream.seekg(0);
+            }
             return f;
         }
     } SD;
-    bool sdChecked = false, sdAvailable = false;
+    bool sdChecked = false, sdAvailable = false, rotationPending=true;
     size_t currentFileSize=0, partialBom=0;
     std::atomic<unsigned> missedLines{0};
     static constexpr size_t MAX_LOG_SIZE=102400;

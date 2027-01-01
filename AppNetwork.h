@@ -71,7 +71,7 @@ private:
     bool systemReady = false;         // Флаг: система полностью инициализирована (processEngine.begin() вызван)
     bool switchedToSTA = false;       // Флаг: переход AP→STA произошёл в фоне (для инициализации CloudManager)
     NetworkMode networkMode = NetworkMode::OFFLINE;  // Текущий режим сети
-    unsigned long lastLogSize = 0;  // Позиция лога для отправки в облако
+
     TaskHandle_t networkTaskHandle = nullptr;
 
     // --- Состояние пошагового реконнекта (Причина №2) ---
