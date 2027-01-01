@@ -10,3 +10,5 @@ button,input,select{font:inherit;color:inherit}button{background:#232d3b;border:
 
 /* Export remains reachable on compact editor windows. */
 @media(max-width:760px){.actions{flex-wrap:wrap;min-width:0}}
+
+.release-notes{flex:0 0 auto;margin:0 0 10px;padding:8px 9px;border:1px solid #6b583b;border-radius:7px;background:#28241e;color:#e9cea0;font-size:12px;line-height:1.45}.release-notes summary{cursor:pointer;font-weight:650;overflow-wrap:anywhere}.release-notes p{margin:8px 0 0;color:var(--ink)}.release-notes ol{padding-left:19px;margin:6px 0;color:var(--ink)}.release-notes li+li{margin-top:5px}.release-notes summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
