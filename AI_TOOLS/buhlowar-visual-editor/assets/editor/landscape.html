@@ -1248,22 +1248,68 @@
             letter-spacing: .08em;
             opacity: .66;
         }
+        /* A compact instrument window for overall process time, not the
+           separate stage/alarm counter #mon-counter. Same palette as "Данные".
+           Reserve eight characters for HH:MM:SS but allow longer times to grow. */
+        .hud-status-group > #center-time-val[data-studio-service-display] {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: 0 0 auto;
+            box-sizing: border-box;
+            min-width: calc(8ch + 14px);
+            padding: 3px 6px;
+            border: 2px solid #26333b;
+            border-radius: 6px;
+            box-shadow: 0 1px 1px #52616b, 2px 3px 4px #03070b99,
+                        inset 0 1px 3px #000b, inset 0 -1px 1px #ffffff18;
+            font-family: ui-monospace, "JetBrains Mono", Consolas, "DejaVu Sans Mono", monospace;
+            font-size: clamp(12px, 1.15vw, 15px);
+            font-weight: 700;
+            line-height: 1.15;
+            letter-spacing: .02em;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+        /* Preserve every header indicator on narrower landscape windows:
+           compress only spacing, never hide the status or logs button. */
+        @media (max-width: 880px) {
+            .hud-header { padding: 0 7px; }
+            .hud-logo { gap: 5px; }
+            .hud-status-group { gap: 4px; }
+            .hud-indicator { gap: 4px; padding: 3px 6px; }
+            .hud-status-group > .status-tag { padding: 3px 7px; }
+            .hud-status-group > .logs-toggle { padding: 3px 7px; }
+        }
+        @media (max-width: 760px) {
+            .hud-header { padding: 0 6px; }
+            .hud-logo { gap: 4px; }
+            .hud-logo-icon { width: 24px; height: 24px; flex: none; }
+            .hud-logo-text { font-size: 13px; letter-spacing: .10em; }
+            .hud-status-group { gap: 3px; }
+            .hud-indicator { font-size: 10px; gap: 3px; padding: 3px 4px; }
+            .hud-status-group > .status-tag { padding: 3px 6px; }
+            .hud-status-group > .logs-toggle { padding: 3px 6px; }
+        }
         /* A — green vacuum-fluorescent glass; only its own text/glass glow. */
-        #studioServiceDisplay[data-studio-service-display="vfd"] {
+        #studioServiceDisplay[data-studio-service-display="vfd"],
+        #center-time-val[data-studio-service-display="vfd"] {
             color: #a3fbdc;
             background: repeating-linear-gradient(0deg,#03131014 0 1px,transparent 1px 4px),
                         linear-gradient(165deg,#163b36 0%,#0b2625 52%,#061414 100%);
             text-shadow: 0 0 3px #68e6bd77, 1px 2px 1px #020e0c;
         }
         /* B — old amber dot-matrix terminal with a restrained cell texture. */
-        #studioServiceDisplay[data-studio-service-display="amber"] {
+        #studioServiceDisplay[data-studio-service-display="amber"],
+        #center-time-val[data-studio-service-display="amber"] {
             color: #ffc267;
             background: radial-gradient(circle,#fab94c20 .65px,transparent .85px) 0 0 / 4px 4px,
                         linear-gradient(165deg,#302219 0%,#20150f 56%,#160f0c 100%);
             text-shadow: 0 0 3px #ffa73966, 1px 2px 1px #120b06;
         }
         /* C — olive reflective monochrome LCD and dark characters. */
-        #studioServiceDisplay[data-studio-service-display="lcd"] {
+        #studioServiceDisplay[data-studio-service-display="lcd"],
+        #center-time-val[data-studio-service-display="lcd"] {
             color: #213829;
             background: repeating-linear-gradient(0deg,#273d2711 0 1px,transparent 1px 4px),
                         repeating-linear-gradient(90deg,#273d2711 0 1px,transparent 1px 4px),
@@ -1318,7 +1364,7 @@
             <div class="hud-status-group">
                 <!-- Сессия 37: общее время процесса и статус (НОРМА/ВНИМАНИЕ/АВАРИЯ)
                      перенесены из полосы этапов в шапку, перед индикатором НАГРЕВ -->
-                <span class="hud-proc-time" id="center-time-val">00:00</span>
+                <span class="hud-proc-time" id="center-time-val" data-studio-service-display="vfd" title="Общее время процесса">00:00</span>
                 <div class="status-tag normal" id="mon-sys-status">НОРМА<span class="status-counter" id="mon-counter">00:00</span></div>
                 <div class="hud-indicator" id="ind-heater"><div class="ind-dot" id="dot-heater"></div><span>НАГРЕВ</span></div>
                 <div class="hud-indicator" id="ind-mixer"><div class="ind-dot" id="dot-mixer"></div><span>МЕШАЛКА</span></div>
