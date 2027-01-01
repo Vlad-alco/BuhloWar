@@ -83,7 +83,9 @@ private:
     SettingsLock ram(configMutex);
     if (!ram) return false;
     SystemConfig& cfg = config->getConfig();
-    if (cfg.spitActive && itemIndex==(cfg.useHeadValve?10:11) && value<=0) return false;
+    // Индексы 10..12 повторяют порядок полей в таблице мастера.
+    if (itemIndex>=10 && itemIndex<=12 &&
+        cfg.blocksCapacityReset(static_cast<SystemConfig::CapacitySlot>(itemIndex-10),value)) return false;
     // Мастер владеет всеми тремя значениями до подтверждения или отмены.
     if (cfg.calibrationActive && itemIndex>=10 && itemIndex<=12 && value!=getCurrentValueInt(itemIndex)) return false;
     // Те же ограничения для клавиш, что и для веба.
@@ -250,7 +252,7 @@ public:
       else if (!setCurrentValue(selectedItem, tempEditValue)) {
         // Сообщаем об отказе уже после освобождения настроек.
         lcd->clear();
-        lcd->print(selectedItem==7?"VALVEBODY: wait END":selectedItem==10?"HCAP blocked":selectedItem==11?"BCAP blocked":"Change blocked");
+        lcd->print(selectedItem==7?"VALVEBODY: wait END":selectedItem==10?"HCAP blocked":selectedItem==11?"BCAP blocked":selectedItem==12?"B0CAP blocked":"Change blocked");
         if (selectedItem==7) logger.log("[LCD] VALVEBODY доступен после завершения процесса");
         else logger.log(String("[LCD] Правка отклонена: RECT ") + String(selectedItem));
         return;

@@ -147,11 +147,13 @@ public:
       if (!editingCapacity() || tempEditValue<=0) return;
       // По А19 записываем только выбранное поле, соседние не перезаписываем.
       const auto& cfg=config->getConfig();
-      const char* missing=cfg.missingHeadsCapacity();
+      const auto slot=cfg.missingCapacitySlot();
+      const char* missing=SystemConfig::capacityName(slot);
       if (!missing || strcmp(field,missing)) { resetChoice(); display(); return; }
       if (cfg.calibrationActive) return;
       int values[3]={};
-      values[cfg.useHeadValve?0:cfg.bodyValveNC?1:2]=tempEditValue;
+      // При исправном HCAP не перезаписываем его вместо недостающего BCAP.
+      values[slot]=tempEditValue;
       if (!config->saveCalibration(values)) { saveError=true; display(); return; }
       resetChoice(); display(); return;
     }
@@ -208,7 +210,7 @@ public:
   // Значение могли исправить с локальной страницы.
   void refreshChoice() {
     if (!field) return;
-    const char* missing=config->getConfig().missingHeadsCapacity();
+    const char* missing=config->getConfig().missingRectCapacity();
     if (!missing || strcmp(field,missing)) { resetChoice(); display(); }
   }
 

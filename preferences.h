@@ -284,15 +284,38 @@ struct SystemConfig {
   ProcessType activeProcess = PROCESS_NONE;
   // Служебный признак, в профили и память не записывается.
   bool calibrationActive = false; // Только на время мастера, не хранится в профиле.
-  bool spitActive = false; // Только до конца полного открытия. Не входит в профиль.
-  // В КСС без отдельного клапана голов работает НЗ тела. Остальные нули допустимы.
-  const char* missingSpitCapacity() const {
-    return headsTypeKSS ? missingHeadsCapacity() : nullptr;
+  // А24. До охлаждения при RECT защищаем и будущий отбор, и доотбор голов.
+  // Состояние не входит в профиль и не записывается в память.
+  enum class CapacityPhase { Idle, BeforeBody, Body };
+  CapacityPhase capacityPhase=CapacityPhase::Idle;
+  // Порядок совпадает с таблицей мастера и saveCalibration.
+  enum CapacitySlot { HeadCap, BodyCap, ManualCap, NoCap };
+  bool needsCapacity(CapacitySlot slot) const {
+    if (slot==HeadCap) return useHeadValve;
+    if (slot==BodyCap) return bodyValveNC;
+    // Отдельный НО клапан в ручном отборе тела не использует импульсы.
+    return slot==ManualCap && !useHeadValve && !bodyValveNC;
   }
-  const char* missingHeadsCapacity() const {
-    if (!useHeadValve && !bodyValveNC) return valve0_body_capacity>0 ? nullptr : "B0CAP";
-    if (useHeadValve) return valve_head_capacity>0 ? nullptr : "HCAP";
-    return valve_body_capacity>0 ? nullptr : "BCAP";
+  CapacitySlot missingCapacitySlot() const {
+    if (needsCapacity(HeadCap) && valve_head_capacity<=0) return HeadCap;
+    if (needsCapacity(BodyCap) && valve_body_capacity<=0) return BodyCap;
+    if (needsCapacity(ManualCap) && valve0_body_capacity<=0) return ManualCap;
+    return NoCap;
+  }
+  const char* missingRectCapacity() const { return capacityName(missingCapacitySlot()); }
+  static const char* capacityName(CapacitySlot slot) {
+    switch (slot) {
+      case HeadCap: return "HCAP";
+      case BodyCap: return "BCAP";
+      case ManualCap: return "B0CAP";
+      default: return nullptr;
+    }
+  }
+  // Нулевое поле можно повторить или исправить. Нельзя потерять нужное значение.
+  bool blocksCapacityReset(CapacitySlot slot, int value) const {
+    if (!processRunning || capacityPhase==CapacityPhase::Idle || value>0 || !needsCapacity(slot)) return false;
+    if (slot==ManualCap) return capacityPhase==CapacityPhase::BeforeBody && valve0_body_capacity>0;
+    return (slot==HeadCap ? valve_head_capacity : valve_body_capacity)>0;
   }
 
   bool processRunning = false;

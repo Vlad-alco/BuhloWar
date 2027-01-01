@@ -814,8 +814,9 @@ bool ConfigManager::startProcess(ProcessType process) {
     if (process == PROCESS_RECT && currentConfig.headsTypeKSS &&
         !currentConfig.useHeadValve && !currentConfig.bodyValveNC) return false;
     // Под тем же замком, что и регистрация старта, учитываем правку с другого ядра.
-    if (process==PROCESS_RECT && !currentConfig.calibration && currentConfig.missingSpitCapacity()) return false;
-    currentConfig.spitActive=false;
+    if (process==PROCESS_RECT && !currentConfig.calibration && currentConfig.missingRectCapacity()) return false;
+    currentConfig.capacityPhase=process==PROCESS_RECT ? SystemConfig::CapacityPhase::BeforeBody
+                                                      : SystemConfig::CapacityPhase::Idle;
 
     currentConfig.activeProcess = process;
     currentConfig.processRunning = true;
@@ -848,6 +849,7 @@ void ConfigManager::stopProcess() {
     SettingsLock ram(configMutex);
     if (!ram) return;
     currentConfig.processRunning = false;
+    currentConfig.capacityPhase=SystemConfig::CapacityPhase::Idle;
     currentConfig.activeProcess = PROCESS_NONE;
     currentConfig.processStartTime = 0;
   }

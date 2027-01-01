@@ -847,7 +847,7 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
         }
         else if (currentStage == Stage::SET_PW_AS) {
             if (setPwAsMenu && setPwAsMenu->editingCapacity()) return EngineResponse::ERROR_INVALID_STATE;
-            if (!checkSpitCapacity(false)) return EngineResponse::ERROR_INVALID_STATE;
+            if (!checkRectCapacity(false)) return EngineResponse::ERROR_INVALID_STATE;
             Serial.println("[Web] SET PW & AS -> GOLOVY");
             // === ЛОГИРОВАНИЕ ===
         logger.log("CMD:  SET PW & AS -> GOLOVY");
@@ -946,7 +946,7 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
                 return EngineResponse::ERROR_INVALID_STATE;
             }
             // Повторная проверка перед нагревом, если после старта изменили настройку.
-            if (activeProcess==PROCESS_RECT && !checkSpitCapacity(true)) {
+            if (activeProcess==PROCESS_RECT && !checkRectCapacity(true)) {
                 stopCurrentProcess();
                 return EngineResponse::ERROR_INVALID_STATE;
             }
@@ -1019,7 +1019,7 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
             logger.log("RECT: КСС требует клапан голов или НЗ тела");
             return EngineResponse::ERROR_INVALID_STATE;
         }
-        if (!checkSpitCapacity(true)) return EngineResponse::ERROR_INVALID_STATE;
+        if (!checkRectCapacity(true)) return EngineResponse::ERROR_INVALID_STATE;
         if (!startProcess(PROCESS_RECT)) return EngineResponse::ERROR_BUSY;
         return EngineResponse::SHOW_WATER_TEST;
     }
@@ -1732,7 +1732,7 @@ void ProcessEngine::handleGolovy() {
                  + "  koff: " + String(koff, 2) + "  speed: " + String(speedGolovy, 1) + " ml/h");
 
         // Если настройка изменилась после «Далее», отбор ещё не начат.
-        if (!checkSpitCapacity(false)) return;
+        if (!checkRectCapacity(false)) return;
         if (cfg.headsTypeKSS) startKssSpit(cfg);
         else startStandardGolovy(cfg);
     }
@@ -1866,15 +1866,15 @@ void ProcessEngine::startStandardGolovy(SystemConfig& cfg) {
 
 // --- KSS Spit ---
 // Калибровка разрешает отложить проверку только до команды начала отбора.
-bool ProcessEngine::checkSpitCapacity(bool beforeHeat) {
+bool ProcessEngine::checkRectCapacity(bool beforeHeat) {
     const char* missing=nullptr;
     {
         SettingsLock ram(configMutex);
         if (!ram) return false;
         auto& cfg=configManager->getConfig();
         if (beforeHeat && cfg.calibration) return true;
-        missing=beforeHeat ? cfg.missingSpitCapacity() : cfg.missingHeadsCapacity();
-        if (!beforeHeat && !missing && cfg.headsTypeKSS) cfg.spitActive=true;
+        // Перед головами нужны также данные для будущего импульсного отбора тела.
+        missing=cfg.missingRectCapacity();
     }
     if (!missing) {
         if (currentStatus.sensorErrorMsg.indexOf("CALIBRATE ")==0) currentStatus.sensorErrorMsg="";
@@ -1894,7 +1894,7 @@ void ProcessEngine::startKssSpit(SystemConfig& cfg) {
     float headVol = cfg.asVolume * cfg.headsShareKssSpit;
     // Проверено при входе в отбор, сброс рабочего поля заблокирован до конца Спита.
     const float cap=cfg.useHeadValve?cfg.valve_head_capacity:cfg.valve_body_capacity;
-    if (cap<=0) { checkSpitCapacity(false); return; }
+    if (cap<=0) { checkRectCapacity(false); return; }
     const float vHeadMin=headVol/cap;
 
     golovyTargetTime = (unsigned long)(vHeadMin * 60.0f); 
@@ -1926,8 +1926,6 @@ void ProcessEngine::startKssSpit(SystemConfig& cfg) {
 
 // --- KSS Standard ---
 void ProcessEngine::startKssStandard(SystemConfig& cfg) {
-    // Полное открытие завершено, снимаем ограничение на обнуление.
-    { SettingsLock ram(configMutex); if (ram) cfg.spitActive=false; }
     float headVol = cfg.asVolume * cfg.headsShareKssStd;
     float vHeadMin = (headVol / speedGolovy) * 60.0f;
     golovyTargetTime = (unsigned long)(vHeadMin * 60.0f); 
@@ -2362,7 +2360,7 @@ void ProcessEngine::handleRectProcess() {
             return;
         }
         if (setPwAsMenu->isReadyToRun()) {
-            if (!checkSpitCapacity(false)) return;
+            if (!checkRectCapacity(false)) return;
             currentGolovyStage = GolovyStage::IDLE; 
             changeStage(Stage::GOLOVY);
         }
@@ -2542,9 +2540,11 @@ void ProcessEngine::changeStage(Stage newStage) {
     if (finishing || newStage == Stage::IDLE)
         currentStatus.sensorLoss = SensorLossState{};
     returnBlocked = false;
-    if (currentStage==Stage::GOLOVY && newStage!=Stage::GOLOVY) {
+    // После перехода к телу HCAP остаётся нужен для доотбора. При охлаждении отбора нет.
+    if (activeProcess==PROCESS_RECT && (newStage==Stage::TELO || finishing)) {
         SettingsLock ram(configMutex);
-        if (ram) configManager->getConfig().spitActive=false;
+        if (ram) configManager->getConfig().capacityPhase=finishing ?
+            SystemConfig::CapacityPhase::Idle : SystemConfig::CapacityPhase::Body;
     }
     if (currentStage==Stage::SET_PW_AS && setPwAsMenu) setPwAsMenu->resetChoice();
     if (newStage!=Stage::TELO) currentStatus.bodyLimit=0;

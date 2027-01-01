@@ -1644,6 +1644,102 @@ int main(int argc, char** argv) {
         }
         out << 1; return 0;
     }
+    // А24. Будущий клапан тела проверяется даже при исправном отдельном клапане голов.
+    if (test.rfind("ready24.",0)==0) {
+        const int n=std::stoi(test.substr(8)), mode=n/2;
+        cfg.headsTypeKSS=n%2;
+        cfg.useHeadValve=cfg.bodyValveNC=true;
+        cfg.calibration=mode>1;
+        cfg.valve_head_capacity=mode==4?0:135;
+        cfg.valve_body_capacity=mode==1?100:0;
+        cfg.valve0_body_capacity=215;
+        configManager.saveConfig();
+        const auto result=cmd(Cmd::START_RECT);
+        if (!mode) {
+            assert(result==EngineResponse::ERROR_INVALID_STATE && !powered() && !cfg.processRunning);
+            assert(state.sensorErrorMsg=="CALIBRATE BCAP");
+        } else {
+            assert(result==EngineResponse::SHOW_WATER_TEST);
+            engine.update();
+            if (mode==1) {
+                cfg.valve_body_capacity=0;
+                assert(cmd(Cmd::DIALOG_YES)==EngineResponse::ERROR_INVALID_STATE && !powered());
+                assert(!cfg.processRunning);
+            } else {
+                cmd(Cmd::DIALOG_YES);
+                engine.changeStage(Stage::VALVE_CAL);
+                cmd(Cmd::NEXT_STAGE);
+                if (mode==4) {
+                    assert(cmd(Cmd::NEXT_STAGE)==EngineResponse::ERROR_INVALID_STATE);
+                    assert(state.sensorErrorMsg=="CALIBRATE HCAP");
+                    http.body=R"({"valve_head_capacity":135})";
+                    settingsRequest(&http,[](){});
+                    assert(http.code==200 && cfg.valve_head_capacity==135);
+                    engine.handleRectProcess();
+                }
+                if (mode==3) {
+                    engine.handleUiDown(); engine.handleUiDown(); engine.handleUiSet();
+                    engine.handleRectProcess();
+                } else assert(cmd(Cmd::NEXT_STAGE)==EngineResponse::ERROR_INVALID_STATE);
+                assert(engine.currentStage==Stage::SET_PW_AS && state.sensorErrorMsg=="CALIBRATE BCAP");
+                assert(!outputs.isHeadValveOpen() && !outputs.isHeadValveCycling() && !outputs.isBodyValveOpen());
+                if (mode==5) {
+                    engine.handleUiSet();engine.handleRectProcess();
+                    assert(engine.currentStage==Stage::VALVE_CAL && !engine.valveCalMenu->isTestRunning());
+                } else {
+                    if (mode==3) {
+                        engine.handleUiDown();engine.handleUiSet();
+                        for(int i=0;i<23;i++) engine.handleUiUp();
+                        engine.handleUiSet();
+                    } else {
+                        http.body=R"({"valve_body_capacity":115})";
+                        settingsRequest(&http,[](){});assert(http.code==200);
+                    }
+                    engine.handleRectProcess();
+                    assert(engine.currentStage==Stage::SET_PW_AS && !outputs.isHeadValveOpen());
+                    assert(cfg.valve_head_capacity==135 && cfg.valve_body_capacity==115 && cfg.valve0_body_capacity==215);
+                    assert(configManager.readInt(ADDR_VALVE_HEAD_CAP,-1)==135);
+                    assert(configManager.readInt(ADDR_VALVE_BODY_CAP,-1)==115);
+                    assert(configManager.readInt(ADDR_VALVE0_BODY_CAP,-1)==215);
+                    cmd(Cmd::NEXT_STAGE);
+                    assert(engine.currentStage==Stage::GOLOVY);
+                    engine.handleRectProcess();
+                    assert(outputs.isHeadValveOpen() || outputs.isHeadValveCycling());
+                }
+            }
+        }
+        out<<1;return 0;
+    }
+    // Защита действующей и будущей производительности, с разрешением ненужных нулей.
+    if (test.rfind("reset24.",0)==0) {
+        const int n=std::stoi(test.substr(8));
+        const Stage stages[]={Stage::WATER_TEST,Stage::VALVE_CAL,Stage::GOLOVY,Stage::GOLOVY_OK,
+                              Stage::TELO,Stage::NASEBYA,Stage::FINISHING_WORK};
+        const bool head=n%2;
+        cfg.useHeadValve=cfg.bodyValveNC=true;
+        cfg.valve_body_capacity=cfg.valve_head_capacity=100;
+        assert(cmd(Cmd::START_RECT)==EngineResponse::SHOW_WATER_TEST);
+        const Stage stage=stages[n/2];
+        if (stage==Stage::NASEBYA) engine.changeStage(Stage::TELO);
+        engine.changeStage(stage);
+        const bool blocked=stage!=Stage::FINISHING_WORK;
+        const auto writes=pinWrites;
+        const auto saved=EEPROM.persisted;
+        http.body=head?R"({"valve_head_capacity":0,"power":3200})":R"({"valve_body_capacity":0,"power":3200})";
+        settingsRequest(&http,[](){});
+        assert(http.code==(blocked?409:200) && cfg.power==(blocked?1000:3200));
+        if (blocked) {
+            assert(saved==EEPROM.persisted);
+            RectSetupMenu rect(&lcd,&configManager);
+            editItem(rect,head?10:11,-20,false);
+            assert(cfg.valve_body_capacity==100 && cfg.valve_head_capacity==100);
+            http.body=R"({"valve0_body_capacity":0,"power":3100})";
+            settingsRequest(&http,[](){});
+            assert(http.code==200 && cfg.valve0_body_capacity==0 && cfg.power==3100);
+        }
+        assert(writes==pinWrites);
+        out<<1;return 0;
+    }
     if (test.rfind("cap22.",0)==0) {
         const int v=test[6]-'0', mode=test[8]-'0';
         cfg.headsTypeKSS=v!=3 && mode!=5;
@@ -1683,7 +1779,7 @@ int main(int argc, char** argv) {
                 settingsRequest(&http,[](){});
                 assert(http.code==200 && cap==117);
                 engine.handleRectProcess();
-                assert(engine.currentStage==Stage::SET_PW_AS && !cfg.spitActive);
+                assert(engine.currentStage==Stage::SET_PW_AS && !cfg.missingRectCapacity());
                 assert(cmd(Cmd::NEXT_STAGE)==EngineResponse::SHOW_PROCESS_SCREEN);
                 assert(engine.currentStage==Stage::GOLOVY);
             } else if (mode==3) {
@@ -1707,7 +1803,7 @@ int main(int argc, char** argv) {
                 assert(engine.currentStage==Stage::GOLOVY);
                 engine.handleRectProcess();
                 if (cfg.headsTypeKSS) {
-                    assert(cfg.spitActive);
+                    assert(cfg.capacityPhase==SystemConfig::CapacityPhase::BeforeBody);
                     http.body=v==1?R"({"valve_head_capacity":0,"power":3200})":R"({"valve_body_capacity":0,"power":3200})";
                     settingsRequest(&http,[](){});
                     assert(http.code==409 && cap==100 && cfg.power==1000);
@@ -1719,13 +1815,14 @@ int main(int argc, char** argv) {
                     assert(cap==100);
                     http.body=v==1?R"({"valve_body_capacity":0})":R"({"valve_head_capacity":0})";
                     settingsRequest(&http,[](){});
-                    assert(http.code==200 && cap==100);
+                    // А24: будущий BCAP также защищён, ненужный HCAP можно сбросить.
+                    assert(http.code==(v==1?409:200) && cap==100);
                     engine.startKssStandard(cfg);
-                    assert(!cfg.spitActive);
+                    assert(cfg.capacityPhase==SystemConfig::CapacityPhase::BeforeBody);
                 }
             }
             cmd(Cmd::STOP_PROCESS);
-            assert(!cfg.spitActive);
+            assert(cfg.capacityPhase==SystemConfig::CapacityPhase::Idle);
         }
         out<<1; return 0;
     }

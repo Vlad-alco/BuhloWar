@@ -95,13 +95,13 @@ struct SettingsUpdate {
          (valve0_body_capacity && *valve0_body_capacity!=cfg.valve0_body_capacity)))
       return "Сначала сохраните или отмените калибровку клапанов";
     if (!cfg.processRunning) return "";
-    // Во время полного открытия запрещён сброс только рабочего клапана.
-    if (cfg.spitActive) {
-      if (cfg.useHeadValve && valve_head_capacity && *valve_head_capacity<=0)
-        return "HCAP нельзя обнулить во время Спита";
-      if (!cfg.useHeadValve && valve_body_capacity && *valve_body_capacity<=0)
-        return "BCAP нельзя обнулить во время Спита";
-    }
+    // Проверяем все поля до записи запроса, включая будущие этапы.
+    if (valve_head_capacity && cfg.blocksCapacityReset(SystemConfig::HeadCap,*valve_head_capacity))
+      return "HCAP нужен для отбора или доотбора голов";
+    if (valve_body_capacity && cfg.blocksCapacityReset(SystemConfig::BodyCap,*valve_body_capacity))
+      return "BCAP нужен для отбора через клапан тела";
+    if (valve0_body_capacity && cfg.blocksCapacityReset(SystemConfig::ManualCap,*valve0_body_capacity))
+      return "B0CAP нужен для отбора голов";
     if (profile) return "Загрузка профиля доступна после завершения процесса";
     // В1. Тип установленного клапана неизменен до полного завершения DIST или RECT.
     if (bodyValveNC && *bodyValveNC!=cfg.bodyValveNC)

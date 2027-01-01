@@ -255,6 +255,8 @@ CASES = [
     ("A17", "after.shpora.priority", RECT, "0/0", None),
     *[("A17", "mig.shpora." + mode, ONCE, "1", None)
       for mode in ("blank", "valid", "old", "corr", "nan", "pause", "both")],
+    *[("A24",f"ready24.{n}",RECT,"1",None) for n in range(12)],
+    *[("A24",f"reset24.{n}",RECT,"1",None) for n in range(14)],
     *[("A24",f"after.{method}.pulse24{n}",RECT,"1",None)
       for method in ("nc","shpora") for n in (range(15) if method=="nc" else (3,10))],
     *[("A23",f"after.{method}.speed23{n}",RECT,"1",None)

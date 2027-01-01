@@ -723,7 +723,7 @@ static void appendFrameInfo(String& json, const ProcessFrame& f) {
     const uint32_t age = uint32_t(millis() - f.atMs);
     // В сообщении только имена из фиксированного списка датчиков, без пользовательского ввода.
     // Название поля берём из того же снимка, что и этап. Плохое значение не запускает отбор.
-    const char* blocked=f.status.stageName=="SET_PW_AS" ? f.config.missingHeadsCapacity() : nullptr;
+    const char* blocked=f.status.stageName=="SET_PW_AS" ? f.config.missingRectCapacity() : nullptr;
     if (blocked || f.status.sensorErrorMsg.indexOf("CALIBRATE ")==0) {
         const String field=blocked ? String(blocked) : f.status.sensorErrorMsg.substring(10);
         const String valve=field=="HCAP"?"голов":field=="BCAP"?"тела НЗ":"тела НО";
