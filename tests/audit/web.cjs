@@ -78,6 +78,17 @@ async function probe(file, landscape) {
     }
 
     if (process.argv[2] === 'settings33') {
+        const errorBox={};
+        const status={document:{getElementById:()=>errorBox},cloudMode:false,currentData:{cfg:{cloudError:'Проверьте сертификат'}}};
+        const show=one(source(html,'updateConfigDisplay'),/const cloudError = [\s\S]*?^            \}/gm);
+        vm.runInNewContext(show,status);
+        assert(!errorBox.hidden && errorBox.textContent.includes('сертификат'));
+        status.cloudMode=true;
+        vm.runInNewContext(show,{...status});
+        assert(errorBox.hidden && !errorBox.textContent);
+        status.cloudMode=false;status.currentData.cfg.cloudError='';
+        vm.runInNewContext(show,{...status});
+        assert(errorBox.hidden && !errorBox.textContent);
         // Отдельные поля подключения браузера и сброса привязки аппарата.
         const requests=[], notices=[];
         const addr={value:'new',closest:()=>({})},secret={value:''};

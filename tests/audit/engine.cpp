@@ -149,6 +149,52 @@ struct Wdt { const char* load(){return "OK";} } wdtState;
 }
 
 // Транспорт сохраняет сырые байты для сравнения, размер соответствует Base64.
+namespace tls75 {
+// Без сети. Проверяем порядок подготовки реального клиента и обработку ответов,
+// не подменяем криптографическую проверку цепочки её имитацией.
+constexpr int HTTPC_DISABLE_FOLLOW_REDIRECTS=0, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED=-9984;
+struct WiFiClientSecure {
+    int bundle=0, failure=0;
+    void useBuiltinCACertBundle(){++bundle;}
+    int lastError(char*,size_t){return failure;}
+};
+struct HTTPClient {
+    bool valid=true;
+    int calls=0, redirects=-1, timeout=0;
+    bool begin(WiFiClientSecure& client,const String&){
+        assert(client.bundle==1);++calls;return valid;
+    }
+    void setFollowRedirects(int v){redirects=v;}
+    void setTimeout(int v){timeout=v;}
+};
+#include "https75.inc"
+void check(int n){
+    WiFiClientSecure client;
+    HTTPClient http;
+    CloudHttps transport;
+    const char* urls[]={"http://example.invalid","https:///path","https://","https://user@example.invalid",
+                        "https://?query","file:///path"};
+    if(n<6){
+        assert(!transport.prepare(client,http,urls[n]));
+        assert(!client.bundle && !http.calls && *transport.error());return;
+    }
+    http.valid=n!=6;
+    if(!transport.prepare(client,http,"https://example.invalid/api?commands=1")){
+        assert(n==6 && *transport.error());return;
+    }
+    assert(n!=6 && !http.redirects && http.timeout==2000);
+    if(n==7) client.failure=MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    const int codes[]={-1,-1,403,302,500};
+    transport.report(client,codes[n-7]);
+    const char* messages[]={"сертификат","HTTPS","доступе","ответа","ответа"};
+    assert(strstr(transport.error(),messages[n-7]));
+    assert(transport.prepare(client,http,"https://example.invalid/api?telemetry=1"));
+    assert(client.bundle==1 && http.calls==2 && *transport.error());
+    transport.report(client,200);
+    assert(!*transport.error());
+}
+}
+
 namespace cloud31 {
 LogCard logger;
 struct base64 {
@@ -571,6 +617,10 @@ static void storageProbe(const string& scenario) {
 static void migrationProbe(const string& scenario) {
     auto& cfg = configManager.getConfig();
     auto& out = std::cout;
+    if (scenario.rfind("tls75.",0)==0) {
+        tls75::check(std::stoi(scenario.substr(6)));
+        out<<1;return;
+    }
     // А33.4. Местный запрос проходит через настоящий разбор и сохранение.
     if (scenario.rfind("gate33.",0)==0) {
         const int n=std::stoi(scenario.substr(7));

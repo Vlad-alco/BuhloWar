@@ -5,6 +5,8 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include <atomic>
+#include <mbedtls/x509.h>
 #include "LogDelivery.h"
 #include <cstring>
 #include <freertos/FreeRTOS.h>
@@ -24,6 +26,51 @@
 // работает без малейших задержек. Экспоненциальный backoff при ошибках.
 // ============================================================================
 
+// А33. Только облачная задача обращается к клиенту. Локальный веб читает
+// последнюю причину отказа без ожидания сети. Все сообщения — постоянные строки.
+class CloudHttps {
+    inline static std::atomic<const char*> problem{""};
+    bool initialized = false;
+public:
+    static const char* error() { return problem.load(); }
+
+    bool prepare(WiFiClientSecure& client, HTTPClient& http, const String& url) {
+        // Отсекаем старые адреса HTTP до добавления ключа, даже после перезагрузки.
+        if (!url.startsWith("https://") || url.length() <= 8 ||
+            strcspn(url.c_str()+8, "/?#:") == 0 ||
+            strcspn(url.c_str()+8, "@/?#") < strcspn(url.c_str()+8, "/?#")) {
+            problem.store("Нужен адрес HTTPS с именем сервера");
+            return false;
+        }
+        if (!initialized) {
+            // Проверяем цепочку и имя. В штатной сборке 4.0.0 проверка дат отключена.
+            client.useBuiltinCACertBundle();
+            initialized = true;
+        }
+        if (!http.begin(client, url)) {
+            problem.store("Ошибка адреса облачного сервера");
+            return false;
+        }
+        // Не пересылаем заголовок с ключом по адресу из ответа сервера.
+        http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+        http.setTimeout(2000);
+        return true;
+    }
+
+    void report(WiFiClientSecure& client, int code) {
+        if (code == 200) problem.store("");
+        else if (code < 0) {
+            char detail[64];
+            const int why = client.lastError(detail, sizeof(detail));
+            // Последняя ошибка TLS может сохраниться после потери сети.
+            problem.store(why == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED
+                ? "Нет связи. Проверьте имя сервера и его сертификат"
+                : "Не удалось установить или завершить соединение HTTPS");
+        } else if (code == 401 || code == 403) problem.store("Сервер отказал в доступе");
+        else problem.store("Ошибка ответа облачного сервера");
+    }
+};
+
 class CloudManager {
 private:
     String serverUrl;
@@ -39,7 +86,7 @@ private:
 
     // === ПЕРЕИСПОЛЬЗУЕМЫЙ HTTPS клиент (только из cloud задачи, без mutex) ===
     WiFiClientSecure _client;
-    bool _clientInitialized = false;
+    CloudHttps https;
 
     // === FREERTOS: задача, мьютекс, очереди ===
     static const int QUEUE_DATA_SIZE = 1024;         // Макс. размер элемента очереди (байт)
@@ -62,16 +109,6 @@ private:
     SettingsCallback onSettings = nullptr;
 
     // ----------------------------------------------------------------
-    // Инициализация HTTPS клиента (только из cloud задачи)
-    // ----------------------------------------------------------------
-    void ensureClient() {
-        if (!_clientInitialized) {
-            _client.setInsecure();
-            _clientInitialized = true;
-        }
-    }
-
-    // ----------------------------------------------------------------
     // Расчёт текущего интервала с backoff
     // ----------------------------------------------------------------
     unsigned long getBackoffInterval(unsigned long baseInterval) {
@@ -90,12 +127,10 @@ private:
     bool sendTelemetry(const String& jsonData) {
         if (!isConfigured()) return false;
 
-        ensureClient();
         HTTPClient http;
 
         String url = serverUrl + "?telemetry=1";
-        http.begin(_client, url);
-        http.setTimeout(2000);
+        if (!https.prepare(_client, http, url)) return false;
         http.addHeader("Content-Type", "application/json");
         String authHeader = "Bearer " + apiKey;
         http.addHeader("Authorization", authHeader.c_str());
@@ -112,6 +147,7 @@ private:
             packet+="}";
         }
         int httpCode=http.POST(packet.length()?packet:jsonData);
+        https.report(_client, httpCode);
 
         if (httpCode == 200) {
             logDelivery.accept(http.getString());
@@ -127,16 +163,15 @@ private:
     bool checkCommands() {
         if (!isConfigured()) return false;
 
-        ensureClient();
         HTTPClient http;
 
         String url = serverUrl + "?commands=1";
-        http.begin(_client, url);
-        http.setTimeout(2000);
+        if (!https.prepare(_client, http, url)) return false;
         String authHeader = "Bearer " + apiKey;
         http.addHeader("Authorization", authHeader.c_str());
 
         int httpCode = http.GET();
+        https.report(_client, httpCode);
 
         if (httpCode == 200) {
             String response = http.getString();
@@ -161,16 +196,15 @@ private:
     bool checkSettings() {
         if (!isConfigured() || onSettings == nullptr) return true;  // не ошибка — фича не используется
 
-        ensureClient();
         HTTPClient http;
 
         String url = serverUrl + "?settings=1";
-        http.begin(_client, url);
-        http.setTimeout(2000);
+        if (!https.prepare(_client, http, url)) return false;
         String authHeader = "Bearer " + apiKey;
         http.addHeader("Authorization", authHeader.c_str());
 
         int httpCode = http.GET();
+        https.report(_client, httpCode);
 
         if (httpCode == 200) {
             String response = http.getString();

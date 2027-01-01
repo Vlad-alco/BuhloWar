@@ -43,6 +43,9 @@ def build(tmp):
         for name in ("log","openLog","appendLocked","rotateLogs","readNewLog","recoverLog","generation","prepareLog","cloudChunk")),encoding="utf-8")
     delivery=(ROOT / "LogDelivery.h").read_text(encoding="utf-8")
     (tmp / "delivery.inc").write_text(delivery[delivery.index("class LogDelivery"):],encoding="utf-8")
+    # С56-75. Проверяем три пути к общей подготовке HTTPS до заголовка с ключом.
+    cloud=(ROOT/"CloudManager.h").read_text(encoding="utf-8")
+    (tmp/"https75.inc").write_text(cloud[cloud.index("class CloudHttps {"):cloud.index("class CloudManager {")],encoding="utf-8")
     shutil.copy(HERE / "engine.cpp", tmp)
     (tmp / "freertos").mkdir()
     for module in ("LiquidCrystal_I2C", "EEPROM", "FS", "SD", "SDLogger", "Wire", "OneWire",
@@ -217,6 +220,7 @@ CASES = [
       ("limits","occupied","pages","load","shortRead","bad","path","active","update","busy","shortWrite","rename","cancel")],
     *[("A33", f"mig.cloud33.{n}", ONCE, "1", None) for n in range(20)],
     *[("A33", f"mig.gate33.{n}", ONCE, "1", None) for n in range(32)],
+    *[("A33", f"mig.tls75.{n}", ONCE, "1", None) for n in range(12)],
     ("A18", "blank18", ONCE, "1", None),
     *[("A18", f"slot18.{n}", BOTH, "1", None) for n in range(8)],
     *[("A22",f"cap22.{v}.{mode}",RECT,"1",None)
@@ -1264,6 +1268,14 @@ def main():
         if "A33" in groups:
             import json
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "settings33"], ROOT))
+            cloud=(ROOT/"CloudManager.h").read_text(encoding="utf-8")
+            for fn in ("sendTelemetry","checkCommands","checkSettings"):
+                path=extract(cloud,r"^    bool "+fn+r"\([^)]*\) \{\n.*?^    \}")
+                ready=path.index("if (!https.prepare(_client, http, url)) return false;")
+                key=path.index('http.addHeader("Authorization"')
+                request=path.index("http."+("POST" if fn=="sendTelemetry" else "GET")+"(")
+                report=path.index("https.report(_client, httpCode)")
+                checks.append(("A33",fn+".tls",str(ready<key<request<report and "setInsecure" not in cloud),"True",None))
             for page in ("index.html", "index_landscape_knob.html"):
                 checks.append(("A33",page+".readonly",pages[page],"ok",None))
             api=(ROOT/"api.php").read_text(encoding="utf8")

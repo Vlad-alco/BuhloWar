@@ -1293,6 +1293,8 @@ String AppNetwork::buildCfgJson(const SystemConfig& cfg) {
     json += "\"speedHeadCorr\":" + String(cfg.speedHeadCorr) + ",";
     json += "\"speedBodyCorr\":" + String(cfg.speedBodyCorr) + ",";
     // А33.4. Разрешение обмена отдельно от фактического состояния связи.
+    // Причина последнего отказа на ESP32. Значения не содержат URL и ключа.
+    json += "\"cloudError\":\"" + String(CloudHttps::error()) + "\",";
     json += "\"cloudEnabled\":" + String(cfg.cloudEnabled ? "true" : "false") + ",";
     json += "\"cloudUrl\":\"" + String(cfg.cloudUrl) + "\",";
     // Этап 5 (C4): НЕ отдаём API-ключ веб-клиентам в открытом виде —

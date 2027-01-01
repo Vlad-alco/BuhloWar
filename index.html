@@ -795,6 +795,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                                 <button class="btn-cyan-outline px-2 py-1 rounded text-xs" id="reset-cloud-binding" onclick="resetCloudBinding()" disabled>Сбросить привязку</button></div>
                             </details>
                             <p class="local-only-note">Изменение настроек доступно при локальном подключении</p>
+                            <p id="esp-cloud-error" role="alert" style="color:#ffad66;font-size:12px" hidden></p>
                             <p id="cloud-status" class="text-xs text-gray-500 mt-1"></p>
                               </div>
                           </div>
@@ -1973,6 +1974,13 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             // Сессия 19: не затираем значение, пока поле в фокусе — пользователь печатает
             // Блокировка формы дублирует проверку на самой плате.
             const locked = cloudMode || !!currentData.process || !!currentData.calibWizard?.active;
+            // Последний отказ аппарата показываем только по свежим местным данным.
+            const cloudError = document.getElementById('esp-cloud-error');
+            if (cloudError) {
+                cloudError.hidden = cloudMode || !currentData.cfg.cloudError;
+                cloudError.textContent = cloudError.hidden ? '' :
+                    'Облако ESP32 недоступно. ' + currentData.cfg.cloudError + '. Используйте местное управление.';
+            }
             const permit = document.getElementById('btn-cloudEnabled');
             if (permit) {
                 permit.disabled = locked;
