@@ -1205,6 +1205,72 @@
         }
         .baro-mercury[hidden] { display: none; }
 </style>
+<style id="studioServiceStyles">
+        /* In the safe preview only: keep the original measurement row and status
+           node. The four values move up; the unused lower space becomes a display. */
+        .temps-panel > .data-cells {
+            flex: 0 0 auto;
+            align-items: flex-start;
+            padding: 5px 10px 4px;
+            gap: 5px 8px;
+        }
+        .temps-panel > #studioServiceDisplay {
+            flex: 1 1 auto;
+            min-width: 0;
+            min-height: 65px;
+            box-sizing: border-box;
+            margin: 3px 11px 9px;
+            padding: 8px 11px 9px;
+            position: relative;
+            border: 5px solid #26333b;
+            border-radius: 9px;
+            box-shadow: 0 1px 1px #52616b, 3px 5px 8px #03070b99,
+                        inset 0 2px 6px #000b, inset 0 -1px 2px #ffffff18;
+            font-family: ui-monospace, "JetBrains Mono", Consolas, "DejaVu Sans Mono", monospace;
+            font-size: clamp(12px, 1.30vw, 17px);
+            font-weight: 650;
+            line-height: 1.30;
+            letter-spacing: .015em;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+        .temps-panel > #studioServiceDisplay::before {
+            content: "СЛУЖЕБНОЕ СООБЩЕНИЕ";
+            display: block;
+            margin: 0 0 4px;
+            padding: 0 0 3px;
+            border-bottom: 1px solid currentColor;
+            font-size: 9px;
+            line-height: 11px;
+            font-weight: 600;
+            letter-spacing: .08em;
+            opacity: .66;
+        }
+        /* A — green vacuum-fluorescent glass; only its own text/glass glow. */
+        #studioServiceDisplay[data-studio-service-display="vfd"] {
+            color: #a3fbdc;
+            background: repeating-linear-gradient(0deg,#03131014 0 1px,transparent 1px 4px),
+                        linear-gradient(165deg,#163b36 0%,#0b2625 52%,#061414 100%);
+            text-shadow: 0 0 3px #68e6bd77, 1px 2px 1px #020e0c;
+        }
+        /* B — old amber dot-matrix terminal with a restrained cell texture. */
+        #studioServiceDisplay[data-studio-service-display="amber"] {
+            color: #ffc267;
+            background: radial-gradient(circle,#fab94c20 .65px,transparent .85px) 0 0 / 4px 4px,
+                        linear-gradient(165deg,#302219 0%,#20150f 56%,#160f0c 100%);
+            text-shadow: 0 0 3px #ffa73966, 1px 2px 1px #120b06;
+        }
+        /* C — olive reflective monochrome LCD and dark characters. */
+        #studioServiceDisplay[data-studio-service-display="lcd"] {
+            color: #213829;
+            background: repeating-linear-gradient(0deg,#273d2711 0 1px,transparent 1px 4px),
+                        repeating-linear-gradient(90deg,#273d2711 0 1px,transparent 1px 4px),
+                        linear-gradient(168deg,#acbb88,#9caa78 46%,#758658);
+            text-shadow: 0 1px 0 #e7efb833;
+        }
+</style>
 </head>
 <body>
     <!-- А06. Вопрос принадлежит движку. Закрываем его только по следующему снимку. -->
@@ -2228,7 +2294,7 @@
                             <div class="data-cell"><span class="dc-label">ВЛАЖН</span><span class="dc-val" style="color:var(--neon-blue);" id="humidity-hud">--%</span></div>
                             <div class="data-cell"><span class="dc-label">ВОДА</span><span style="display:flex;align-items:center;gap:6px;"><span id="water-state-hud" style="color:var(--neon-blue);font-weight:600;font-size:12px;">--</span><button id="water-toggle-btn" style="background:rgba(143,212,255,0.12);border:1px solid rgba(143,212,255,0.4);color:#8fd4ff;border-radius:6px;padding:2px 9px;font-size:10px;font-weight:700;cursor:pointer;font-family:inherit;">ОТКРЫТЬ</button></span></div>
                         </div>
-                        <div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px;min-height:15px"></div>
+                        <div id="studioServiceDisplay" class="command-notice" role="status" aria-label="Служебное сообщение" data-studio-service-display="vfd"></div>
                     </div>
                 </div>
             </div>

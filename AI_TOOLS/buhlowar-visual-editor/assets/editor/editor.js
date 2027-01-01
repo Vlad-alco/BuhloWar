@@ -13,6 +13,23 @@ const allowed=new Set(Object.values(groups).flat().map(x=>x[0]).concat(['backgro
 const initial=()=>({landscape:{},portrait:{}});
 let demoKey='idle';
 let tankVariant='3d',pipeVariant='arc';
+// Independent fictional examples from commandNotice() in current main.
+const serviceMessages=Object.freeze({
+ noReply:'Нет ответа ESP32. Проверьте состояние мастера.',
+ stop:'Остановка не подтверждена',
+ queue:'СТАРТ — очередь заполнена',
+ busy:'СТАРТ — занято',
+ local:'Подтвердите настройки в локальном вебе ESP32.',
+ denied:'СТОП — сервер отказал в доступе. Команда не принята.',
+ none:''
+});
+const serviceVariants=Object.freeze({vfd:'А · Вакуумный VFD',amber:'Б · Янтарный терминал',lcd:'В · Монохромный LCD'});
+let serviceVariant='vfd',serviceMessage='noReply';
+try{
+ const v=localStorage.getItem('bw-studio-service-variant'),m=localStorage.getItem('bw-studio-service-message');
+ if(Object.hasOwn(serviceVariants,v))serviceVariant=v;
+ if(Object.hasOwn(serviceMessages,m))serviceMessage=m;
+}catch{}
 let sceneVariant='soft';try{const v=localStorage.getItem('bw-studio-scene-variant');if(v==='soft'||v==='original')sceneVariant=v;}catch{}
 try{const p=localStorage.getItem('bw-studio-pipe-variant');if(p==='arc'||p==='original')pipeVariant=p;}catch{}
 try{const saved=localStorage.getItem('bw-studio-tank-variant');if(saved==='original'||saved==='3d')tankVariant=saved;}catch{}
@@ -53,7 +70,7 @@ function tankName(el){if(!el)return '';if(isTankRoot(el))return 'Бак / куб
 function selectorFor(el){if(!el||el===doc.documentElement)return 'html';let out=[];while(el&&el.nodeType===1){if(el.matches('.tank-domspirt')&&el.closest('#apparatusRect,#apparatusDist')){out.unshift('#'+el.closest('#apparatusRect,#apparatusDist').id+' > .tank-domspirt');break;}if(el.id&&doc.querySelectorAll('#'+CSSescape(el.id)).length===1){out.unshift('#'+CSSescape(el.id));break;}let tag=el.localName;const siblings=el.parentElement?[...el.parentElement.children].filter(x=>x.localName===tag):[el];out.unshift(tag+':nth-of-type('+(siblings.indexOf(el)+1)+')');if(el===doc.body)break;el=el.parentElement;}return out.join(' > ');}
 function labelFor(el){if(!el)return '';let label=(tankGroup(el)?tankName(el):'')||el.getAttribute('aria-label')||el.getAttribute('title')||el.id||el.getAttribute('data-lucide')||'';if(!label){const t=[...el.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent.trim()).join(' ').trim();label=t||[...el.classList].slice(0,2).join(' · ')||el.localName;}return label.slice(0,85);}
 function getTarget(sel){try{return doc?.querySelector(sel)||null;}catch{return null;}}
-function cssPatch(key){let result='/* BuhloWar • '+files[key]+' • база '+SOURCE+'\n   Только CSS. Новый рисунок 3D, дуга и волны тепла требуют отдельного переноса SVG (ID tankRect3D/tankDist3D/pipeDistArc/heatRectWaves/heatDistWaves). Стеклянный термометр studioTsar* также требует отдельного переноса в рабочий canvas; выноски studioBadgeLead* и перспективный фон studioScene* существуют только в Studio. Мягкие тени заданы в studioDepthStyles обоих снимков; переносить отдельно, не меняя логику. Проверить макет и функциональность перед переносом в основной проект. */\n';for(const [sel,props] of Object.entries(project[key])){
+function cssPatch(key){let result='/* BuhloWar • '+files[key]+' • база '+SOURCE+'\n   Только CSS. Новый рисунок 3D, дуга и волны тепла требуют отдельного переноса SVG (ID tankRect3D/tankDist3D/pipeDistArc/heatRectWaves/heatDistWaves). Стеклянный термометр studioTsar* также требует отдельного переноса в рабочий canvas; выноски studioBadgeLead* и перспективный фон studioScene* существуют только в Studio. Мягкие тени заданы в studioDepthStyles обоих снимков; три варианта служебного дисплея — studioServiceStyles в landscape.html, выбранный стиль и демо захватываются в HTML экспорте. Переносить отдельно, не меняя логику. Проверить макет и функциональность перед переносом в основной проект. */\n';for(const [sel,props] of Object.entries(project[key])){
  let output={...props};const m=sel.match(/^#apparatus(Rect|Dist) > \.tank-domspirt$/)||sel.match(/^#tank(Rect|Dist)3D$/);const is3d=/^#tank(Rect|Dist)3D$/.test(sel);
  // Compose the original SVG translate/scale with the editor controls. Individual CSS
  // scale would scale the ORIGINAL translation and detach the tank from its pipe.
@@ -144,11 +161,35 @@ $('sceneVariant').onchange=e=>{
  textStatus(sceneVariant==='soft'?'Выбран мягкий перспективный фон':'Выбран исходный фон');
 };
 $('pickScene').onclick=()=>{if(page!=='landscape'||sceneVariant==='original')return;if(screen!=='monitoring'&&!isSvgScreen())switchScreen('monitoring');const scene=doc?.getElementById('studioSceneBackground');if(scene)choose(scene,true);};
+// Change only the isolated monitoring display. Dialogs and other status nodes
+// are deliberately untouched; examples do not assert a real device condition.
+function applyServiceDisplay(){
+ const landscape=page==='landscape';
+ $('serviceVariant').disabled=!landscape;$('serviceMessage').disabled=!landscape;
+ const display=doc?.getElementById('studioServiceDisplay');
+ if(!landscape||!display)return;
+ display.dataset.studioServiceDisplay=serviceVariant;
+ display.textContent=serviceMessages[serviceMessage];
+}
+$('serviceVariant').value=serviceVariant;
+$('serviceMessage').value=serviceMessage;
+for(const id of ['serviceVariant','serviceMessage'])$(id).onchange=e=>{
+ if(id==='serviceVariant'&&Object.hasOwn(serviceVariants,e.target.value))serviceVariant=e.target.value;
+ if(id==='serviceMessage'&&Object.hasOwn(serviceMessages,e.target.value))serviceMessage=e.target.value;
+ try{
+  localStorage.setItem('bw-studio-service-variant',serviceVariant);
+  localStorage.setItem('bw-studio-service-message',serviceMessage);
+ }catch{}
+ if(!doc||page!=='landscape')return;
+ if(screen!=='monitoring')switchScreen('monitoring');
+ else{applyServiceDisplay();layerList();if(selected)renderInspector();mark();}
+ textStatus('Дисплей: '+serviceVariants[serviceVariant]+' · условное сообщение');
+};
 function applyDemo(keep=true){
  if(!doc)return;const wasTank=!!tankGroup(selected);const sel=selected?selectorFor(selected):null;
  BW_DEMO.apply(doc,demoKey,page);
  if(isSvgScreen()){const rect=doc.getElementById('apparatusRect'),dist=doc.getElementById('apparatusDist');if(rect)rect.style.display=currentDiagram()==='RECT'?'':'none';if(dist)dist.style.display=currentDiagram()==='DIST'?'':'none';}
- $('pickTank').disabled=page!=='landscape';$('tankVariant').disabled=page!=='landscape';$('pipeVariant').disabled=page!=='landscape';$('pickPipe').disabled=page!=='landscape';applyTankVariant();applyPipeVariant();applySceneVariant();apply();BW_DEMO.drawBadgeLeads(doc);layerList();
+ $('pickTank').disabled=page!=='landscape';$('tankVariant').disabled=page!=='landscape';$('pipeVariant').disabled=page!=='landscape';$('pickPipe').disabled=page!=='landscape';applyTankVariant();applyPipeVariant();applySceneVariant();applyServiceDisplay();apply();BW_DEMO.drawBadgeLeads(doc);layerList();
  if(keep&&wasTank&&page==='landscape'){const tank=currentTank();if(tank)choose(tank);}
  else if(keep&&sel){const target=getTarget(sel);if(target&&target.getBoundingClientRect().width)choose(target);else{selected=null;mark();renderInspector();}}
  textStatus(isSvgScreen()?'Крупный план SVG · '+currentDiagram()+' · правки общие с мониторингом':'Демо: '+BW_DEMO.get(demoKey).name+' — условные показания');
@@ -215,7 +256,8 @@ function exportHtmlSnapshot(){
  const main=add(out.body,'main');
  add(main,'p',{},'Демонстрационный макет · '+screens[screen]+' · '+BW_DEMO.get(demoKey).name+' · '+w+' × '+h+' · Команды отключены');
  add(main,'iframe',{title:label,sandbox:'',width:w,height:h,srcdoc:'<!doctype html>\n'+root.outerHTML});
- download('buhlowar-'+page+'-'+screen+'-'+demoKey+'.html','<!doctype html>\n'+out.documentElement.outerHTML,'text/html;charset=utf-8');
+ const variantSuffix=page==='landscape'&&screen==='monitoring'?'-'+serviceVariant:'';
+ download('buhlowar-'+page+'-'+screen+'-'+demoKey+variantSuffix+'.html','<!doctype html>\n'+out.documentElement.outerHTML,'text/html;charset=utf-8');
  textStatus('Автономный HTML подготовлен · '+w+' × '+h+' · без связи с ESP32');
 }
 $('exportHtml').onclick=exportHtmlSnapshot;
