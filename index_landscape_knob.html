@@ -2417,6 +2417,9 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                 setCloudMode(true, url, key);
                 secret.value = '';
             }
+            // Не ждём нового снимка для блокировки местных кнопок при переходе в облако.
+            updateWaterControl();
+            updateValveButtons();
             if (currentData.cfg) updateConfigDisplay();
             updateCloudModeUI();
         }
@@ -3940,6 +3943,9 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             // Старая кнопка локального поиска после перехода в облако тоже недействительна.
             if (cloudMode && /^(IDENTIFY_|SENSOR_SAVE:|SENSOR_CANCEL:)/.test(cmd)) return;
             const now = Date.now();
+            // Не пересылаем в облако команды местного оборудования даже со старой кнопки.
+            if (cloudMode && !/^(?:START_DIST|START_RECT|STOP|NEXT_STAGE|DIALOG_YES|DIALOG_NO|YES|NO|SENSOR_(?:CONTINUE|FINISH):[0-9a-f]{16}:[1-9][0-9]{0,9})$/.test(cmd))
+                return commandNotice('Команда недоступна через облако');
             const sensor = cmd.startsWith('SENSOR_');
             if (cmd !== 'STOP' && !sensor && now - lastCommandTime < 800) return;
             lastCommandTime = now;
@@ -4282,7 +4288,8 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
         // === VALVE ===
 
         // === Сессия 20: ручное управление клапаном воды (панель «Данные» на мониторинге) ===
-        function manualWaterToggle(){
+        function manualWaterToggle() {
+            if (cloudMode) return; // Переключение браузера могло произойти после отрисовки кнопки.
             const open=!!currentData.waterValveOpen;
             sendCommand(open?'WATER_CLOSE':'WATER_OPEN');
         }
@@ -4294,7 +4301,14 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             const isRun=(currentData.process==1||currentData.process==2);
             stEl.textContent=open?'ОТКРЫТ':'ЗАКРЫТ';
             stEl.style.color=open?'var(--neon-blue)':'#5a6577';
-            if(isRun){
+            // В облаке оставляем показание клапана, управление доступно только на месте.
+            if (cloudMode) {
+                btn.textContent = 'Только локально';
+                btn.title = 'Ручное управление водой доступно при локальном подключении';
+                btn.disabled = true;
+                return;
+            }
+            if (isRun) {
                 // Во время процесса водой управляет логика этапов — кнопка заблокирована
                 btn.textContent='АВТО';btn.disabled=true;btn.style.opacity='0.4';btn.style.cursor='not-allowed';
                 btn.title='Во время процесса водой управляет логика этапов';
@@ -4311,18 +4325,18 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
 
         // Разрешение берём из текущего состояния аппарата, а не из настроек страницы.
         function valveWizardAllowed() {
-            return currentData.process == 2 && currentData.stage === 'VALVE_CAL';
+            return !cloudMode && currentData.process == 2 && currentData.stage === 'VALVE_CAL';
         }
 
         function updateValveButtons(){
             for (const button of document.querySelectorAll('[data-valve-wizard]')) {
                 button.disabled = !valveWizardAllowed();
-                button.title = button.disabled ? 'Доступно на этапе калибровки ректификации' : '';
+                button.title = cloudMode ? 'Калибровка доступна локально' : button.disabled ? 'Доступно на этапе калибровки ректификации' : '';
             }
             const stage=currentData.stage||'';
             const isRectRunning=(currentData.process==2);
             const completeBtn=document.getElementById('btn-complete-calibration');
-            if(completeBtn){if(stage==='VALVE_CAL'&&isRectRunning){completeBtn.disabled=false;completeBtn.style.opacity='1';}else{completeBtn.disabled=true;completeBtn.style.opacity='0.5';}}
+            if(completeBtn){if(!cloudMode && stage==='VALVE_CAL'&&isRectRunning){completeBtn.disabled=false;completeBtn.style.opacity='1';}else{completeBtn.disabled=true;completeBtn.style.opacity='0.5';}}
         }
 
         // === PROFILES ===

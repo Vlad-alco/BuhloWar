@@ -316,11 +316,10 @@ void setup() {
           if (processEngine.decodeSensorAnswer(command, action, question))
               sendCmd(action, question);
       }
-      else if (command == "UP") sendCmd(UiCommand::UP);
-      else if (command == "DOWN") sendCmd(UiCommand::DOWN);
       else if (command == "YES" || command == "DIALOG_YES") sendCmd(UiCommand::DIALOG_YES);
       else if (command == "NO" || command == "DIALOG_NO") sendCmd(UiCommand::DIALOG_NO);
       else if (command == "NEXT_STAGE") sendCmd(UiCommand::NEXT_STAGE);
+      else Serial.println("[Cloud] Unsupported command");
   });
   cloudManager.syncCloud(netMode == NetworkMode::STA_MODE);
 

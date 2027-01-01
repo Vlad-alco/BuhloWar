@@ -78,6 +78,32 @@ async function probe(file, landscape) {
     }
 
     if (process.argv[2] === 'settings33') {
+        // А33.1. Кнопка воды, прямой вызов и доступ к мастеру в обоих режимах.
+        const water=nodes['water-state-hud']={style:{}}, button=nodes['water-toggle-btn']={style:{}};
+        vm.runInContext(['manualWaterToggle','updateWaterControl','valveWizardAllowed'].map(n=>source(html,n)).join('\n'),ctx);
+        for(const open of [false,true]){
+            ctx.cloudMode=true;
+            ctx.currentData={process:0,waterValveOpen:open};
+            ctx.updateWaterControl();
+            assert(button.disabled && button.textContent==='Только локально');
+            assert.equal(water.textContent,open?'ОТКРЫТ':'ЗАКРЫТ');
+            ctx.manualWaterToggle();
+            for(const cmd of ['WATER_OPEN','WATER_CLOSE','CALIB_START_DRY','FINISH_CALIBRATION','UP','DOWN','SENSOR_CONTINUE:bad:1'])
+                await ctx.sendCommand(cmd);
+            assert.equal(posts.length,0);
+            ctx.currentData={process:2,stage:'VALVE_CAL'};
+            assert(!ctx.valveWizardAllowed());
+            ctx.cloudMode=false;
+            assert(ctx.valveWizardAllowed());
+            ctx.updateWaterControl();assert(button.disabled && button.textContent==='АВТО');
+            ctx.currentData={process:0,waterValveOpen:open};
+            ctx.updateWaterControl();assert(!button.disabled);
+            const original=ctx.sendCommand;
+            let issued;
+            ctx.sendCommand=cmd=>issued=cmd;
+            ctx.manualWaterToggle();assert.equal(issued,open?'WATER_CLOSE':'WATER_OPEN');
+            ctx.sendCommand=original;
+        }
         // С56-76. Номер из последнего принятого снимка передаётся только в облако.
         const token='2222222222222222';
         await read(true,0,20,25,0,{cloudSession:token});
@@ -109,7 +135,7 @@ async function probe(file, landscape) {
             cloudMode:false,cloudApiUrl:'old',cloudApiKey:'previous',pendingCfg:{power:1800},savingCfg:{},
             document:{getElementById:id=>id==='browser-cloudUrl'?addr:secret},
             localStorage:{setItem:noop},console:{log:noop},alert:t=>notices.push(t),confirm:()=>false,
-            syncData:noop,updateCloudModeUI:noop,updateConfigDisplay:noop,fetch:async(url,opt)=>{
+            syncData:noop,updateCloudModeUI:noop,updateConfigDisplay:noop,updateWaterControl:noop,updateValveButtons:noop,fetch:async(url,opt)=>{
                 requests.push([url,JSON.parse(opt.body)]);return {ok:true,text:async()=>'Settings Saved'};
             }};
         vm.runInNewContext(['toggleCloudMode','setCloudMode','getEditCfg','editCloudField','resetCloudBinding']
@@ -589,7 +615,7 @@ async function probe(file, landscape) {
         ctx.setTimeout = (fn,ms) => { if(ms === 8000) expire = fn; };
         let seq = 0;
         for (const remote of [false,true]) {
-            const base = {bootId:'bootA',runId:'bootA-1',running:true};
+            const base = {bootId:'0123456789abcdef',runId:'0123456789abcdef-1',running:true};
             const ask = (id,active) => read(remote,2,96,25,130,{...base,snapshot:++seq,sensorLoss:{id,active,pending:31}});
             await ask(5,31);
             assert.ok(panel.open && !nodes['loss-bme'].hidden && !nodes['loss-aqua'].hidden);
@@ -600,7 +626,7 @@ async function probe(file, landscape) {
             assert.ok(panel.open && nodes['loss-bme'].hidden && nodes['loss-aqua'].hidden);
             assert.match(nodes['loss-back'].textContent,/TSAR/);
             await nodes['loss-continue'].onclick();
-            assert.equal(decodeURIComponent(posts.at(-1)), 'SENSOR_CONTINUE:bootA:5');
+            assert.equal(decodeURIComponent(posts.at(-1)), 'SENSOR_CONTINUE:0123456789abcdef:5');
             assert.ok(panel.open);
             await ask(6,1);
             const count = posts.length;
@@ -611,7 +637,7 @@ async function probe(file, landscape) {
             assert.ok(nodes['loss-finish'].disabled && !nodes['loss-stop'].disabled);
             await ask(6,1);
             await nodes['loss-finish'].onclick();
-            assert.equal(decodeURIComponent(posts.at(-1)), 'SENSOR_FINISH:bootA:6');
+            assert.equal(decodeURIComponent(posts.at(-1)), 'SENSOR_FINISH:0123456789abcdef:6');
             await ctx.sendCommand('STOP');
             assert.equal(posts.at(-1),'STOP');
             const savedFetch = ctx.fetch;
@@ -644,7 +670,7 @@ async function probe(file, landscape) {
         assert.deepEqual(volumes,[['CALIB_SET_VOLUME',31]]);
         const buttons = [{},{},{}], panel = {style:{}};
         let sent = 0;
-        const wizardCtx = vm.createContext({
+        const wizardCtx = vm.createContext({cloudMode:false,
             crypto:require('node:crypto').webcrypto,setTimeout:noop,clearTimeout:noop,currentData:{}, calibWizard:{step:0,measurementId:987}, _getValveNum:()=>1,
             document:{querySelectorAll:()=>buttons,getElementById:id=>id==='calib-wizard-panel'?panel:null},
             fetch:async(url,opt)=>{assert.equal(JSON.parse(opt.body).measurementId,987);sent++;return {ok:true};}

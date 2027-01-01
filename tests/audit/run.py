@@ -228,6 +228,7 @@ CASES = [
     *[("A33", f"mig.gate33.{n}", ONCE, "1", None) for n in range(32)],
     *[("A33", f"mig.tls75.{n}", ONCE, "1", None) for n in range(12)],
     *[("A33", f"mig.session76.{n}", ONCE, "1", None) for n in range(21)],
+    ("A33","mig.dialog77",ONCE,"1",None),
     ("A18", "blank18", ONCE, "1", None),
     *[("A18", f"slot18.{n}", BOTH, "1", None) for n in range(8)],
     *[("A22",f"cap22.{v}.{mode}",RECT,"1",None)
@@ -1298,7 +1299,13 @@ def main():
                     ("cmd=START_RECT&session=1111111111111111","409"),
                     ("cmd=START_RECT","409"),
                     ("cmd=STOP&session=2222222222222222","accepted"),
-                    ("commands33[]=wrong","409")]):
+                    ("commands33[]=wrong","409"),
+                    *[("cmd="+cmd+"&session=2222222222222222","400") for cmd in
+                      ("WATER_OPEN","WATER_CLOSE","UP","DOWN","CALIB_START_DRY","FINISH_CALIBRATION",
+                       "IDENTIFY_TSA","SENSOR_CONTINUE:bad:1","UNKNOWN")],
+                    *[("cmd="+cmd+"&session=2222222222222222","accepted") for cmd in
+                      ("START_RECT","START_DIST","DIALOG_YES","DIALOG_NO","YES","NO","NEXT_STAGE",
+                       "SENSOR_CONTINUE:0123456789abcdef:1","SENSOR_FINISH:0123456789abcdef:2")]]):
                     script=r"""
 ob_start();
 $config=['commands_file'=>'queue','db_file'=>'db'];
@@ -1312,6 +1319,7 @@ register_shutdown_function(function(){
     global $queue,$session2;
     $result=json_decode(ob_get_clean(),true);
     if(empty($GLOBALS['checked']))exit(2);
+    if(http_response_code()===400 && count($queue['pending'])===3){echo '400';return;}
     if(http_response_code()===409 && count($queue['pending'])===3){echo '409';return;}
     if(($result['session']??'')===$session2){echo implode(',',array_column($result['commands'],'command'));return;}
     if(($result['success']??false) && end($queue['pending'])['session']===$session2)echo 'accepted';

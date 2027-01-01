@@ -691,6 +691,18 @@ static void storageProbe(const string& scenario) {
 static void migrationProbe(const string& scenario) {
     auto& cfg = configManager.getConfig();
     auto& out = std::cout;
+    // Облачное «Да/Нет» не должно передаваться мастеру калибровки.
+    if (scenario=="dialog77") {
+        engine.currentStage=Stage::VALVE_CAL;
+        for(auto cmd:{Cmd::DIALOG_YES,Cmd::DIALOG_NO}){
+            CommandReceipt reply;
+            CommandMessage msg{cmd,0};
+            msg.cloudVersion=1;msg.receipt=&reply;
+            engine.executeQueued(msg);
+            assert(reply.result.load()==int(EngineResponse::ERROR_INVALID_STATE));
+        }
+        out<<1;return;
+    }
     if (scenario.rfind("session76.",0)==0) {
         session76::check(std::stoi(scenario.substr(10)));
         out<<1;return;

@@ -584,6 +584,12 @@ bool ProcessEngine::checkSensorsReady(String& errorMsg) {
 // Обычный результат возвращается после обработки. СТОП подтверждается
 // внутри changeStage после переключения выходов, до работы с SD.
 void ProcessEngine::executeQueued(const CommandMessage& msg) {
+    // А33. Облачные ответы на вопросы процесса не могут имитировать кнопки мастера.
+    if (msg.cloudVersion && currentStage == Stage::VALVE_CAL &&
+        (msg.command == UiCommand::DIALOG_YES || msg.command == UiCommand::DIALOG_NO)) {
+        if (msg.receipt) msg.receipt->result.store(int(EngineResponse::ERROR_INVALID_STATE));
+        return;
+    }
     if (outdatedStart(msg)) {
         if (msg.receipt) msg.receipt->result.store(int(EngineResponse::ERROR_INVALID_STATE));
         return;

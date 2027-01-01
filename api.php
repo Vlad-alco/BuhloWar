@@ -403,6 +403,13 @@ function bw33Session($value) {
     return is_string($value) && preg_match('/^[0-9a-f]{16}$/D', $value) ? $value : '';
 }
 
+// А33.1. Допускаем только операции процесса. Ответ датчика содержит включение и вопрос.
+function bw33Allowed($cmd) {
+    return is_string($cmd) && (in_array($cmd, [
+        'START_DIST','START_RECT','STOP','NEXT_STAGE','DIALOG_YES','DIALOG_NO','YES','NO'
+    ], true) || preg_match('/^SENSOR_(CONTINUE|FINISH):[0-9a-f]{16}:[1-9][0-9]{0,9}$/D', $cmd));
+}
+
 // Старая очередь и новые сеансы не смешиваются. Без свежего снимка отказ.
 function bw33Matches($telemetry, $session) {
     return $session !== '' && $session === ($telemetry['data']['cloudSession'] ?? '');
@@ -419,7 +426,8 @@ if (isset($_GET['commands33'])) {
     $commands = readJson($config['commands_file']);
     $items = [];
     foreach (($commands['pending'] ?? []) as $item) {
-        if (($item['session'] ?? '') === $session) $items[] = $item;
+        if (($item['session'] ?? '') === $session && bw33Allowed($item['command'] ?? null))
+            $items[] = $item;
     }
     $commands['pending'] = [];
     writeJson($config['commands_file'], $commands);
@@ -436,7 +444,7 @@ if (isset($_GET['commands'])) {
         echo json_encode(['error'=>'Session required']);
         exit;
     }
-    $pending = array_values(array_filter($commands['pending'] ?? [], static fn($c)=>empty($c['session'])));
+    $pending = array_values(array_filter($commands['pending'] ?? [], static fn($c)=>empty($c['session']) && bw33Allowed($c['command'] ?? null)));
     $commands['pending'] = [];
     writeJson($config['commands_file'], $commands);
     echo json_encode(['commands' => $pending, 'timestamp' => time()]);
@@ -469,6 +477,12 @@ if (isset($_GET['cmd']) && $method === 'POST') {
         exit;
     }
     $cmd = $_GET['cmd'];
+    // Отказ до записи, в том числе при прямом обращении старого клиента.
+    if (!bw33Allowed($cmd)) {
+        http_response_code(400);
+        echo json_encode(['error'=>'Unsupported cloud command']);
+        exit;
+    }
     $params = isset($_GET['params']) ? json_decode($_GET['params'], true) : [];
     
     $commands = readJson($config['commands_file']);

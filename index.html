@@ -1187,6 +1187,9 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                 setCloudMode(true, url, key);
                 secret.value = '';
             }
+            // Не ждём нового снимка для блокировки местных кнопок при переходе в облако.
+            updateWaterControl();
+            updateValveButtons();
             if (currentData.cfg) updateConfigDisplay();
             updateCloudModeUI();
         }
@@ -1830,20 +1833,20 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
 
         // Разрешение берём из текущего состояния аппарата, а не из настроек страницы.
         function valveWizardAllowed() {
-            return currentData.process == 2 && currentData.stage === 'VALVE_CAL';
+            return !cloudMode && currentData.process == 2 && currentData.stage === 'VALVE_CAL';
         }
 
         function updateValveButtons() {
             for (const button of document.querySelectorAll('[data-valve-wizard]')) {
                 button.disabled = !valveWizardAllowed();
-                button.title = button.disabled ? 'Доступно на этапе калибровки ректификации' : '';
+                button.title = cloudMode ? 'Калибровка доступна локально' : button.disabled ? 'Доступно на этапе калибровки ректификации' : '';
             }
             const stage = currentData.stage || '';
             const isRectRunning = (currentData.process == 2);
             
             const completeBtn = document.getElementById('btn-complete-calibration');
             if (completeBtn) {
-                if (stage === 'VALVE_CAL' && isRectRunning) {
+                if (!cloudMode && stage === 'VALVE_CAL' && isRectRunning) {
                     completeBtn.disabled = false; completeBtn.classList.remove('bg-gray-600', 'opacity-50', 'cursor-not-allowed'); completeBtn.classList.add('bg-green-600', 'hover:bg-green-700');
                 } else {
                     completeBtn.disabled = true; completeBtn.classList.remove('bg-green-600', 'hover:bg-green-700'); completeBtn.classList.add('bg-gray-600', 'opacity-50', 'cursor-not-allowed');
@@ -2149,6 +2152,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
 
         // === Сессия 20: ручное управление клапаном воды (мониторинг) ===
         function manualWaterToggle() {
+            if (cloudMode) return; // Переключение браузера могло произойти после отрисовки кнопки.
             const open = !!currentData.waterValveOpen;
             sendCommand(open ? 'WATER_CLOSE' : 'WATER_OPEN');
         }
@@ -2160,6 +2164,13 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             const isRun = (currentData.process == 1 || currentData.process == 2);
             stEl.textContent = open ? 'ОТКРЫТ' : 'ЗАКРЫТ';
             stEl.className = 'font-bold ' + (open ? 'text-cyan' : 'text-gray-500');
+            // В облаке оставляем показание клапана, управление доступно только на месте.
+            if (cloudMode) {
+                btn.textContent = 'Только локально';
+                btn.title = 'Ручное управление водой доступно при локальном подключении';
+                btn.disabled = true;
+                return;
+            }
             if (isRun) {
                 btn.textContent = 'АВТО'; btn.disabled = true;
                 btn.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-gray-700 text-gray-500 cursor-not-allowed';
@@ -2353,6 +2364,9 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             // Старая кнопка локального поиска после перехода в облако тоже недействительна.
             if (cloudMode && /^(IDENTIFY_|SENSOR_SAVE:|SENSOR_CANCEL:)/.test(cmd)) return;
             const now = Date.now();
+            // Не пересылаем в облако команды местного оборудования даже со старой кнопки.
+            if (cloudMode && !/^(?:START_DIST|START_RECT|STOP|NEXT_STAGE|DIALOG_YES|DIALOG_NO|YES|NO|SENSOR_(?:CONTINUE|FINISH):[0-9a-f]{16}:[1-9][0-9]{0,9})$/.test(cmd))
+                return commandNotice('Команда недоступна через облако');
             const sensor = cmd.startsWith('SENSOR_');
             if (cmd !== 'STOP' && !sensor && now - lastCommandTime < 800) return;
             lastCommandTime = now;
