@@ -77,6 +77,43 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if (process.argv[2] === 'settings33') {
+        const names=['adjCfg','toggleCfg','autoSaveSetting','saveSettings','saveProfile','loadProfile','showLoadProfilePanel','showSaveProfilePanel'];
+        if (!landscape) names.push('editCloudField');
+        vm.runInContext(names.map(n=>source(html,n)).join('\n'),ctx);
+        if (landscape) {
+            vm.runInContext(one(html,/    let engConfirmed = false;[\s\S]*?^    function saveEngMenu\(\)\{[\s\S]*?^    \}/gm),ctx);
+            names.push('adjEng','saveEngMenu');
+        }
+        const messages=[],draft={power:2000};
+        Object.assign(ctx,{alert:m=>messages.push(m),cloudMode:true,currentData:{cfg:{power:1000}},
+            pendingCfg:draft,syncData:noop,showSaveToast:()=>messages.push('toast')});
+        for (const name of names) await ctx[name]('power',100);
+        assert.equal(messages.length,names.length);
+        assert(messages.every(m=>m.includes('локальном подключении')));
+        assert.equal(posts.length,0);
+        assert.equal(ctx.currentData.cfg.power,1000);
+        assert.equal(ctx.pendingCfg.power,2000);
+        assert(!html.includes('?settings=1'));
+        const render=one(html,/const cfg = !cloudMode && pendingCfg \?[^\n]+;/g);
+        assert.equal(vm.runInContext('(()=>{'+render+'return cfg.power})()',ctx),1000);
+        ctx.cloudMode=false;
+        assert.equal(vm.runInContext('(()=>{'+render+'return cfg.power})()',ctx),2000);
+        for (const reply of ['<html>login</html>','Settings Saved']) {
+            messages.length=0;
+            ctx.fetch=async (url,opt)=>{
+                assert.equal(url,'/api/settings');assert.deepEqual(JSON.parse(opt.body),{power:2000});
+                return {ok:true,text:async()=>reply};
+            };
+            ctx.saveSettings();
+            await new Promise(resolve=>setImmediate(resolve));
+            if (reply.startsWith('<')) {
+                assert.equal(ctx.pendingCfg.power,2000);
+                assert(messages[0].includes('Нет подтверждения'));
+            } else assert.equal(ctx.pendingCfg,null);
+        }
+        return 'ok';
+    }
     if (process.argv[2] === 'archive29') {
         if (!landscape) return 'skip';
         const model={list:['DIST_20261222_1234','RECT_23_N11','DIST_20260101_1200_N9'].map(n=>({n:'report_'+n+'.html'}))};
@@ -130,7 +167,7 @@ async function probe(file, landscape) {
         nodes['btn-bodyValveNC']={};
         ctx.pendingCfg={power:3200,bodyValveNC:false};
         ctx.currentData.cfg={bodyValveNC:true};
-        const block=source(html,'updateConfigDisplay').split('const typeLocked')[1].split('const cfg = pendingCfg')[0];
+        const block=source(html,'updateConfigDisplay').split('const typeLocked')[1].split('const cfg = !cloudMode && pendingCfg')[0];
         vm.runInContext(source(html,'toggleCfg'),ctx);
         for(const process of [1,2,0]) {
             ctx.currentData.process=process;
@@ -739,7 +776,7 @@ async function probe(file, landscape) {
         ctx.saveSettings();
         ctx.adjCfg('razgonTemp', 1);
         ctx.toggleCfg('mixerEnabled'); // возврат к исходному значению после отправки
-        resolve({ok:true,text:async () => 'OK'});
+        resolve({ok:true,text:async () => 'Settings Saved'});
         await new Promise(setImmediate);
         assert.deepEqual({...ctx.pendingCfg}, {razgonTemp:80,mixerEnabled:1});
         return values;
@@ -989,7 +1026,7 @@ function rangeProbe(file) {
     verifyBody(100);
     for (const pct of [5,10,12,20]) {
         const node = {};
-        const ctx = {currentData:{cfg:{eng:{headsShareStd:pct/100}}},pendingCfg:null,
+        const ctx = {currentData:{cfg:{eng:{headsShareStd:pct/100}}},pendingCfg:null,cloudMode:false,
             document:{getElementById:id => id === 'heads-share' ? node : null},updateCloudModeUI(){}};
         vm.runInNewContext(functions.join('\n')+'\nupdateConfigDisplay()',ctx,{timeout:1000});
         assert.equal(Number(node.textContent),pct);

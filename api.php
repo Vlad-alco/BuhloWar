@@ -474,20 +474,10 @@ if (isset($_GET['settings']) && $method === 'GET') {
 
 // ========== SAVE SETTINGS ==========
 if (isset($_GET['settings']) && $method === 'POST') {
-    checkApiKey($config);  // Этап 5: запись настроек — критичная операция
-    $input = file_get_contents('php://input');
-    $data = json_decode($input, true);
-    
-    if ($data) {
-        $telemetry = readJson($config['db_file']);
-        $telemetry['settings'] = $data;
-        $telemetry['settings_last_update'] = time();
-        writeJson($config['db_file'], $telemetry);
-        echo json_encode(['success' => true]);
-    } else {
-        http_response_code(400);
-        echo json_encode(['error' => 'Invalid JSON']);
-    }
+    checkApiKey($config);
+    // А33. Старые клиенты не могут записать настройки вместо контроллера.
+    http_response_code(403);
+    echo json_encode(['error' => 'Изменение настроек доступно при локальном подключении'], JSON_UNESCAPED_UNICODE);
     exit;
 }
 

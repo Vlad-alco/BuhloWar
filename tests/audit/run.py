@@ -1235,7 +1235,7 @@ def main():
     parser.add_argument("--strict", action="store_true", help="Код 1 также при известных ошибках")
     parser.add_argument("-v", "--verbose", action="store_true", help="Все наблюдения и цели")
     args = parser.parse_args()
-    available = {row[0] for row in CASES} | {"A11", "A15", "A16", "A17", "A34", "A35"}
+    available = {row[0] for row in CASES} | {"A11", "A15", "A16", "A17", "A33", "A34", "A35"}
     groups = {item.upper().replace("А", "A") for item in args.items} or available
     if groups - available:
         parser.error("Неизвестный пункт: " + ", ".join(sorted(groups - available)))
@@ -1259,6 +1259,23 @@ def main():
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "sensor"], ROOT))
             for page in ("index.html", "index_landscape_knob.html"):
                 checks.append(("A06", page + ".sensor", pages[page], "ok", None))
+        if "A33" in groups:
+            import json
+            pages = json.loads(execute(["node", str(HERE / "web.cjs"), "settings33"], ROOT))
+            for page in ("index.html", "index_landscape_knob.html"):
+                checks.append(("A33",page+".readonly",pages[page],"ok",None))
+            api=(ROOT/"api.php").read_text(encoding="utf8")
+            post=api[api.index("if (isset($_GET['settings']) && $method === 'POST')"):].split("// ==========",1)[0]
+            php=os.getenv("PHP_CLI") or shutil.which("php")
+            if php:
+                model=("ob_start(); $_GET=['settings'=>1]; $method='POST'; $config=[]; function checkApiKey($c){echo 'auth ';} "
+                       "register_shutdown_function(function(){echo ' '.http_response_code();}); "+post)
+                result=execute([php,"-n","-r",model],ROOT).strip()
+                checks.append(("A33","server.reject",result,'auth {"error":"Изменение настроек доступно при локальном подключении"} 403',None))
+            else:
+                print("A33: PHP недоступен, POST settings не проверен")
+            for name in ("AppNetwork.cpp","BuhloWar.ino"):
+                checks.append(("A33",name+".noApply",str("onSettingsReceived(" in (ROOT/name).read_text(encoding="utf8")),"False",None))
         if "A29" in groups:
             import json
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "archive29"], ROOT))

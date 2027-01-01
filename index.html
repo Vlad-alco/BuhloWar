@@ -228,7 +228,17 @@
 
         /* Заголовки в glass-card — крупнее */
         .glass-card h3 { font-size: 12px !important; }
-    </style>
+    body.cloud-readonly [onclick*="adjCfg("],
+body.cloud-readonly [onclick*="toggleCfg("],
+body.cloud-readonly [onclick*="autoSaveSetting("],
+body.cloud-readonly [onclick*="saveSettings("],
+body.cloud-readonly [onclick*="loadProfile("],
+body.cloud-readonly [onclick*="saveProfile("],
+body.cloud-readonly [onclick*="showLoadProfilePanel("],
+body.cloud-readonly [onclick*="showSaveProfilePanel("],
+body.cloud-readonly [onclick*="editCloudField("] { opacity:.45; pointer-events:none; }
+body:not(.cloud-readonly) .local-only-note { display:none; }
+</style>
     <style>
         #loss-panel { margin:auto; padding:1rem; width:min(94vw,30rem); max-height:94dvh; overflow:auto;
             box-sizing:border-box; color:#f1f5f9; background:#111c2b; border:1px solid #df9e40;
@@ -772,7 +782,8 @@
                                   </div>
                                   <div class="setting-row"><label>CLOUD URL</label><input id="cfg-cloudUrl" oninput="editCloudField('cloudUrl',this.value)" type="text" class="bg-gray-700 text-white text-xs px-2 py-1 rounded w-48" placeholder="https://control.alcodist.ru/api/api.php" /></div>
                                   <div class="setting-row"><label>CLOUD KEY</label><input id="cfg-cloudApiKey" oninput="editCloudField('cloudApiKey',this.value)" type="text" class="bg-gray-700 text-white text-xs px-2 py-1 rounded w-48" placeholder="BUHLO_SECRET_KEY_2026" /></div>
-                                  <p id="cloud-status" class="text-xs text-gray-500 mt-1"></p>
+                                  <p class="local-only-note">Изменение настроек доступно при локальном подключении</p>
+                            <p id="cloud-status" class="text-xs text-gray-500 mt-1"></p>
                               </div>
                           </div>
                           <button onclick="saveSettings('general')" class="w-full mt-2 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded font-bold text-sm">СОХРАНИТЬ</button>
@@ -1108,6 +1119,12 @@
         // =========================
         
         function updateCloudModeUI() {
+            for (const id of ['cfg-cloudUrl','cfg-cloudApiKey']) {
+                const input = document.getElementById(id);
+                if (input) input.readOnly = cloudMode;
+            }
+            // А33. Оставляем доступными команды и переключатель подключения.
+            if (document.body?.classList) document.body.classList.toggle('cloud-readonly', cloudMode);
             const btn = document.getElementById('btn-cloudMode');
             const status = document.getElementById('cloud-status');
             const banner = document.getElementById('cloud-banner');
@@ -1170,6 +1187,7 @@
 
         // А16. В черновике только изменённые поля. Остальные всегда берём с платы.
         function editCloudField(key, value) {
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             if (!currentData.cfg) return;
             const draft = getEditCfg();
             if ((!(key in savingCfg) && value === currentData.cfg[key]) || (key === 'cloudApiKey' && (!value.trim() || value.includes('*')))) {
@@ -1846,13 +1864,13 @@
             // Накладываем местные правки на последнее принятое состояние.
             // В1. Старый черновик типа клапана не должен попасть в следующую запись.
             const typeLocked = currentData.process==1 || currentData.process==2;
-            if (typeLocked && pendingCfg) delete pendingCfg.bodyValveNC;
+            if (!cloudMode && typeLocked && pendingCfg) delete pendingCfg.bodyValveNC;
             const typeButton=document.getElementById('btn-bodyValveNC');
             if (typeButton) {
-                typeButton.disabled=typeLocked;
+                typeButton.disabled=cloudMode || typeLocked;
                 typeButton.title=typeLocked?'Тип клапана можно изменить после завершения процесса':'';
             }
-            const cfg = pendingCfg ? {...currentData.cfg, ...pendingCfg} : currentData.cfg;
+            const cfg = !cloudMode && pendingCfg ? {...currentData.cfg, ...pendingCfg} : currentData.cfg;
             
             const setVal = (id, val) => { const el = document.getElementById(id); if(el) el.textContent = val; };
             const setBool = (id, val, t, f) => { 
@@ -2338,6 +2356,7 @@
         }
 
         function adjCfg(key, delta) {
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             if(!currentData.cfg) return;
             if (typeof currentData.cfg[key] === 'boolean') return;
             const previous = currentData.cfg[key];
@@ -2399,10 +2418,12 @@
         }
         
         function autoSaveSetting(key, value, previous) {
-            const url = cloudMode && cloudApiUrl ? cloudApiUrl + '?settings=1' : '/api/settings';
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
+            const url = '/api/settings';
             return fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
                 body:JSON.stringify({[key]:value})}).then(async response => {
                 if (!response.ok) throw new Error(await response.text() || 'HTTP ' + response.status);
+                if ((await response.text()).trim() !== 'Settings Saved') throw new Error('Нет подтверждения от ESP32');
             }).catch(error => {
                 // Поздний отказ не отменяет следующую правку.
                 if (currentData.cfg?.[key] === value) currentData.cfg[key] = previous;
@@ -2413,6 +2434,7 @@
         }
 
         function toggleCfg(key) {
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             if (key==='bodyValveNC' && (currentData.process==1 || currentData.process==2)) return;
             if(!currentData.cfg) return;
             const draft = getEditCfg();
@@ -2424,11 +2446,12 @@
         }
 
         function saveSettings(type) {
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             if (!currentData.cfg || !pendingCfg) return;
             const payload = {...pendingCfg};
             if (!Object.keys(payload).length) return;
             savingCfg = payload;
-            const url = cloudMode && cloudApiUrl ? cloudApiUrl + '?settings=1' : '/api/settings';
+            const url = '/api/settings';
             fetch(url, {
                 method: 'POST', headers: {'Content-Type':'application/json'},
                 body: JSON.stringify(payload)
@@ -2444,7 +2467,7 @@
                     }
                     throw new Error(reason);
                 }
-                return response.text();
+                if ((await response.text()).trim() !== 'Settings Saved') throw new Error('Нет подтверждения от ESP32');
             }).then(() => {
                 // Не стираем новые правки, сделанные в ожидании ответа.
                 if (pendingCfg) {
@@ -2512,6 +2535,7 @@
         }
         
         function showSaveProfilePanel() {
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             document.getElementById('profile-name-input').value = '';
             document.getElementById('save-profile-panel').style.display = 'flex';
         }
@@ -2521,6 +2545,7 @@
         }
 
         async function saveProfile(selected = null) {
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             const name = selected ? selected.name : document.getElementById('profile-name-input').value.trim();
             if (!name || name.length > 30) return alert('Введите название от 1 до 30 символов');
             const body = {name};
@@ -2540,6 +2565,7 @@
         }
 
         async function showLoadProfilePanel(page = 0) {
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             const list = document.getElementById('profile-list');
             document.getElementById('profile-list-empty').style.display='none';
             document.getElementById('load-profile-panel').style.display='flex';
@@ -2579,6 +2605,7 @@
         }
 
         async function loadProfile(fileKey, name) {
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             if (!currentData.profileIdle) { alert('Загрузка профиля доступна после завершения процесса'); return; }
             if (!confirm('Загрузить профиль "' + name + '"?\nТекущие настройки будут заменены.')) return;
             

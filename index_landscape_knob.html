@@ -1102,7 +1102,18 @@
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation: none !important; transition: none !important; }
         }
-    </style>
+    body.cloud-readonly [onclick*="adjCfg("],
+body.cloud-readonly [onclick*="toggleCfg("],
+body.cloud-readonly [onclick*="autoSaveSetting("],
+body.cloud-readonly [onclick*="saveSettings("],
+body.cloud-readonly [onclick*="loadProfile("],
+body.cloud-readonly [onclick*="saveProfile("],
+body.cloud-readonly [onclick*="showLoadProfilePanel("],
+body.cloud-readonly [onclick*="showSaveProfilePanel("],
+body.cloud-readonly [onclick*="adjEng("],
+body.cloud-readonly [onclick*="saveEngMenu("] { opacity:.45; pointer-events:none; }
+body:not(.cloud-readonly) .local-only-note { display:none; }
+</style>
     <style>
         #loss-panel { margin:auto; padding:1rem; width:min(94vw,30rem); max-height:94dvh; overflow:auto;
             box-sizing:border-box; color:#f1f5f9; background:#111c2b; border:1px solid #df9e40;
@@ -2023,6 +2034,7 @@
                             <div class="s-row"><label>РЕЖИМ</label><button id="btn-cloudMode" onclick="toggleCloudMode()" class="bool-toggle off">ВЫКЛ</button></div>
                             <div class="s-row"><label>CLOUD URL</label><input id="cfg-cloudUrl" type="text" style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:3px;color:var(--neon-blue);font-size:11px;padding:4px 8px;width:200px;font-family:inherit;" placeholder="https://..." /></div>
                             <div class="s-row"><label>CLOUD KEY</label><input id="cfg-cloudApiKey" type="text" style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:3px;color:var(--neon-blue);font-size:11px;padding:4px 8px;width:200px;font-family:inherit;" placeholder="BUHLO_SECRET_KEY" /></div>
+                            <p class="local-only-note">Изменение настроек доступно при локальном подключении</p>
                             <p id="cloud-status" style="font-size:10px;color:#4a5568;margin-top:4px;"></p>
                         </div>
 
@@ -2348,6 +2360,9 @@
         function getCloudCommandUrl(){return cloudApiUrl+'?cmd=';}
 
         function updateCloudModeUI(){
+            // А33. Оставляем доступными команды и переключатель подключения.
+            if (document.body?.classList) document.body.classList.toggle('cloud-readonly', cloudMode);
+
             const btn=document.getElementById('btn-cloudMode');
             const status=document.getElementById('cloud-status');
             if(btn){btn.textContent=cloudMode?'ВКЛ':'ВЫКЛ';btn.className='bool-toggle '+(cloudMode?'on':'off');}
@@ -3600,13 +3615,13 @@
             // Накладываем местные правки на последнее принятое состояние.
             // В1. Старый черновик типа клапана не должен попасть в следующую запись.
             const typeLocked = currentData.process==1 || currentData.process==2;
-            if (typeLocked && pendingCfg) delete pendingCfg.bodyValveNC;
+            if (!cloudMode && typeLocked && pendingCfg) delete pendingCfg.bodyValveNC;
             const typeButton=document.getElementById('btn-bodyValveNC');
             if (typeButton) {
-                typeButton.disabled=typeLocked;
+                typeButton.disabled=cloudMode || typeLocked;
                 typeButton.title=typeLocked?'Тип клапана можно изменить после завершения процесса':'';
             }
-            const cfg = pendingCfg ? {...currentData.cfg, ...pendingCfg} : currentData.cfg;
+            const cfg = !cloudMode && pendingCfg ? {...currentData.cfg, ...pendingCfg} : currentData.cfg;
             const sv=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=v;};
             const sb=(id,v,t,f)=>{const e=document.getElementById(id);if(e){e.textContent=v?t:f;e.className='bool-toggle '+(v?'on':'off');}};
             sv('cfg-emergencyTime',cfg.emergencyTime);sv('cfg-nasebTime',cfg.nasebTime);sv('cfg-reklapTime',cfg.reklapTime);
@@ -3918,6 +3933,7 @@
         const cfgAutoSave = ['speedHeadCorr','speedBodyCorr','minOpenTime','emergencyTime','nasebTime','reklapTime','boxMaxTemp','power','asVolume','headsManualMl','chekwifi'];
 
         function adjCfg(key,delta){
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             if(!currentData.cfg)return;
             const previous = currentData.cfg[key];
             // Автосохранение отправляет одно поле и не попадает в черновик.
@@ -3947,6 +3963,7 @@
         }
 
         function toggleCfg(key){
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             if (key==='bodyValveNC' && (currentData.process==1 || currentData.process==2)) return;
             if(!currentData.cfg)return;
             const draft = getEditCfg();
@@ -3958,10 +3975,12 @@
         }
 
         function autoSaveSetting(key, value, previous) {
-            const url = cloudMode && cloudApiUrl ? cloudApiUrl + '?settings=1' : '/api/settings';
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
+            const url = '/api/settings';
             return fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
                 body:JSON.stringify({[key]:value})}).then(async response => {
                 if (!response.ok) throw new Error(await response.text() || 'HTTP ' + response.status);
+                if ((await response.text()).trim() !== 'Settings Saved') throw new Error('Нет подтверждения от ESP32');
             }).catch(error => {
                 // Поздний отказ не отменяет следующую правку.
                 if (currentData.cfg?.[key] === value) currentData.cfg[key] = previous;
@@ -3978,11 +3997,12 @@
         }
 
         function saveSettings(type) {
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             if (!currentData.cfg || !pendingCfg) return;
             const payload = {...pendingCfg};
             if (!Object.keys(payload).length) return;
             savingCfg = payload;
-            const url = cloudMode && cloudApiUrl ? cloudApiUrl + '?settings=1' : '/api/settings';
+            const url = '/api/settings';
             fetch(url, {
                 method: 'POST', headers: {'Content-Type':'application/json'},
                 body: JSON.stringify(payload)
@@ -3998,7 +4018,7 @@
                     }
                     throw new Error(reason);
                 }
-                return response.text();
+                if ((await response.text()).trim() !== 'Settings Saved') throw new Error('Нет подтверждения от ESP32');
             }).then(() => {
                 // Не стираем новые правки, сделанные в ожидании ответа.
                 if (pendingCfg) {
@@ -4226,10 +4246,13 @@
         }
 
         // === PROFILES ===
-        function showSaveProfilePanel(){document.getElementById('profile-name-input').value='';document.getElementById('save-profile-panel').style.display='flex';}
+        function showSaveProfilePanel(){
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
+document.getElementById('profile-name-input').value='';document.getElementById('save-profile-panel').style.display='flex';}
         function closeSaveProfilePanel(){document.getElementById('save-profile-panel').style.display='none';}
 
         async function saveProfile(selected = null) {
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             const name = selected ? selected.name : document.getElementById('profile-name-input').value.trim();
             if (!name || name.length > 30) return alert('Введите название от 1 до 30 символов');
             const body = {name};
@@ -4249,6 +4272,7 @@
         }
 
         async function showLoadProfilePanel(page = 0) {
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             const list = document.getElementById('profile-list');
             document.getElementById('profile-list-empty').style.display='none';
             document.getElementById('load-profile-panel').style.display='flex';
@@ -4286,6 +4310,7 @@
         function closeLoadProfilePanel(){document.getElementById('load-profile-panel').style.display='none';}
 
         async function loadProfile(fileKey,name){
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
             if (!currentData.profileIdle) { alert('Загрузка профиля доступна после завершения процесса'); return; }
             if(!confirm('Загрузить профиль "'+name+'"?\nТекущие настройки будут заменены.'))return;
             try{const resp=await fetch('/api/loadprofile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file:fileKey})});
@@ -4522,6 +4547,7 @@
     }
 
     function adjEng(field, delta, displayMul){
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
         if(!engConfirmed){
             engConfirmed = true;
             document.getElementById('eng-confirm-msg').style.display = 'none';
@@ -4546,6 +4572,7 @@
     }
 
     function saveEngMenu(){
+            if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
         if(!currentData.cfg) return;
         const payload = {};
         engFields.forEach(f => {
@@ -4564,13 +4591,13 @@
             }
         });
         let url = '/api/settings';
-        if(cloudMode && cloudApiUrl) url = cloudApiUrl + '?settings=1';
         fetch(url, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(payload)
         }).then(async r => {
             if (!r.ok) throw new Error(await r.text() || 'HTTP ' + r.status);
+            if ((await r.text()).trim() !== 'Settings Saved') throw new Error('Нет подтверждения от ESP32');
         }).then(() => {
             // Сессия 19: после успешного сохранения сразу отражаем новые значения
             // в живом cfg и в снимке правок (если он есть) — чтобы СОХРАНИТЬ на
