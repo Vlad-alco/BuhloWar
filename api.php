@@ -333,6 +333,8 @@ if (isset($_GET['telemetry']) && $method === 'POST') {
         $legacy=$data['new_logs'] ?? '';
         unset($data['log31'],$data['new_logs']);
         $telemetry['last_update'] = time();
+        // А33.4. Сеанс определяет плата при включении обмена. Это не ключ доступа.
+        $data['cloudSession'] = bw33Session($_GET['session'] ?? null);
         $telemetry['data'] = normalizeSafety($data);
         writeJson($config['db_file'], $telemetry);
         
@@ -397,10 +399,44 @@ if (isset($_GET['register_device']) && $method === 'POST') {
 }
 
 // ========== GET COMMANDS ==========
+function bw33Session($value) {
+    return is_string($value) && preg_match('/^[0-9a-f]{16}$/D', $value) ? $value : '';
+}
+
+// Старая очередь и новые сеансы не смешиваются. Без свежего снимка отказ.
+function bw33Matches($telemetry, $session) {
+    return $session !== '' && $session === ($telemetry['data']['cloudSession'] ?? '');
+}
+
+if (isset($_GET['commands33'])) {
+    checkApiKey($config);
+    $session = bw33Session($_GET['commands33']);
+    if (!bw33Matches(readJson($config['db_file']), $session)) {
+        http_response_code(409);
+        echo json_encode(['error'=>'Session changed']);
+        exit;
+    }
+    $commands = readJson($config['commands_file']);
+    $items = [];
+    foreach (($commands['pending'] ?? []) as $item) {
+        if (($item['session'] ?? '') === $session) $items[] = $item;
+    }
+    $commands['pending'] = [];
+    writeJson($config['commands_file'], $commands);
+    echo json_encode(['session'=>$session, 'commands'=>$items, 'timestamp'=>time()]);
+    exit;
+}
+
 if (isset($_GET['commands'])) {
     checkApiKey($config);  // Этап 5: команды читает только ESP32 (он всегда с ключом)
     $commands = readJson($config['commands_file']);
-    $pending = $commands['pending'] ?? [];
+    // Старое ПО не должно забрать или удалить команды нового сеанса.
+    if (!empty(readJson($config['db_file'])['data']['cloudSession'])) {
+        http_response_code(409);
+        echo json_encode(['error'=>'Session required']);
+        exit;
+    }
+    $pending = array_values(array_filter($commands['pending'] ?? [], static fn($c)=>empty($c['session'])));
     $commands['pending'] = [];
     writeJson($config['commands_file'], $commands);
     echo json_encode(['commands' => $pending, 'timestamp' => time()]);
@@ -425,12 +461,20 @@ if (isset($_GET['status'])) {
 // ========== POST COMMAND ==========
 if (isset($_GET['cmd']) && $method === 'POST') {
     checkApiKey($config);  // Этап 5: очередь команд управляет клапанами — защита обязательна
+    $session = bw33Session($_GET['session'] ?? null);
+    $state = readJson($config['db_file']);
+    if ((isset($_GET['session']) || !empty($state['data']['cloudSession'])) && !bw33Matches($state, $session)) {
+        http_response_code(409);
+        echo json_encode(['error'=>'Session changed']);
+        exit;
+    }
     $cmd = $_GET['cmd'];
     $params = isset($_GET['params']) ? json_decode($_GET['params'], true) : [];
     
     $commands = readJson($config['commands_file']);
     $commands['pending'][] = [
         'command' => $cmd,
+        'session' => $session,
         'params' => $params,
         'timestamp' => time()
     ];

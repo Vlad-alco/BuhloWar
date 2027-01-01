@@ -790,7 +790,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                                 <div class="setting-row"><label>Разрешение</label><button class="btn-cyan-outline px-2 py-1 rounded text-xs" id="btn-cloudEnabled" onclick="toggleCfg('cloudEnabled')">—</button></div>
                                 <div class="setting-row"><label>Адрес</label><input id="cfg-cloudUrl" oninput="editCloudField('cloudUrl',this.value)" type="text" class="bg-gray-700 text-white text-xs px-2 py-1 rounded w-48" /></div>
                                 <div class="setting-row"><label>Ключ</label><input id="cfg-cloudApiKey" onfocus="this.select()" oninput="editCloudField('cloudApiKey',this.value)" type="password" autocomplete="off" class="bg-gray-700 text-white text-xs px-2 py-1 rounded w-48" /></div>
-                                <p style="font-size:12px">При смене адреса введите ключ заново. Пока разрешение сохраняется без переключения связи.</p>
+                                <p style="font-size:12px">При смене адреса введите ключ заново. При ВЫКЛ обмен с сервером прекращается, адрес и ключ сохраняются.</p>
                                 <div class="setting-row"><button class="btn-cyan-outline px-2 py-1 rounded text-xs" onclick="saveSettings('general')">Сохранить</button>
                                 <button class="btn-cyan-outline px-2 py-1 rounded text-xs" id="reset-cloud-binding" onclick="resetCloudBinding()" disabled>Сбросить привязку</button></div>
                             </details>
@@ -1303,6 +1303,8 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                     syncInProgress = false;
                     return;
                 }
+                // Только принятый снимок определяет сеанс для следующей облачной команды.
+                currentData.cloudSession = cloudMode ? newData.cloudSession : '';
                 updateSensorSearch(newData);
                 if (newData.process || newData.running) currentData.startPending = false;
                 currentData.tsa = newData.tsa;
@@ -2382,6 +2384,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                     }, 5000)};
                 } else {
                     url = getCloudCommandUrl() + encodeURIComponent(cmd) + '&params={}';
+                    if (currentData.cloudSession) url += '&session=' + encodeURIComponent(currentData.cloudSession);
                 }
                 const response = await fetch(url, options);
                 if (!response.ok) {

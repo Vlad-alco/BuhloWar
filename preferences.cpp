@@ -514,11 +514,29 @@ void ConfigManager::loadConfig(bool restoreProcess) {
 }
 
 // Метка успешной записи не должна изменяться во время копирования настроек.
+// А33. Не задерживаем цикл управления, если меню или сеть сейчас меняют настройки.
+bool ConfigManager::readCloud(uint32_t& version, String& url, String& key) {
+  SettingsLock ram(configMutex, 0);
+  if (!ram) return false;
+  version = cloudVersion();
+  const bool ready = currentConfig.cloudEnabled && currentConfig.cloudUrl[0] && currentConfig.cloudApiKey[0];
+  url = ready ? currentConfig.cloudUrl : "";
+  key = ready ? currentConfig.cloudApiKey : "";
+  return !ready || (url.length()==strlen(currentConfig.cloudUrl) && key.length()==strlen(currentConfig.cloudApiKey));
+}
+
 void ConfigManager::markSettingsSaved(const SettingsUpdate* cloud) {
   SettingsLock ram(configMutex);
   if (!ram) return;
   // Публикуем разрешение и реквизиты вместе под защитой текущих настроек.
-  if (cloud) cloud->applyCloud(currentConfig);
+  if (cloud) {
+    // Повтор тех же значений не прерывает обмен и не теряет ожидающие команды.
+    const bool changed = (cloud->cloudEnabled && *cloud->cloudEnabled != currentConfig.cloudEnabled) ||
+        (cloud->cloudUrl && strcmp(cloud->cloudUrl->c_str(), currentConfig.cloudUrl)) ||
+        (cloud->cloudApiKey && strcmp(cloud->cloudApiKey->c_str(), currentConfig.cloudApiKey));
+    cloud->applyCloud(currentConfig);
+    if (changed) cloudRevision.store(cloudVersion()==UINT32_MAX ? 1 : cloudVersion()+1);
+  }
   currentConfig.localChangeTimestamp = millis();
   currentConfig.configChangedLocally = true;
 }

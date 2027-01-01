@@ -359,6 +359,8 @@ class ConfigManager {
 private:
   SystemConfig currentConfig;
   // А17. Сеть на другом ядре читает одно число без блокировки и без копии конфигурации.
+  // А33. Ноль оставляем местным командам. Смена настроек закрывает старый сеанс.
+  std::atomic<uint32_t> cloudRevision{1};
   std::atomic<int> savedWifiMinutes{SettingRanges::wifiCheck.initial};
   ConfigReview review;
   std::atomic<bool> initialPending{false}; // Не входит в профиль и обычные настройки.
@@ -372,6 +374,8 @@ private:
 public:
   ConfigManager() {}
   // Сетевой таймер видит только загруженную или успешно записанную настройку.
+  uint32_t cloudVersion() const { return cloudRevision.load(); }
+  bool readCloud(uint32_t& version, String& url, String& key);
   int wifiCheckMinutes() const { return savedWifiMinutes.load(std::memory_order_relaxed); }
   const ConfigReview& startupReview() const { return review; }
   

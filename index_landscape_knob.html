@@ -2042,7 +2042,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                                 <div class="s-row"><label>Разрешение</label><button class="action-btn blue" id="btn-cloudEnabled" onclick="toggleCfg('cloudEnabled')">—</button></div>
                                 <div class="s-row"><label>Адрес</label><input id="cfg-cloudUrl" oninput="editCloudField('cloudUrl',this.value)" type="text" style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:3px;color:var(--neon-blue);font-size:11px;padding:4px 8px;width:200px;font-family:inherit;" /></div>
                                 <div class="s-row"><label>Ключ</label><input id="cfg-cloudApiKey" onfocus="this.select()" oninput="editCloudField('cloudApiKey',this.value)" type="password" autocomplete="off" style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:3px;color:var(--neon-blue);font-size:11px;padding:4px 8px;width:200px;font-family:inherit;" /></div>
-                                <p style="font-size:12px">При смене адреса введите ключ заново. Пока разрешение сохраняется без переключения связи.</p>
+                                <p style="font-size:12px">При смене адреса введите ключ заново. При ВЫКЛ обмен с сервером прекращается, адрес и ключ сохраняются.</p>
                                 <div class="s-row"><button class="action-btn blue" onclick="saveSettings('general')">Сохранить</button>
                                 <button class="action-btn blue" id="reset-cloud-binding" onclick="resetCloudBinding()" disabled>Сбросить привязку</button></div>
                             </details>
@@ -2946,6 +2946,8 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                     syncInProgress = false;
                     return;
                 }
+                // Только принятый снимок определяет сеанс для следующей облачной команды.
+                currentData.cloudSession = cloudMode ? newData.cloudSession : '';
                 updateSensorSearch(newData);
                 if (newData.process || newData.running) currentData.startPending = false;
                 currentData.outlets=rectOutlets(newData);
@@ -3969,6 +3971,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                     }, 5000)};
                 } else {
                     url = getCloudCommandUrl() + encodeURIComponent(cmd) + '&params={}';
+                    if (currentData.cloudSession) url += '&session=' + encodeURIComponent(currentData.cloudSession);
                 }
                 const response = await fetch(url, options);
                 if (!response.ok) {

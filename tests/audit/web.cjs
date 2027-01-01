@@ -78,6 +78,19 @@ async function probe(file, landscape) {
     }
 
     if (process.argv[2] === 'settings33') {
+        // С56-76. Номер из последнего принятого снимка передаётся только в облако.
+        const token='2222222222222222';
+        await read(true,0,20,25,0,{cloudSession:token});
+        const capture=ctx.fetch;
+        let dest;
+        ctx.fetch=async (url,opt)=>{if(opt?.method==='POST')dest=url;return capture(url,opt);};
+        await ctx.sendCommand('STOP');
+        assert(dest.endsWith('&session='+token));
+        assert.deepEqual(posts,['STOP']);
+        posts.length=0;
+        ctx.fetch=capture;
+        await read(false,0,20,25,0);
+        assert.equal(ctx.currentData.cloudSession,'');
         const errorBox={};
         const status={document:{getElementById:()=>errorBox},cloudMode:false,currentData:{cfg:{cloudError:'Проверьте сертификат'}}};
         const show=one(source(html,'updateConfigDisplay'),/const cloudError = [\s\S]*?^            \}/gm);

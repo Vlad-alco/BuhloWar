@@ -46,6 +46,12 @@ def build(tmp):
     # С56-75. Проверяем три пути к общей подготовке HTTPS до заголовка с ключом.
     cloud=(ROOT/"CloudManager.h").read_text(encoding="utf-8")
     (tmp/"https75.inc").write_text(cloud[cloud.index("class CloudHttps {"):cloud.index("class CloudManager {")],encoding="utf-8")
+    # С56-76. Методы сеанса исполняются с очередями в памяти без сети и SD.
+    methods=[extract(cloud,r"^    (?:bool|void) "+fn+r"\([^)]*\) \{\n.*?^    \}") for fn in ("syncCloud","stop","isConfigured")]
+    methods.append(extract(cloud,r"^    bool current\(\) const \{[^\n]*"))
+    (tmp/"session76.inc").write_text("\n".join(methods),encoding="utf-8")
+    main76=(ROOT/"BuhloWar.ino").read_text(encoding="utf8")
+    (tmp/"queued76.inc").write_text(extract(main76,r"^      if \(msg.cloudVersion[^\n]*"),encoding="utf8")
     shutil.copy(HERE / "engine.cpp", tmp)
     (tmp / "freertos").mkdir()
     for module in ("LiquidCrystal_I2C", "EEPROM", "FS", "SD", "SDLogger", "Wire", "OneWire",
@@ -221,6 +227,7 @@ CASES = [
     *[("A33", f"mig.cloud33.{n}", ONCE, "1", None) for n in range(20)],
     *[("A33", f"mig.gate33.{n}", ONCE, "1", None) for n in range(32)],
     *[("A33", f"mig.tls75.{n}", ONCE, "1", None) for n in range(12)],
+    *[("A33", f"mig.session76.{n}", ONCE, "1", None) for n in range(21)],
     ("A18", "blank18", ONCE, "1", None),
     *[("A18", f"slot18.{n}", BOTH, "1", None) for n in range(8)],
     *[("A22",f"cap22.{v}.{mode}",RECT,"1",None)
@@ -1282,6 +1289,36 @@ def main():
             post=api[api.index("if (isset($_GET['settings']) && $method === 'POST')"):].split("// ==========",1)[0]
             php=os.getenv("PHP_CLI") or shutil.which("php")
             if php:
+                # А33.4. Исполняем обработчики без файла конфигурации сервера и рабочих ключей.
+                server=api[api.index("function bw33Session("):api.index("function normalizeSafety(")]
+                for i,(query,expect) in enumerate([
+                    ("commands33=1111111111111111","409"),
+                    ("commands=1","409"),
+                    ("commands33=2222222222222222","STOP"),
+                    ("cmd=START_RECT&session=1111111111111111","409"),
+                    ("cmd=START_RECT","409"),
+                    ("cmd=STOP&session=2222222222222222","accepted"),
+                    ("commands33[]=wrong","409")]):
+                    script=r"""
+ob_start();
+$config=['commands_file'=>'queue','db_file'=>'db'];
+$method='POST';
+$session2='2222222222222222';
+$queue=['pending'=>[['command'=>'START_RECT','session'=>'1111111111111111'],['command'=>'START_DIST'],['command'=>'STOP','session'=>$session2]]];
+function readJson($f){global $queue,$session2;return $f=='queue'?$queue:['data'=>['cloudSession'=>$session2]];}
+function writeJson($f,$v){global $queue;$queue=$v;}
+function checkApiKey($c){$GLOBALS['checked']=true;}
+register_shutdown_function(function(){
+    global $queue,$session2;
+    $result=json_decode(ob_get_clean(),true);
+    if(empty($GLOBALS['checked']))exit(2);
+    if(http_response_code()===409 && count($queue['pending'])===3){echo '409';return;}
+    if(($result['session']??'')===$session2){echo implode(',',array_column($result['commands'],'command'));return;}
+    if(($result['success']??false) && end($queue['pending'])['session']===$session2)echo 'accepted';
+});
+"""
+                    result=execute([php,"-n","-r",script+"parse_str('"+query+"',$_GET);"+server],ROOT)
+                    checks.append(("A33","session.php."+str(i),result,expect,None))
                 model=("ob_start(); $_GET=['settings'=>1]; $method='POST'; $config=[]; function checkApiKey($c){echo 'auth ';} "
                        "register_shutdown_function(function(){echo ' '.http_response_code();}); "+post)
                 result=execute([php,"-n","-r",model],ROOT).strip()

@@ -195,6 +195,80 @@ void check(int n){
 }
 }
 
+namespace session76 {
+using CloudHttps=tls75::CloudHttps;
+struct LogDelivery {};
+struct Cloud {
+    int resets=0, _commandQueue=0, _settingsQueue=0, _telemetryMutex=0, errorCount=0;
+    struct QueueItem {};
+    std::atomic<bool> busy{false}, _running{false};
+    uint32_t version=0;
+    String serverUrl, apiKey, session, _telemetryBuffer;
+    LogDelivery logDelivery;
+    void xQueueReset(int){++resets;}
+    int xSemaphoreCreateMutex(){return 1;}
+    int xQueueCreate(int count,size_t){return count;}
+    #include "session76.inc"
+};
+void check(int n){
+    auto& cfg=configManager.getConfig();
+    cfg=SystemConfig{};
+    Cloud c;
+    if(n<16) {
+        cfg.cloudEnabled=n&1;
+        if(n&2) strcpy(cfg.cloudUrl,"https://example.invalid");
+        if(n&4) strcpy(cfg.cloudApiKey,"fixture");
+        if(n&8) {c.syncCloud(false);assert(!c.isConfigured() && !c._commandQueue);}
+        c.syncCloud(true);
+        assert(c.isConfigured()==((n&7)==7));
+        assert(c.session.length()==(c.isConfigured()?16:0));
+        return;
+    }
+    auto save=[](const char* json){return configManager.saveChanges(SettingsUpdate(json,false));};
+    const char* on=R"({"cloudEnabled":1,"cloudUrl":"https://example.invalid","cloudApiKey":"fixture"})";
+    assert(save(on));
+    blockedMutex=configMutex;
+    c.syncCloud(true);
+    assert(!c.isConfigured());
+    blockedMutex=-1;
+    c.syncCloud(true);
+    const auto id=c.session;
+    const auto ver=c.version;
+    assert(c.isConfigured() && id.length()==16);
+    c.busy=true;c._running=true;
+    if(n==16){
+        assert(save(on));
+        c.syncCloud(true);assert(c.isConfigured() && c._running && c.version==ver);return;
+    }
+    if(n==17){
+        EEPROM.failCommit=true;
+        assert(!save(R"({"cloudEnabled":0})"));
+        c.syncCloud(true);assert(c.isConfigured() && c._running && c.version==ver);return;
+    }
+    c._telemetryBuffer="old";
+    if(n==18 || n==19) {
+        assert(save(R"({"cloudEnabled":0})"));
+        assert(!c.isConfigured() && cfg.cloudUrl[0] && cfg.cloudApiKey[0]);
+        if(n==19) assert(save(on)); // ВЫКЛ и ВКЛ между проходами главного цикла.
+    } else assert(save(R"({"cloudUrl":"https://other.invalid","cloudApiKey":"new"})"));
+    c.syncCloud(true);
+    assert(!c._running && !c.isConfigured() && c.session==id && c.resets==0);
+    c.busy=false;
+    c.syncCloud(true);
+    assert(c._telemetryBuffer.empty() && c.resets==2 && c.session!=id);
+    assert(c.isConfigured()==(n!=18));
+    if(n==20) assert(c.apiKey=="new" && c.serverUrl=="https://other.invalid");
+    CommandMessage old{Cmd::START_RECT,0}, local{Cmd::STOP_PROCESS,0};
+    old.cloudVersion=ver;
+    int accepted=0;
+    for(auto msg:{old,local}){
+        #include "queued76.inc"
+        assert(msg.command==Cmd::STOP_PROCESS);++accepted;
+    }
+    assert(accepted==1);
+}
+}
+
 namespace cloud31 {
 LogCard logger;
 struct base64 {
@@ -617,6 +691,10 @@ static void storageProbe(const string& scenario) {
 static void migrationProbe(const string& scenario) {
     auto& cfg = configManager.getConfig();
     auto& out = std::cout;
+    if (scenario.rfind("session76.",0)==0) {
+        session76::check(std::stoi(scenario.substr(10)));
+        out<<1;return;
+    }
     if (scenario.rfind("tls75.",0)==0) {
         tls75::check(std::stoi(scenario.substr(6)));
         out<<1;return;

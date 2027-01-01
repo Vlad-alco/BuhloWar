@@ -8,6 +8,7 @@
 #include <atomic>
 #include <mbedtls/x509.h>
 #include "LogDelivery.h"
+#include "preferences.h"
 #include <cstring>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -33,6 +34,7 @@ class CloudHttps {
     bool initialized = false;
 public:
     static const char* error() { return problem.load(); }
+    static void clearError() { problem.store(""); }
 
     bool prepare(WiFiClientSecure& client, HTTPClient& http, const String& url) {
         // Отсекаем старые адреса HTTP до добавления ключа, даже после перезагрузки.
@@ -94,12 +96,16 @@ private:
         char data[QUEUE_DATA_SIZE];
     };
 
-    TaskHandle_t _taskHandle = nullptr;              // Handle cloud задачи
+    // Только loop меняет реквизиты, когда предыдущая задача уже освободила клиент.
+    std::atomic<bool> busy{false};
+    uint32_t version = 0;
+    String session;
+    bool current() const { return version && version == configManager.cloudVersion(); }
     SemaphoreHandle_t _telemetryMutex = nullptr;     // Мьютекс для _telemetryBuffer
     String _telemetryBuffer;                         // Общий буфер телеметрии (main → cloud)
     QueueHandle_t _commandQueue = nullptr;           // Команды: cloud → main (5 элементов)
     QueueHandle_t _settingsQueue = nullptr;          // Настройки: cloud → main (2 элемента)
-    volatile bool _running = false;                  // Флаг работы cloud задачи
+    std::atomic<bool> _running{false};                  // Флаг работы cloud задачи
 
     // === Callbacks (вызываются ТОЛЬКО из основного loop через очереди) ===
     typedef void (*CommandCallback)(const String& command, const String& params);
@@ -129,7 +135,7 @@ private:
 
         HTTPClient http;
 
-        String url = serverUrl + "?telemetry=1";
+        String url = serverUrl + "?telemetry=1&session=" + session;
         if (!https.prepare(_client, http, url)) return false;
         http.addHeader("Content-Type", "application/json");
         String authHeader = "Bearer " + apiKey;
@@ -146,11 +152,12 @@ private:
             packet+=block;
             packet+="}";
         }
+        if (!current()) { http.end(); return false; }
         int httpCode=http.POST(packet.length()?packet:jsonData);
         https.report(_client, httpCode);
 
         if (httpCode == 200) {
-            logDelivery.accept(http.getString());
+            if (current()) logDelivery.accept(http.getString());
             http.end();
             return true;
         } else {
@@ -165,11 +172,12 @@ private:
 
         HTTPClient http;
 
-        String url = serverUrl + "?commands=1";
+        String url = serverUrl + "?commands33=" + session;
         if (!https.prepare(_client, http, url)) return false;
         String authHeader = "Bearer " + apiKey;
         http.addHeader("Authorization", authHeader.c_str());
 
+        if (!current()) { http.end(); return false; }
         int httpCode = http.GET();
         https.report(_client, httpCode);
 
@@ -179,7 +187,9 @@ private:
 
             // Если есть команды — парсим и отправляем в очередь
             if (response.indexOf("\"commands\"") != -1) {
-                parseCommands(response);
+                // Старый сервер и ответ от предыдущего включения обмена не дают команд.
+                if (current() && response.startsWith(String("{\"session\":\"")+session+"\","))
+                    parseCommands(response);
             }
             return true;
         } else {
@@ -203,6 +213,7 @@ private:
         String authHeader = "Bearer " + apiKey;
         http.addHeader("Authorization", authHeader.c_str());
 
+        if (!current()) { http.end(); return false; }
         int httpCode = http.GET();
         https.report(_client, httpCode);
 
@@ -339,7 +350,7 @@ private:
         // === Отладочный мониторинг стека (каждые 60 сек) ===
         unsigned long lastStackCheck = 0;
 
-        while (_running) {
+        while (_running && current()) {
             unsigned long now = millis();
 
             // === Мониторинг свободного стека (каждые 60 сек) ===
@@ -417,7 +428,9 @@ private:
         }
 
         Serial.println("[Cloud] Task stopped");
-        _taskHandle = nullptr;
+        _client.stop();
+        _running = false;
+        busy.store(false); // После этого обращения к полям объекта в этой задаче закончены.
         vTaskDelete(nullptr);
     }
 
@@ -434,13 +447,34 @@ public:
     }
 
     // ----------------------------------------------------------------
-    // Инициализация — вызывается из setup()
-    // Создаёт мьютекс и очереди, cloud задача стартует автоматически
-    // при первом вызове update()
-    // ----------------------------------------------------------------
-    void begin(const String& url, const String& key) {
+    // А33.4. Общая точка для старта STA, перехода из AP и изменения настроек в IDLE.
+    void syncCloud(bool station) {
+        if (current()) return;
+        stop();
+        if (busy.load() || !station) return;
+        String url, key;
+        uint32_t next;
+        if (!configManager.readCloud(next, url, key)) return;
+        // Не переносим буфер, старые команды и подтверждения журнала на другой сервер.
+        if (_commandQueue) xQueueReset(_commandQueue);
+        if (_settingsQueue) xQueueReset(_settingsQueue);
+        _telemetryBuffer = "";
+        logDelivery = LogDelivery{};
+        errorCount = 0;
+        CloudHttps::clearError();
+        serverUrl = "";
+        apiKey = "";
+        session = "";
+        if (!url.length() || !key.length()) {
+            version = next;
+            return;
+        }
+        char id[17];
+        snprintf(id, sizeof(id), "%08x%08x", unsigned(esp_random()), unsigned(esp_random()));
+        session = id;
         serverUrl = url;
         apiKey = key;
+        if (session.length()!=16 || serverUrl!=url || apiKey!=key) return;
 
         // Создаём примитивы FreeRTOS (одноразово)
         if (!_telemetryMutex) {
@@ -453,23 +487,28 @@ public:
             _settingsQueue = xQueueCreate(2, sizeof(QueueItem));  // До 2 пакетов настроек
         }
 
-        Serial.println("[Cloud] Initialized: " + serverUrl);
+        if (!_telemetryMutex || !_commandQueue || !_settingsQueue) return;
+        version = next;
+        Serial.println("[Cloud] Configured");
     }
 
     // Запуск cloud задачи (core 0, приоритет 0, стек 16KB)
     void startTask() {
-        if (_taskHandle != nullptr) return;  // Уже запущена
+        if (!isConfigured() || busy.exchange(true)) return;
 
         _running = true;
-        xTaskCreatePinnedToCore(
+        if (xTaskCreatePinnedToCore(
             _cloudTaskEntry,   // Функция задачи
             "cloud_task",      // Имя (для отладки)
             16384,             // Стек (16KB — SSL/TLS требует 6-10KB, JSON + буферы ещё ~4KB)
             this,              // Параметр: указатель на CloudManager
             0,                 // Приоритет (низкий, ниже WiFi задач)
-            &_taskHandle,      // Handle задачи
+            nullptr,           // Завершение отмечаем через busy
             0                  // Core 0 (там WiFi/TCP стек)
-        );
+        ) != pdPASS) {
+            _running = false;
+            busy.store(false);
+        }
     }
 
     // Остановка cloud задачи
@@ -496,8 +535,10 @@ public:
     }
 
     bool isConfigured() {
-        return serverUrl.length() > 0 && apiKey.length() > 0;
+        return current() && serverUrl.length() > 0 && apiKey.length() > 0;
     }
+
+    uint32_t commandVersion() const { return version; }
 
     void setSettingsLastUpdate(unsigned long ts) {
         settingsLastUpdate = ts;
@@ -517,7 +558,7 @@ public:
         if (!isConfigured() || !_telemetryMutex) return;
 
         // Автозапуск cloud задачи при первом вызове
-        if (_taskHandle == nullptr && !_running) {
+        if (!busy.load() && !_running) {
             startTask();
         }
 
@@ -531,7 +572,7 @@ public:
         if (_commandQueue && onCommand) {
             QueueItem item;
             while (xQueueReceive(_commandQueue, &item, 0) == pdTRUE) {
-                onCommand(String(item.data), "{}");
+                if (current()) onCommand(String(item.data), "{}");
             }
         }
 
@@ -539,7 +580,7 @@ public:
         if (_settingsQueue && onSettings) {
             QueueItem item;
             while (xQueueReceive(_settingsQueue, &item, 0) == pdTRUE) {
-                onSettings(String(item.data));
+                if (current()) onSettings(String(item.data));
             }
         }
     }

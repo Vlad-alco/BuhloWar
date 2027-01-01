@@ -355,6 +355,7 @@ struct CommandReceipt {
 
 struct CommandMessage {
     CommandReceipt* receipt = nullptr;
+    uint32_t cloudVersion = 0; // 0 — местная команда, не зависит от обмена с сервером.
     uint32_t queuedMs = 0;
     uint32_t generation = 0;
     UiCommand command;

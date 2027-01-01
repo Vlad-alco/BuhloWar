@@ -293,47 +293,43 @@ void setup() {
 
   // === B. ВЫВОД ИНФОРМАЦИИ О СЕТИ ===
   NetworkMode netMode = appNetwork.getNetworkMode();
-  Serial.printf("[Cloud] Debug: netMode=%d, cloudUrl='%s', cloudKey='%s'\n", 
-      (int)netMode, cfg.cloudUrl, cfg.cloudApiKey);
-  
+  // Пункт 5.1. В журнал USB попадает только признак заполненного ключа.
+  Serial.printf("[Cloud] Debug: netMode=%d, cloudKey='%s'\n",
+      (int)netMode, cfg.cloudApiKey[0] ? "****" : "");
+
+  // Один обработчик для обоих вариантов подключения. Версию проверяем и в очереди.
+  cloudManager.onCommandReceived([](const String& command, const String& params) {
+      auto sendCmd = [&](UiCommand cmd, int param = 0) {
+          CommandMessage msg = { cmd, param };
+          msg.cloudVersion = cloudManager.commandVersion();
+          if (!enqueueCommand(msg)) {
+              Serial.printf("[CmdQueue] FULL! Dropped: %d\n", (int)cmd);
+          }
+      };
+      Serial.printf("[Cloud] Command: %s\n", command.c_str());
+      if (command == "START_DIST") sendCmd(UiCommand::START_DIST);
+      else if (command == "START_RECT") sendCmd(UiCommand::START_RECT);
+      else if (command == "STOP") sendCmd(UiCommand::STOP_PROCESS);
+      else if (command.indexOf("SENSOR_") == 0) {
+          UiCommand action;
+          int question = 0;
+          if (processEngine.decodeSensorAnswer(command, action, question))
+              sendCmd(action, question);
+      }
+      else if (command == "UP") sendCmd(UiCommand::UP);
+      else if (command == "DOWN") sendCmd(UiCommand::DOWN);
+      else if (command == "YES" || command == "DIALOG_YES") sendCmd(UiCommand::DIALOG_YES);
+      else if (command == "NO" || command == "DIALOG_NO") sendCmd(UiCommand::DIALOG_NO);
+      else if (command == "NEXT_STAGE") sendCmd(UiCommand::NEXT_STAGE);
+  });
+  cloudManager.syncCloud(netMode == NetworkMode::STA_MODE);
+
   if (netMode == NetworkMode::STA_MODE) {
       String ip = WiFi.localIP().toString();
       lcd.setCursor(0, 1); 
       lcd.print("IP: " + ip);
       Serial.print("System IP: "); Serial.println(ip);
       logger.log("WiFi Connected: " + ip);
-      
-      // === ИНИЦИАЛИЗАЦИЯ ОБЛАЧНОГО ПОДКЛЮЧЕНИЯ ===
-      String cloudUrl = cfg.cloudUrl;
-      String cloudKey = cfg.cloudApiKey;
-      if (cloudUrl.length() > 0 && cloudKey.length() > 0) {
-          cloudManager.begin(cloudUrl, cloudKey);
-          cloudManager.onCommandReceived([](const String& command, const String& params) {
-              auto sendCmd = [&](UiCommand cmd, int param = 0) {
-                  CommandMessage msg = { cmd, param };
-                  if (!enqueueCommand(msg)) {
-                      Serial.printf("[CmdQueue] FULL! Dropped: %d\n", (int)cmd);
-                  }
-              };
-              Serial.printf("[Cloud] Command: %s\n", command.c_str());
-              if (command == "START_DIST") sendCmd(UiCommand::START_DIST);
-              else if (command == "START_RECT") sendCmd(UiCommand::START_RECT);
-              else if (command == "STOP") sendCmd(UiCommand::STOP_PROCESS);
-              else if (command.indexOf("SENSOR_") == 0) {
-                  UiCommand action;
-                  int question = 0;
-                  if (processEngine.decodeSensorAnswer(command, action, question))
-                      sendCmd(action, question);
-              }
-              else if (command == "UP") sendCmd(UiCommand::UP);
-              else if (command == "DOWN") sendCmd(UiCommand::DOWN);
-              else if (command == "YES" || command == "DIALOG_YES") sendCmd(UiCommand::DIALOG_YES);
-              else if (command == "NO" || command == "DIALOG_NO") sendCmd(UiCommand::DIALOG_NO);
-              else if (command == "NEXT_STAGE") sendCmd(UiCommand::NEXT_STAGE);
-          });
-          logger.log("Cloud: Connected to " + cloudUrl);
-      }
-      // ==========================================
       
       delay(800);
   } 
@@ -454,48 +450,16 @@ void loop() {
   CommandMessage msg;
   while (xQueueReceive(commandQueue, &msg, 0) == pdTRUE) {
       commandDequeued(msg);
+      // Команда старого облачного сеанса не управляет аппаратом после ВЫКЛ.
+      // Местные команды, включая уже принятый СТОП, от сети не зависят.
+      if (msg.cloudVersion && msg.cloudVersion != configManager.cloudVersion()) continue;
       processEngine.executeQueued(msg);
   }
 
   trace.commands = esp_timer_get_time();
-  // === ПЕРЕХОД AP→STA: инициализация CloudManager при фоновом подключении ===
-  // Если WiFi подключился в фоне (после неудачного begin()), AppNetwork
-  // устанавливает флаг switchedToSTA. Здесь мы инициализируем CloudManager,
-  // который в setup() не был создан (т.к. тогда был AP_MODE).
-  if (appNetwork.didSwitchToSTA()) {
-      SystemConfig cfg = configManager.getConfig();
-      String cloudUrl = cfg.cloudUrl;
-      String cloudKey = cfg.cloudApiKey;
-      if (cloudUrl.length() > 0 && cloudKey.length() > 0 && !cloudManager.isConfigured()) {
-          cloudManager.begin(cloudUrl, cloudKey);
-          cloudManager.onCommandReceived([](const String& command, const String& params) {
-              auto sendCmd = [&](UiCommand cmd, int param = 0) {
-                  CommandMessage msg = { cmd, param };
-                  if (!enqueueCommand(msg)) {
-                      Serial.printf("[CmdQueue] FULL! Dropped: %d\n", (int)cmd);
-                  }
-              };
-              Serial.printf("[Cloud] Command: %s\n", command.c_str());
-              if (command == "START_DIST") sendCmd(UiCommand::START_DIST);
-              else if (command == "START_RECT") sendCmd(UiCommand::START_RECT);
-              else if (command == "STOP") sendCmd(UiCommand::STOP_PROCESS);
-              else if (command.indexOf("SENSOR_") == 0) {
-                  UiCommand action;
-                  int question = 0;
-                  if (processEngine.decodeSensorAnswer(command, action, question))
-                      sendCmd(action, question);
-              }
-              else if (command == "UP") sendCmd(UiCommand::UP);
-              else if (command == "DOWN") sendCmd(UiCommand::DOWN);
-              else if (command == "YES" || command == "DIALOG_YES") sendCmd(UiCommand::DIALOG_YES);
-              else if (command == "NO" || command == "DIALOG_NO") sendCmd(UiCommand::DIALOG_NO);
-              else if (command == "NEXT_STAGE") sendCmd(UiCommand::NEXT_STAGE);
-          });
-          Serial.println("[System] CloudManager initialized (background WiFi connect)");
-          logger.log("Cloud: Initialized after background WiFi connect");
-      }
-  }
-  // ==========================================================================
+  // А33. Изменение разрешения и переход AP → STA видны без перезапуска.
+  // Пока версия прежняя, это только проверка счётчика без копирования настроек.
+  cloudManager.syncCloud(appNetwork.getNetworkMode() == NetworkMode::STA_MODE);
 
   trace.network = esp_timer_get_time();
   // 2. Потом ДВИЖОК (обработал команду, обновил температуры, сформировал строки line0-line3)
