@@ -19,6 +19,8 @@ const BW_DEMO = (() => {
   distFinish:{name:'DIST · Завершение',mode:'DIST',stage:'ФИНИШ',code:'FINISHING',time:'02:49:45',counter:'02:33',t:[31.29,81.42,95.02,26.46],heat:false,water:true},
   distEnded:{name:'DIST · Завершён',mode:'',diagram:'DIST',stage:'ЗАВЕРШЕНО',code:'ENDED',time:'00:00',counter:'00:00',t:[25.12,38.52,67.17,21.76],heat:false,water:false}
  };
+ // A separate fictional no-pressure snapshot, matching the latest UI's empty BME display.
+ stages.rectNoAtmos={...stages.rectBody,name:'RECT · Тело (нет данных BME)',bme:false};
  const sequence={RECT:[['RAZGON','РАЗГОН'],['WAITING','ОЖИДАНИЕ'],['NASEBYA','НА СЕБЯ'],['GOLOVY','ГОЛОВЫ'],['TELO','ТЕЛО'],['FINISHING','ФИНИШ']],DIST:[['RAZGON','РАЗГОН'],['OTBOR','ОТБОР'],['REPLACEMENT','СМЕНА'],['BAKSTOP','БАКСТОП'],['FINISHING','ФИНИШ']]};
  const headIds=['mon-head-done','mon-head-total','mon-head-speed-calc','mon-head-speed-real','mon-head-remain','mon-head-method','mon-head-substage','mon-head-vol','mon-head-vol-target'];
  const bodyIds=['mon-body-done','mon-body-total','mon-body-speed-calc','mon-body-speed-real','mon-body-remain','mon-body-method','mon-body-cycle'];
@@ -43,8 +45,12 @@ const BW_DEMO = (() => {
    set('dist-'+k,v+'°');set('rect-'+k,v+'°');set('sensor-'+k+'-temp',v+'°C');set('sensor-'+k+'-status','OK');
    set('svg-rect-'+k,v+'°');set('svg-dist-'+k,v+'°');
   });
-  set('press-val-hud','758');set('pressure-value','758');set('press-val-m','758');set('press-corr-hud','+0.02°');set('press-corr-m','+0.02°');
-  set('power-display',d.heat?'3000':'0');set('power-val-hud',d.heat?'3000W':'0W');set('box-temp-hud','36');set('box-temp-value','36');set('box-temp-max','60');set('desc-tsa-m','ТСА/Лимит 45°');set('desc-tank-m','БАК/Стоп 98°');set('tsa-limit-val','45');set('bak-stop-val','98');set('humidity-hud','52%');set('humidity-value','52%');
+  const bme=d.bme!==false, press=bme?'758':'--', correction=bme?'+0.02':'--';
+  set('press-val-hud',press);set('pressure-value',press);set('press-val-m',press);
+  set('press-corr-hud',correction+'°');set('press-corr-m',correction);
+  const bmeBadge=by('bme-status-badge');
+  if(bmeBadge){set('bme-status-badge',bme?'BME +':'BME --');bmeBadge.classList.toggle('bme-ok',bme);bmeBadge.classList.toggle('bme-err',!bme);}
+  set('power-display',d.heat?'3000':'0');set('power-val-hud',d.heat?'3000W':'0W');set('box-temp-hud','36');set('box-temp-value','36');set('box-temp-max','60');set('desc-tsa-m','ТСА/Лимит 45°');set('desc-tank-m','БАК/Стоп 98°');set('tsa-limit-val','45');set('bak-stop-val','98');set('humidity-hud',bme?'52%':'--');set('humidity-value',bme?'52%':'--');
   set('water-state-hud',d.water?'ОТКРЫТ':'ЗАКРЫТ');set('water-toggle-btn',d.water?'ЗАКРЫТЬ':'ОТКРЫТЬ');
   set('tsar-bar-cur',tsar);set('mon-ref-tsar',d.ref||'--');set('mon-ref-press',d.ref?'758':'--');const pct=page==='portrait'?'':'%';set('mon-abv-tank',(d.mode?'24':'--')+pct);set('mon-abv-out',(d.code==='TELO'?'94':d.code==='OTBOR'?'56':'--')+pct);
   set('dist-stage',d.mode==='DIST'||d.diagram==='DIST'?d.stage:'--');set('rect-stage',d.mode==='RECT'||d.diagram==='RECT'?d.stage:'--');set('rect-substage',d.head?.[6]||'--');
@@ -58,7 +64,7 @@ const BW_DEMO = (() => {
   for(const [id,on] of [['ind-heater',d.heat],['ind-water',d.water],['ind-mixer',false]]){const el=by(id);if(el){el.classList.toggle('active',on);el.classList.toggle('on',on);const dot=el.querySelector('.ind-dot');if(dot){dot.style.background=on?'#7ff0cf':'#495260';dot.style.boxShadow=on?'0 0 6px #7ff0cf':'none';}}}
   for(const [id,on] of [['icon-heater-hdr',d.heat],['icon-water-hdr',d.water],['icon-mixer-hdr',false]]){const el=by(id);if(el)el.style.color=on?'#7ff0cf':'#84919f';}
   all('.heat-on',el=>el.style.display=d.heat?'':'none');all('.heat-off',el=>el.style.display=d.heat?'none':'');all('.vapor-layer',el=>el.style.opacity=d.heat?'1':'.25');all('.pipe-vapor-layer',el=>el.style.opacity=d.heat?'1':'.2');all('.coilflow',el=>{el.style.animationPlayState=d.water?'running':'paused';el.style.opacity=d.water?'1':'.25';});
-  all('.baro-mercury',el=>el.style.height='54%');
+  all('.baro-mercury',el=>{el.hidden=!bme;el.style.height=bme?'54%':'0%';});
   if(page==='landscape'){
    const diagram=d.diagram||d.mode||'RECT';display('apparatusRect',diagram==='RECT');display('apparatusDist',diagram==='DIST');
    const configs=diagram==='RECT'?{tsa:['L',6],tsar:['L',43],aqua:['R',6],cube:['R',76]}:{tsa:['L',35],tsar:['R',8],aqua:['L',16],cube:['L',71]};

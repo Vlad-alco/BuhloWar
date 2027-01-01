@@ -1127,6 +1127,42 @@
         #loss-panel button:disabled { opacity:.55; }
         @media(max-height:420px) { #loss-panel { padding:.6rem; font-size:14px; } #loss-panel p {margin:.2rem 0;} }
     </style>
+<style id="studioDepthStyles">
+        /* Studio v10 · one soft key light from upper left.
+           Only the apparatus groups are filtered, not sensor badges/leader lines. */
+        #apparatusRect, #apparatusDist {
+            filter: drop-shadow(3px 4px 2px rgba(2, 6, 11, .38))
+                    drop-shadow(13px 10px 6px rgba(2, 6, 11, .52));
+        }
+        /* The glass receives a cast shadow; the separate markings remain sharp. */
+        #studioTsarGlass {
+            filter: drop-shadow(3px 4px 2px rgba(2, 6, 11, .46))
+                    drop-shadow(6px 6px 4px rgba(2, 6, 11, .48));
+        }
+        #studioTsarScale, #studioTsarLimits {
+            filter: drop-shadow(1px 2px 1px rgba(2, 6, 11, .70));
+        }
+        #studioTsarCurrent {
+            filter: drop-shadow(1px 2px 1px rgba(2, 6, 11, .55));
+        }
+
+        /* Same light direction; no change to the original liquid or status colors. */
+        .baro-tube-wrap {
+            box-shadow: 3px 5px 9px rgba(2, 6, 11, .62),
+                        1px 2px 2px rgba(2, 6, 11, .44),
+                        inset 2px 0 3px rgba(193, 225, 238, .12),
+                        inset -3px 0 5px rgba(2, 6, 11, .52);
+        }
+        .baro-mercury {
+            box-shadow: inset 3px 0 5px rgba(224, 252, 248, .23),
+                        inset -4px 0 5px rgba(2, 6, 11, .30),
+                        0 0 8px rgba(53, 224, 208, .23);
+        }
+        .baro-mark {
+            box-shadow: 1px 2px 1px rgba(2, 6, 11, .72);
+        }
+        .baro-mercury[hidden] { display: none; }
+</style>
 </head>
 <body>
     <!-- А06. Вопрос принадлежит движку. Закрываем его только по следующему снимку. -->
@@ -1948,7 +1984,7 @@
                         <div style="text-align:center;">
                             <div class="baro-range">790</div>
                             <div class="baro-tube-wrap" style="height:160px;">
-                                <div class="baro-mercury" id="baro-mercury"></div>
+                                <div class="baro-mercury" id="baro-mercury" hidden></div>
                                 <div class="baro-tube-marks">
                                     <div class="baro-mark major"></div><div class="baro-mark"></div><div class="baro-mark"></div>
                                     <div class="baro-mark major"></div><div class="baro-mark"></div><div class="baro-mark"></div>
