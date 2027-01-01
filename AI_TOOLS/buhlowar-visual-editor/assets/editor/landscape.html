@@ -1147,6 +1147,12 @@
             0%, 100% { box-shadow: var(--studio-badge-depth); }
             50% { box-shadow: var(--studio-badge-depth), 0 0 14px 2px rgba(229,72,77,.35); }
         }
+        /* Copper plate geometry and colors come from the original RECT SVG.
+           A tiny shadow beneath each disc makes the original rim relief visible
+           inside the glass; the tube's existing clip keeps it within the column. */
+        #studioRectPlates .studio-rect-plate {
+            filter: drop-shadow(1px 2px 1.3px rgba(2, 6, 11, .56));
+        }
         /* The glass receives a cast shadow; the separate markings remain sharp. */
         #studioTsarGlass {
             filter: drop-shadow(3px 4px 2px rgba(2, 6, 11, .46))
@@ -1464,7 +1470,85 @@
                                 <rect x="164" y="145" width="72" height="9" rx="3" fill="#243a52" stroke="#46648a" stroke-width="1" opacity=".7"></rect>
                                 <!-- Стеклянная труба царги -->
                                 <rect x="168" y="150" width="64" height="322" rx="16" fill="url(#glass)" stroke="rgba(143,212,255,0.55)" stroke-width="1.4"></rect>
-                                <g clip-path="url(#tubeClip)" class="plates-layer"></g>
+                                <g clip-path="url(#tubeClip)" class="plates-layer" id="studioRectPlates" aria-label="Медные тарелки царги (7)">
+                                  <g id="studioRectPlate1" class="studio-rect-plate" aria-label="Медная тарелка 1">
+                                    <ellipse id="studioRectPlate1Disk" aria-label="Медный диск" cx="200" cy="216" rx="30" ry="4.6" fill="url(#copper)" stroke="#6e3d12" stroke-width="1"/>
+                                    <path id="studioRectPlate1Underside" aria-label="Тень нижней грани" d="M170 216 a30 4.6 0 0 0 60 0 v3 a30 4.6 0 0 1 -60 0 z" fill="#5c3410" opacity=".85"/>
+                                    <ellipse id="studioRectPlate1Highlight" aria-label="Верхний блик" cx="200" cy="214.5" rx="27" ry="3" fill="#ffd9a8" opacity=".33"/>
+                                    <ellipse id="studioRectPlate1Cap1" aria-label="Колпачок 1" cx="183" cy="212" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate1Cap1Highlight" aria-label="Блик колпачка 1" cx="181.6" cy="211" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate1Cap2" aria-label="Колпачок 2" cx="200" cy="212" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate1Cap2Highlight" aria-label="Блик колпачка 2" cx="198.6" cy="211" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate1Cap3" aria-label="Колпачок 3" cx="217" cy="212" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate1Cap3Highlight" aria-label="Блик колпачка 3" cx="215.6" cy="211" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                  </g>
+                                  <g id="studioRectPlate2" class="studio-rect-plate" aria-label="Медная тарелка 2">
+                                    <ellipse id="studioRectPlate2Disk" aria-label="Медный диск" cx="200" cy="254" rx="30" ry="4.6" fill="url(#copper)" stroke="#6e3d12" stroke-width="1"/>
+                                    <path id="studioRectPlate2Underside" aria-label="Тень нижней грани" d="M170 254 a30 4.6 0 0 0 60 0 v3 a30 4.6 0 0 1 -60 0 z" fill="#5c3410" opacity=".85"/>
+                                    <ellipse id="studioRectPlate2Highlight" aria-label="Верхний блик" cx="200" cy="252.5" rx="27" ry="3" fill="#ffd9a8" opacity=".33"/>
+                                    <ellipse id="studioRectPlate2Cap1" aria-label="Колпачок 1" cx="183" cy="250" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate2Cap1Highlight" aria-label="Блик колпачка 1" cx="181.6" cy="249" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate2Cap2" aria-label="Колпачок 2" cx="200" cy="250" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate2Cap2Highlight" aria-label="Блик колпачка 2" cx="198.6" cy="249" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate2Cap3" aria-label="Колпачок 3" cx="217" cy="250" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate2Cap3Highlight" aria-label="Блик колпачка 3" cx="215.6" cy="249" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                  </g>
+                                  <g id="studioRectPlate3" class="studio-rect-plate" aria-label="Медная тарелка 3">
+                                    <ellipse id="studioRectPlate3Disk" aria-label="Медный диск" cx="200" cy="292" rx="30" ry="4.6" fill="url(#copper)" stroke="#6e3d12" stroke-width="1"/>
+                                    <path id="studioRectPlate3Underside" aria-label="Тень нижней грани" d="M170 292 a30 4.6 0 0 0 60 0 v3 a30 4.6 0 0 1 -60 0 z" fill="#5c3410" opacity=".85"/>
+                                    <ellipse id="studioRectPlate3Highlight" aria-label="Верхний блик" cx="200" cy="290.5" rx="27" ry="3" fill="#ffd9a8" opacity=".33"/>
+                                    <ellipse id="studioRectPlate3Cap1" aria-label="Колпачок 1" cx="183" cy="288" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate3Cap1Highlight" aria-label="Блик колпачка 1" cx="181.6" cy="287" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate3Cap2" aria-label="Колпачок 2" cx="200" cy="288" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate3Cap2Highlight" aria-label="Блик колпачка 2" cx="198.6" cy="287" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate3Cap3" aria-label="Колпачок 3" cx="217" cy="288" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate3Cap3Highlight" aria-label="Блик колпачка 3" cx="215.6" cy="287" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                  </g>
+                                  <g id="studioRectPlate4" class="studio-rect-plate" aria-label="Медная тарелка 4">
+                                    <ellipse id="studioRectPlate4Disk" aria-label="Медный диск" cx="200" cy="330" rx="30" ry="4.6" fill="url(#copper)" stroke="#6e3d12" stroke-width="1"/>
+                                    <path id="studioRectPlate4Underside" aria-label="Тень нижней грани" d="M170 330 a30 4.6 0 0 0 60 0 v3 a30 4.6 0 0 1 -60 0 z" fill="#5c3410" opacity=".85"/>
+                                    <ellipse id="studioRectPlate4Highlight" aria-label="Верхний блик" cx="200" cy="328.5" rx="27" ry="3" fill="#ffd9a8" opacity=".33"/>
+                                    <ellipse id="studioRectPlate4Cap1" aria-label="Колпачок 1" cx="183" cy="326" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate4Cap1Highlight" aria-label="Блик колпачка 1" cx="181.6" cy="325" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate4Cap2" aria-label="Колпачок 2" cx="200" cy="326" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate4Cap2Highlight" aria-label="Блик колпачка 2" cx="198.6" cy="325" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate4Cap3" aria-label="Колпачок 3" cx="217" cy="326" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate4Cap3Highlight" aria-label="Блик колпачка 3" cx="215.6" cy="325" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                  </g>
+                                  <g id="studioRectPlate5" class="studio-rect-plate" aria-label="Медная тарелка 5">
+                                    <ellipse id="studioRectPlate5Disk" aria-label="Медный диск" cx="200" cy="368" rx="30" ry="4.6" fill="url(#copper)" stroke="#6e3d12" stroke-width="1"/>
+                                    <path id="studioRectPlate5Underside" aria-label="Тень нижней грани" d="M170 368 a30 4.6 0 0 0 60 0 v3 a30 4.6 0 0 1 -60 0 z" fill="#5c3410" opacity=".85"/>
+                                    <ellipse id="studioRectPlate5Highlight" aria-label="Верхний блик" cx="200" cy="366.5" rx="27" ry="3" fill="#ffd9a8" opacity=".33"/>
+                                    <ellipse id="studioRectPlate5Cap1" aria-label="Колпачок 1" cx="183" cy="364" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate5Cap1Highlight" aria-label="Блик колпачка 1" cx="181.6" cy="363" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate5Cap2" aria-label="Колпачок 2" cx="200" cy="364" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate5Cap2Highlight" aria-label="Блик колпачка 2" cx="198.6" cy="363" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate5Cap3" aria-label="Колпачок 3" cx="217" cy="364" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate5Cap3Highlight" aria-label="Блик колпачка 3" cx="215.6" cy="363" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                  </g>
+                                  <g id="studioRectPlate6" class="studio-rect-plate" aria-label="Медная тарелка 6">
+                                    <ellipse id="studioRectPlate6Disk" aria-label="Медный диск" cx="200" cy="406" rx="30" ry="4.6" fill="url(#copper)" stroke="#6e3d12" stroke-width="1"/>
+                                    <path id="studioRectPlate6Underside" aria-label="Тень нижней грани" d="M170 406 a30 4.6 0 0 0 60 0 v3 a30 4.6 0 0 1 -60 0 z" fill="#5c3410" opacity=".85"/>
+                                    <ellipse id="studioRectPlate6Highlight" aria-label="Верхний блик" cx="200" cy="404.5" rx="27" ry="3" fill="#ffd9a8" opacity=".33"/>
+                                    <ellipse id="studioRectPlate6Cap1" aria-label="Колпачок 1" cx="183" cy="402" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate6Cap1Highlight" aria-label="Блик колпачка 1" cx="181.6" cy="401" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate6Cap2" aria-label="Колпачок 2" cx="200" cy="402" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate6Cap2Highlight" aria-label="Блик колпачка 2" cx="198.6" cy="401" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate6Cap3" aria-label="Колпачок 3" cx="217" cy="402" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate6Cap3Highlight" aria-label="Блик колпачка 3" cx="215.6" cy="401" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                  </g>
+                                  <g id="studioRectPlate7" class="studio-rect-plate" aria-label="Медная тарелка 7">
+                                    <ellipse id="studioRectPlate7Disk" aria-label="Медный диск" cx="200" cy="444" rx="30" ry="4.6" fill="url(#copper)" stroke="#6e3d12" stroke-width="1"/>
+                                    <path id="studioRectPlate7Underside" aria-label="Тень нижней грани" d="M170 444 a30 4.6 0 0 0 60 0 v3 a30 4.6 0 0 1 -60 0 z" fill="#5c3410" opacity=".85"/>
+                                    <ellipse id="studioRectPlate7Highlight" aria-label="Верхний блик" cx="200" cy="442.5" rx="27" ry="3" fill="#ffd9a8" opacity=".33"/>
+                                    <ellipse id="studioRectPlate7Cap1" aria-label="Колпачок 1" cx="183" cy="440" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate7Cap1Highlight" aria-label="Блик колпачка 1" cx="181.6" cy="439" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate7Cap2" aria-label="Колпачок 2" cx="200" cy="440" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate7Cap2Highlight" aria-label="Блик колпачка 2" cx="198.6" cy="439" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                    <ellipse id="studioRectPlate7Cap3" aria-label="Колпачок 3" cx="217" cy="440" rx="5.2" ry="3.4" fill="url(#copperCap)" stroke="#6e3d12" stroke-width=".7"/>
+                                    <ellipse id="studioRectPlate7Cap3Highlight" aria-label="Блик колпачка 3" cx="215.6" cy="439" rx="1.7" ry="1" fill="#fff2df" opacity=".8"/>
+                                  </g>
+                                </g>
                                 <g clip-path="url(#tubeClip)">
                                     <g class="vapor-layer" filter="url(#soft)"></g>
                                     <g class="reflux-layer"></g>
