@@ -140,6 +140,7 @@ struct Endpoint {
 };
 }
 #include "extracted.inc"
+#include "sd_web.inc"
 #include <sstream>
 #include "csv25.inc"
 // Транспорт сохраняет сырые байты для сравнения, размер соответствует Base64.
@@ -1800,6 +1801,7 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if(test.rfind("sdweb.",0)==0){sdWebTest::check(std::stoi(test.substr(6)));out<<1;return 0;}
     if(test.rfind("log31.",0)==0){
         int n=std::stoi(test.substr(6));
         LogCard card;

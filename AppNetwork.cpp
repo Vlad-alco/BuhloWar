@@ -20,6 +20,7 @@ static void appendRunDiagnostics(String& json) {
 #include "LocalReceipts.h"
 #include "preferences.h"
 #include "SDLogger.h"
+#include "SdWeb.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/queue.h>
@@ -105,7 +106,7 @@ void AppNetwork::startWebServerEarly() {
     });
 
     // С45-2 (Этап 6 шаг 6.3): отчёты о перегонках — список и отдача файлов с SD.
-    // Регистрируются ДО serveStatic("/"), как остальные /api/* — WebServer
+    // Регистрируются до обработчика статики, как остальные /api/* — WebServer
     // перебирает обработчики в порядке регистрации, и статика с корнем "/"
     // не должна перехватить эти адреса.
     server->on("/api/reports", HTTP_GET, [this]() { handleApiReports(); });
@@ -115,37 +116,16 @@ void AppNetwork::startWebServerEarly() {
     // скачивание (кнопка «СКАЧАТЬ ЛОГ» в панели ЛОГИ). /api/logs показывает
     // только окно ~16 КБ (readLastLog), а файл ротацией ограничен 100 КБ —
     // при разборе прогона начало событий терялось. Регистрация до
-    // serveStatic("/"), как у остальных /api/*.
+    // обработчика статики, как у остальных /api/*.
     server->on("/api/logfile", HTTP_GET, [this]() { handleApiLogFile(); });
 
-    // Главная страница
-    // sdMutex НЕ используется: serveStatic() (строка ниже) тоже читает SD
-    // без мьютекса и работает стабильно. Мьютекс нужен только для записи
-    // (logger.log на Core 1). Чтение — thread-safe на уровне ESP32 SD библиотеки.
+    // П5. Обработчики передают соединение в очередь без чтения карты.
+    SdWeb::begin();
     server->on("/", HTTP_GET, [this]() {
-        // SD.open с retry
-        File file;
-        for (int retry = 0; retry < 3; retry++) {
-            file = SD.open("/www/index.html", "r");
-            if (file) break;
-            delay(10);
-        }
-        
-        if (file) {
-            server->streamFile(file, "text/html");
-            file.close();
-        } else {
-            server->send(404, "text/plain", "File Not Found: index.html");
-        }
+        SdWeb::enqueue(server,SdWeb::Kind::Home,"/www/index.html");
     });
+    server->onNotFound([this]() { SdWeb::asset(server); });
 
-    // Статика с кешированием
-    server->serveStatic("/", SD, "/www/", "max-age=86400");
-
-    server->onNotFound([this]() {
-        server->send(404, "text/plain", "Not Found");
-    });
-    
     server->begin();
     webServerStarted = true;
     networkMode = NetworkMode::AP_MODE;
@@ -1596,37 +1576,35 @@ void AppNetwork::handleListProfiles() {
 void AppNetwork::handleApiReports() {
     String json = "{\"reports\":[";
 
-    SDScopeLock lock;
-    if (!lock.locked) {
-        server->send(503, "application/json", "{\"error\":\"SD busy\"}");
-        return;
-    }
-
-    File dir = SD.open("/report");
-    if (!dir || !dir.isDirectory()) {
-        json += "]}";
-        server->send(200, "application/json", json);
-        return;
-    }
-
-    // Лимит: ротация телеметрии держит CSV_KEEP_SESSIONS=10 последних прогонов
-    // (каждому соответствует один отчёт). 30 — запас на нештатные случаи
-    // (ручные копии на SD), чтобы «мусорная» папка не раздувала ответ.
-    const int MAX_REPORTS = 30;
-    bool first = true;
-    int count = 0;
-    for (File f = dir.openNextFile(); f && count < MAX_REPORTS; f = dir.openNextFile()) {
-        String name = String(f.name());
-        // Отдаём только свои файлы отчётов: префикс report_ и суффикс .html
-        if (!f.isDirectory() && name.startsWith("report_") && name.endsWith(".html")) {
-            if (!first) json += ",";
-            first = false;
-            count++;
-            json += "{\"n\":\"" + name + "\",\"s\":" + String(f.size()) + "}";
+    // Список отчётов также отправляем лишь после освобождения SD.
+    {
+        SDScopeLock lock;
+        if (!lock.locked) {
+            server->send(503, "application/json", "{\"error\":\"SD busy\"}");
+            return;
         }
-        f.close();
+        File dir = SD.open("/report");
+        if (dir && dir.isDirectory()) {
+            // Лимит: ротация телеметрии держит CSV_KEEP_SESSIONS=10 последних прогонов
+            // (каждому соответствует один отчёт). 30 — запас на нештатные случаи
+            // (ручные копии на SD), чтобы «мусорная» папка не раздувала ответ.
+            const int MAX_REPORTS = 30;
+            bool first = true;
+            int count = 0;
+            for (File f = dir.openNextFile(); f && count < MAX_REPORTS; f = dir.openNextFile()) {
+                String name = String(f.name());
+                // Отдаём только свои файлы отчётов: префикс report_ и суффикс .html
+                if (!f.isDirectory() && name.startsWith("report_") && name.endsWith(".html")) {
+                    if (!first) json += ",";
+                    first = false;
+                    count++;
+                    json += "{\"n\":\"" + name + "\",\"s\":" + String(f.size()) + "}";
+                }
+                f.close();
+            }
+            dir.close();
+        }
     }
-    dir.close();
     json += "]}";
     server->send(200, "application/json", json);
 }
@@ -1636,11 +1614,7 @@ void AppNetwork::handleApiReports() {
 // Защита от выхода за пределы папки (path traversal): имя обязано иметь вид
 // report_*.html и состоять ТОЛЬКО из букв/цифр/подчёркивания/точки — «..»,
 // слэши и прочие символы отсекаются, путь всегда строится как "/report/"+имя.
-// Открытие файла — с коротким retry как у главной страницы (строка / выше):
-// SD может быть занята записью лога, повтор через 10 мк помогает.
-// Само ЧТЕНИЕ без мьютекса — так же, как serveStatic("/"): чтение с SD
-// потокобезопасно на уровне библиотеки, а держать мьютекс на 1-2 секунды
-// стриминга нельзя — встанут записи лога и телеметрии.
+// П5. Имя проверяется до помещения запроса в очередь.
 void AppNetwork::handleReportFile() {
     if (!server->hasArg("name")) {
         server->send(400, "text/plain; charset=utf-8", "Missing name");
@@ -1661,55 +1635,12 @@ void AppNetwork::handleReportFile() {
         return;
     }
 
-    String path = "/report/" + name;
-    File file;
-    for (int retry = 0; retry < 3; retry++) {
-        file = SD.open(path, "r");
-        if (file) break;
-        delay(10);
-    }
-    if (!file) {
-        server->send(404, "text/plain; charset=utf-8", "Report Not Found");
-        return;
-    }
-    // charset=utf-8 в типе — то же решение, что для /api/logs (С41): отчёт
-    // открывается как отдельный документ, но у него есть свой <meta charset>,
-    // заголовок — дополнительная страховка от «кракозябр».
-    server->streamFile(file, "text/html; charset=utf-8");
-    file.close();
+    SdWeb::enqueue(server,SdWeb::Kind::Report,"/report/"+name);
 }
 
-// === С49-2 (Л-3а): ПОЛНЫЙ ЭКСПОРТ ЖУРНАЛА ===
-// GET /api/logfile -> весь файл /system.log как скачиваемый файл.
-// Отличие от /api/logs: тот отдаёт последние ~16 КБ (окно readLastLog), а файл
-// ротацией ограничен 100 КБ — при разборе прогона начало событий терялось.
-// Файл отдаётся ЦЕЛИКОМ потоково, стиль /report (С45-2): открытие с коротким
-// retry (SD может быть занята записью лога), чтение БЕЗ мьютекса (потокобезопасно
-// на уровне библиотеки; держать мьютекс на время стриминга нельзя — встали бы
-// записи лога и телеметрии). Заголовок Content-Disposition превращает ответ в
-// скачивание (браузер сохранит файл как system.log); charset=utf-8 в типе —
-// то же решение, что для /api/logs (С41): если браузер вместо скачивания
-// откроет файл вкладкой, кириллица не превратится в «кракозябры». BOM внутри
-// файла сохраняется — файл отдаётся как есть, Блокнот Windows распознает
-// UTF-8 сам (С38). Путь фиксированный — path traversal исключён конструктивно.
-// Если журнал дописывается во время стриминга, длина ответа фиксируется по
-// размеру на момент старта — ответ не ломается, новые строки просто не
-// попадают в ЭТУ выгрузку (попадут в следующую).
+// Выгрузка исходного поколения и размера журнала, включая BOM.
 void AppNetwork::handleApiLogFile() {
-    File file;
-    for (int retry = 0; retry < 3; retry++) {
-        file = SD.open("/system.log", "r");
-        if (file) break;
-        delay(10);
-    }
-    if (!file) {
-        // Файла может не быть на свежей SD до первой записи лога
-        server->send(404, "text/plain; charset=utf-8", "Log file not found");
-        return;
-    }
-    server->sendHeader("Content-Disposition", "attachment; filename=\"system.log\"");
-    server->streamFile(file, "text/plain; charset=utf-8");
-    file.close();
+    SdWeb::enqueue(server,SdWeb::Kind::Journal,"/system.log");
 }
 
 void AppNetwork::handleLoadProfile() {

@@ -322,6 +322,9 @@ public:
         return 0;
     }
 
+    // П5. Вызывается только под sdMutex, чтобы сверить источник выгрузки.
+    uint32_t logGenerationLocked() { return generation(); }
+
     bool isSdAvailable() { return sdAvailable; }
 
 private:

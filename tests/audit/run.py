@@ -52,6 +52,14 @@ def build(tmp):
 
     ino = (ROOT / "BuhloWar.ino").read_text(encoding="utf-8")
     network = (ROOT / "AppNetwork.cpp").read_text(encoding="utf-8")
+    # П5. Проверяем те же четыре варианта главной страницы и все пути выдачи.
+    worker=(ROOT/"SdWeb.h").read_text(encoding="utf-8")
+    home=network.split('server->on("/", HTTP_GET, [this]() {',1)[1].split('    });',1)[0]
+    handlers=worker[worker.index("namespace SdWeb {"):]+"\nvoid home(){"+home+"}\n"
+    for name in ("handleReportFile","handleApiLogFile"):
+        handlers+=extract(network,r"^void AppNetwork::"+name+r"\(\) \{.*?^\}").replace("AppNetwork::","")+"\n"
+    (tmp/"web_handlers.inc").write_text(handlers,encoding="utf-8")
+    shutil.copy(HERE/"sd_web.inc",tmp)
     buttons = extract(ino, r"^void checkButtons\(\)\s*\{.*?^\}")
     buttons += "\n" + extract(network, r"^static void appendSensorLoss\(.*?^\}")
     endpoint = extract(network, r"^void AppNetwork::handleApiCommand\(\)\s*\{.*?^\}")
@@ -199,6 +207,7 @@ CASES = [
       for v in (1,2,3) for mode in range(6) if (v!=3 or mode in (2,3,4))],
     *[("A22",f"typeLock.{n}",ONCE,"1",None) for n in range(24)],
     ("A17", "kssLock", RECT, "1", None),
+    *[("A35",f"sdweb.{n}",ONCE,"1",None) for n in range(21)],
     *[("A31",f"log31.{n}",ONCE,"1",None) for n in range(26)],
     *[("A29",f"report29.{n}",ONCE,"1",None) for n in range(26)],
     *[("A29",f"archive29.{n}",ONCE,"1",None) for n in range(25)],
@@ -1200,48 +1209,7 @@ def diagnostics_checks(tmp, groups):
 
 
 def deployment_checks(tmp):
-    # Обработчик корневой страницы с подменой SD и HTTP.
-    net = (ROOT / "AppNetwork.cpp").read_text(encoding="utf-8")
-    handler = net.split('server->on("/", HTTP_GET, [this]() {', 1)[1].split('    });', 1)[0]
-    source = """
-#include <cstdio>
-#include <cstring>
-struct File {
-    int page = 0;
-    operator bool() const { return page != 0; }
-    void close() {}
-};
-struct Card {
-    int index = 0, landscape = 0, reads = 0;
-    File open(const char* path, const char*) {
-        ++reads;
-        return {strcmp(path, "/www/index.html") == 0 ? index : landscape};
-    }
-} SD;
-struct Http {
-    int code = 0, page = 0;
-    void streamFile(File file, const char*) { code = 200; page = file.page; }
-    void send(int n, const char*, const char*) { code = n; page = 0; }
-} http, *server = &http;
-void delay(int) {}
-void root() {
-""" + handler + """
-}
-int main() {
-    Card cases[] = {{1,2},{0,2},{2,0},{0,0}};
-    for (auto card: cases) {
-        SD = card;
-        root();
-        printf("%d/%d/%d ", http.code, http.page, SD.reads);
-    }
-}
-"""
-    (tmp / "route.cpp").write_text(source, encoding="utf-8")
-    exe = tmp / "route"
-    execute([os.environ.get("CXX", "g++"), "-std=c++17", "route.cpp", "-o", str(exe)], tmp)
-    actual = execute([str(exe)], tmp).split()
-    for i, goal in enumerate(["200/1/1", "404/0/3", "200/2/1", "404/0/3"]):
-        yield "A35", f"route.{i}", actual[i], goal, None
+    # Первые четыре sdweb.* проверяют корневой маршрут на модели передачи.
     home = (ROOT / "index.html").read_text(encoding="utf-8")
     yield "A35", "LANDSCAPE", "window.location.href='index_landscape_knob.html'" in home, True, None
 
