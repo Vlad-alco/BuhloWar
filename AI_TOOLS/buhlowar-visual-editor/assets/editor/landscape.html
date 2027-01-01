@@ -1153,24 +1153,37 @@
         #studioRectPlates .studio-rect-plate {
             filter: drop-shadow(1px 2px 1.3px rgba(2, 6, 11, .56));
         }
-        /* The glass receives a cast shadow; the separate markings remain sharp. */
+        /* Deeper directional shadows: the glass, every graduation and every
+           numeric label have their own cast shadow. No blur of the source glyph. */
         #studioTsarGlass {
-            filter: drop-shadow(3px 4px 2px rgba(2, 6, 11, .46))
-                    drop-shadow(6px 6px 4px rgba(2, 6, 11, .48));
+            filter: drop-shadow(4px 5px 2px rgba(2, 6, 11, .66))
+                    drop-shadow(9px 10px 5px rgba(2, 6, 11, .62));
         }
-        #studioTsarScale, #studioTsarLimits {
-            filter: drop-shadow(1px 2px 1px rgba(2, 6, 11, .70));
+        #studioTsarScale line, #studioTsarLimits line, #studioTsarLimits path {
+            filter: drop-shadow(2px 2px 1px rgba(1, 4, 8, .88));
+        }
+        #studioTsarScale text, #studioTsarLimits text {
+            filter: drop-shadow(1px 2px .7px rgba(1, 4, 8, .94))
+                    drop-shadow(2px 3px 1.4px rgba(1, 4, 8, .76));
         }
         #studioTsarCurrent {
-            filter: drop-shadow(1px 2px 1px rgba(2, 6, 11, .55));
+            filter: drop-shadow(2px 3px 1.5px rgba(1, 4, 8, .82));
+        }
+        /* The numeric display and legend below the thermometer remain legible. */
+        .tsar-bar-cur-val, .tsar-bar-cur-label, .tsar-bar-legend-item {
+            text-shadow: 1px 2px 1px rgba(1, 4, 8, .94),
+                         3px 4px 3px rgba(1, 4, 8, .72);
+        }
+        .tsar-bar-legend-dot {
+            box-shadow: 2px 3px 2px rgba(1, 4, 8, .86);
         }
 
         /* Same light direction; no change to the original liquid or status colors. */
         .baro-tube-wrap {
-            box-shadow: 3px 5px 9px rgba(2, 6, 11, .62),
-                        1px 2px 2px rgba(2, 6, 11, .44),
+            box-shadow: 4px 5px 4px rgba(2, 6, 11, .67),
+                        8px 10px 9px rgba(2, 6, 11, .66),
                         inset 2px 0 3px rgba(193, 225, 238, .12),
-                        inset -3px 0 5px rgba(2, 6, 11, .52);
+                        inset -3px 0 5px rgba(2, 6, 11, .59);
         }
         .baro-mercury {
             box-shadow: inset 3px 0 5px rgba(224, 252, 248, .23),
@@ -1178,7 +1191,17 @@
                         0 0 8px rgba(53, 224, 208, .23);
         }
         .baro-mark {
-            box-shadow: 1px 2px 1px rgba(2, 6, 11, .72);
+            box-shadow: 2px 2px 1px rgba(1, 4, 8, .88);
+        }
+        /* The pressure, units, correction, scale ends and sensor badge each
+           cast their own sharp-edged soft shadow, with the original colors. */
+        .baro-values > *, .baro-range {
+            text-shadow: 1px 2px 1px rgba(1, 4, 8, .94),
+                         3px 4px 3px rgba(1, 4, 8, .78);
+        }
+        .baro-values #bme-status-badge {
+            box-shadow: 3px 4px 3px rgba(1, 4, 8, .75),
+                        6px 7px 6px rgba(1, 4, 8, .55);
         }
         .baro-mercury[hidden] { display: none; }
 </style>

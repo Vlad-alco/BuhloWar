@@ -278,10 +278,10 @@
 <style id="studioDepthStyles">
         /* Same light direction; no change to the original liquid or status colors. */
         .baro-tube {
-            box-shadow: 3px 5px 9px rgba(2, 6, 11, .62),
-                        1px 2px 2px rgba(2, 6, 11, .44),
+            box-shadow: 4px 5px 4px rgba(2, 6, 11, .67),
+                        8px 10px 9px rgba(2, 6, 11, .66),
                         inset 2px 0 3px rgba(193, 225, 238, .12),
-                        inset -3px 0 5px rgba(2, 6, 11, .52);
+                        inset -3px 0 5px rgba(2, 6, 11, .59);
         }
         .baro-mercury {
             box-shadow: inset 3px 0 5px rgba(224, 252, 248, .23),
@@ -289,7 +289,14 @@
                         0 0 8px rgba(53, 224, 208, .23);
         }
         .baro-mark {
-            box-shadow: 1px 2px 1px rgba(2, 6, 11, .72);
+            box-shadow: 2px 2px 1px rgba(1, 4, 8, .88);
+        }
+        /* The pressure, units, correction, scale ends and sensor badge each
+           cast their own sharp-edged soft shadow, with the original colors. */
+        .studio-baro-column > h3, .studio-baro-column > .text-gray-500,
+        .studio-baro-column > .text-center {
+            text-shadow: 1px 2px 1px rgba(1, 4, 8, .94),
+                         3px 4px 3px rgba(1, 4, 8, .78);
         }
         .baro-mercury[hidden] { display: none; }
 </style>
@@ -460,7 +467,7 @@
                         </div>
 
                         <!-- Барометр -->
-                        <div class="flex flex-col items-center justify-between w-20 flex-shrink-0">
+                        <div class="flex flex-col items-center justify-between w-20 flex-shrink-0 studio-baro-column">
                             <h3 class="text-cyan uppercase" style="font-size:10px;letter-spacing:0.14em;font-weight:600;">АД</h3>
                             <div class="text-gray-500" style="font-size:10px">790</div>
                             <div class="flex-1 w-4 relative my-1" style="min-height:80px;">
