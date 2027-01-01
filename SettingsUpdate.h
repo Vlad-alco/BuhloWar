@@ -18,6 +18,7 @@ struct SettingsUpdate {
   std::optional<bool> fullPwr, valveuse, mixerEnabled, useHeadValve;
   std::optional<bool> bodyValveNC, headsTypeKSS, calibration;
   std::optional<float> midterm, midterm_abv;
+  std::optional<bool> cloudEnabled;
   std::optional<String> cloudUrl, cloudApiKey;
   bool profile;
   String error;
@@ -79,6 +80,8 @@ struct SettingsUpdate {
     calibFlushSec = json.getInt("calibFlushSec");
     teloRefDelayMin = json.getInt("teloRefDelayMin");
 
+    // А33.4. Только локальные настройки, профиль уже разобран выше.
+    cloudEnabled = json.getBool("cloudEnabled");
     cloudUrl = json.getString("cloudUrl");
     cloudApiKey = json.getString("cloudApiKey");
     // Маска, которую видит браузер, не заменяет настоящий ключ.
@@ -94,6 +97,24 @@ struct SettingsUpdate {
          (valve_body_capacity && *valve_body_capacity!=cfg.valve_body_capacity) ||
          (valve0_body_capacity && *valve0_body_capacity!=cfg.valve0_body_capacity)))
       return "Сначала сохраните или отмените калибровку клапанов";
+    // А33.4. Сравниваем с сохранёнными полями, включая запрос с маской ключа.
+    if (cloudEnabled || cloudUrl || cloudApiKey) {
+      const bool enabled = cloudEnabled.value_or(cfg.cloudEnabled);
+      const char* url = cloudUrl ? cloudUrl->c_str() : cfg.cloudUrl;
+      const char* key = cloudApiKey ? cloudApiKey->c_str() : cfg.cloudApiKey;
+      const bool changed = enabled != cfg.cloudEnabled ||
+                           strcmp(url, cfg.cloudUrl) || strcmp(key, cfg.cloudApiKey);
+      if (changed && (cfg.processRunning || cfg.calibrationActive))
+        return "Изменение облака доступно только в режиме ожидания";
+      // При ВЫКЛ разрешён ввод по частям. Одни пробелы не являются реквизитами.
+      if (enabled) {
+        const bool noUrl = !url[strspn(url, " \t\r\n")];
+        const bool noKey = !key[strspn(key, " \t\r\n")];
+        if (noUrl && noKey) return "Для включения облака укажите адрес сервера и ключ";
+        if (noUrl) return "Для включения облака укажите адрес сервера";
+        if (noKey) return "Для включения облака укажите ключ";
+      }
+    }
     if (!cfg.processRunning) return "";
     // Проверяем все поля до записи запроса, включая будущие этапы.
     if (valve_head_capacity && cfg.blocksCapacityReset(SystemConfig::HeadCap,*valve_head_capacity))
@@ -175,6 +196,7 @@ struct SettingsUpdate {
     if (calibCapacitySec) cfg.calibCapacitySec = limit(*calibCapacitySec, 30, 120);
     if (calibFlushSec) cfg.calibFlushSec = limit(*calibFlushSec, 5, 60);
     if (teloRefDelayMin) cfg.teloRefDelayMin = limit(*teloRefDelayMin, 0, 60);
+    if (cloudEnabled) cfg.cloudEnabled = *cloudEnabled;
     if (cloudUrl) cloudUrl->toCharArray(cfg.cloudUrl, sizeof(cfg.cloudUrl));
     if (cloudApiKey) cloudApiKey->toCharArray(cfg.cloudApiKey, sizeof(cfg.cloudApiKey));
     applyMidterm(cfg, manager);

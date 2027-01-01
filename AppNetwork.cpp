@@ -1292,6 +1292,8 @@ String AppNetwork::buildCfgJson(const SystemConfig& cfg) {
     json += "\"minOpenTime\":" + String(cfg.minOpenTime) + ",";
     json += "\"speedHeadCorr\":" + String(cfg.speedHeadCorr) + ",";
     json += "\"speedBodyCorr\":" + String(cfg.speedBodyCorr) + ",";
+    // А33.4. Разрешение обмена отдельно от фактического состояния связи.
+    json += "\"cloudEnabled\":" + String(cfg.cloudEnabled ? "true" : "false") + ",";
     json += "\"cloudUrl\":\"" + String(cfg.cloudUrl) + "\",";
     // Этап 5 (C4): НЕ отдаём API-ключ веб-клиентам в открытом виде —
     // страница могла быть открыта на чужом компьютере/в общей сети.

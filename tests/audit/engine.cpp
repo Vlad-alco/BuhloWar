@@ -571,6 +571,59 @@ static void storageProbe(const string& scenario) {
 static void migrationProbe(const string& scenario) {
     auto& cfg = configManager.getConfig();
     auto& out = std::cout;
+    // А33.4. Местный запрос проходит через настоящий разбор и сохранение.
+    if (scenario.rfind("gate33.",0)==0) {
+        const int n=std::stoi(scenario.substr(7));
+        cfg=SystemConfig{};
+        const char* both=R"({"cloudEnabled":true,"cloudUrl":"https://example.invalid","cloudApiKey":"fixture"})";
+        String why;
+        auto save=[&](const char* body,bool profile=false) {
+            why="";
+            return configManager.saveChanges(SettingsUpdate(body,profile),&why);
+        };
+        if(n<4) {
+            assert(save(n==0?"{}":n==1?R"({"cloudUrl":"https://example.invalid"})":
+                        n==2?R"({"cloudApiKey":"fixture"})":R"({"cloudUrl":"   ","cloudApiKey":"fixture"})"));
+            const auto prior=EEPROM.bytes;
+            const int power=cfg.power;
+            assert(!save(R"({"cloudEnabled":1,"power":1800})"));
+            assert(why.indexOf(n==1?"ключ":"адрес")>=0 && (!n ? why.indexOf("ключ")>=0 : true));
+            assert(!cfg.cloudEnabled && cfg.power==power && prior==EEPROM.bytes);
+        } else if(n==4) {
+            assert(save(both) && cfg.cloudEnabled && EEPROM.persisted[228]==1);
+            assert(save(R"({"cloudEnabled":0})") && !cfg.cloudEnabled && EEPROM.persisted[228]==0);
+            assert(save(R"({"cloudEnabled":1,"cloudApiKey":"****"})"));
+            assert(cfg.cloudEnabled && String(cfg.cloudApiKey)=="fixture");
+        } else if(n==5) {
+            assert(save(both,true) && !cfg.cloudEnabled && !cfg.cloudUrl[0] && !cfg.cloudApiKey[0]);
+            assert(!save(R"({"cloudEnabled":2})") && why.length());
+        } else if(n==6) {
+            assert(save(both));
+            assert(!save(R"({"cloudUrl":""})") && cfg.cloudUrl[0]);
+            assert(save(R"({"cloudEnabled":false,"cloudUrl":""})") && !cfg.cloudUrl[0]);
+        } else if(n==7) {
+            assert(save(R"({"cloudEnabled":false})") && EEPROM.persisted[228]==0);
+            EEPROM.failCommit=true;
+            const auto old=EEPROM.persisted;
+            // Отдельно фиксируем реальный HTTP-отказ и оба несохранённых значения.
+            http.body=both;
+            settingsRequest(&http, [](){});
+            assert(http.code==503 && EEPROM.persisted==old);
+            out << cfg.cloudEnabled << "/" << int(EEPROM.bytes[228]); return;
+        } else {
+            assert(save(both));
+            cfg.processRunning=n<11;
+            cfg.calibrationActive=!cfg.processRunning;
+            const auto prior=EEPROM.bytes;
+            const int power=cfg.power;
+            const char* body[] = {R"({"cloudEnabled":0,"power":1800})",R"({"cloudUrl":"new","power":1800})",
+                                  R"({"cloudApiKey":"new","power":1800})"};
+            assert(!save(body[(n-8)%3]) && why.indexOf("ожидания")>=0);
+            assert(cfg.power==power && EEPROM.bytes==prior && cfg.cloudEnabled);
+            assert(save(both));
+        }
+        out<<1; return;
+    }
     // А33.4. Проверяем все 512 байтов при переносе и после решения оператора.
     if (scenario.rfind("cloud33.",0)==0) {
         const int n=std::stoi(scenario.substr(8));
