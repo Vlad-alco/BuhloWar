@@ -601,15 +601,32 @@ static void migrationProbe(const string& scenario) {
             assert(save(both));
             assert(!save(R"({"cloudUrl":""})") && cfg.cloudUrl[0]);
             assert(save(R"({"cloudEnabled":false,"cloudUrl":""})") && !cfg.cloudUrl[0]);
-        } else if(n==7) {
+        } else if(n==7 || n>=14) {
             assert(save(R"({"cloudEnabled":false})") && EEPROM.persisted[228]==0);
+            if(n>=14) assert(save(both));
             EEPROM.failCommit=true;
             const auto old=EEPROM.persisted;
             // Отдельно фиксируем реальный HTTP-отказ и оба несохранённых значения.
-            http.body=both;
+            // Ошибка включения, выключения, замены адреса, ключа или всей тройки.
+            const char* edits[]={R"({"cloudEnabled":false})",R"({"cloudUrl":"https://new.invalid"})",
+                R"({"cloudApiKey":"replacement"})",R"({"cloudEnabled":0,"cloudUrl":"new","cloudApiKey":"new"})"};
+            http.body=n==7?both:edits[n-14];
             settingsRequest(&http, [](){});
             assert(http.code==503 && EEPROM.persisted==old);
-            out << cfg.cloudEnabled << "/" << int(EEPROM.bytes[228]); return;
+            auto verify=[&](){
+                assert(cfg.cloudEnabled==(n!=7));
+                assert(String(cfg.cloudUrl)==(n==7?"":"https://example.invalid"));
+                assert(String(cfg.cloudApiKey)==(n==7?"":"fixture"));
+                for(int i=228;i<422;i++) assert(EEPROM.bytes[i]==old[i]);
+            };
+            verify();
+            EEPROM.failCommit=false;
+            assert(save(R"({"power":1800})") && cfg.power==1800);
+            EEPROM.bytes=EEPROM.persisted;
+            configManager.loadConfig();
+            verify();
+            assert(save(http.body.c_str()));
+            assert(cfg.cloudEnabled==(n==7 || n==15 || n==16));
         } else {
             assert(save(both));
             cfg.processRunning=n<11;

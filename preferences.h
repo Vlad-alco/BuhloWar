@@ -364,8 +364,9 @@ private:
   std::atomic<bool> initialPending{false}; // Не входит в профиль и обычные настройки.
   bool reviewMidterm();
   void migrateSettings();
-  void markSettingsSaved();
-  bool writeFullConfig(SystemConfig& snapshot, bool saveAddresses, bool saveWifi = true);
+  void markSettingsSaved(const SettingsUpdate* cloud = nullptr);
+  bool writeFullConfig(SystemConfig& snapshot, bool saveAddresses, bool saveWifi = true,
+                       const SettingsUpdate* cloud = nullptr);
   bool stopWritePending = false;  // Только основной цикл. СТОП не ждёт веб-запись.
   
 public:

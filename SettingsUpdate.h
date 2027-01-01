@@ -196,10 +196,14 @@ struct SettingsUpdate {
     if (calibCapacitySec) cfg.calibCapacitySec = limit(*calibCapacitySec, 30, 120);
     if (calibFlushSec) cfg.calibFlushSec = limit(*calibFlushSec, 5, 60);
     if (teloRefDelayMin) cfg.teloRefDelayMin = limit(*teloRefDelayMin, 0, 60);
+    applyMidterm(cfg, manager);
+  }
+
+  // А33.4. Сначала готовим только копию для записи. Рабочие поля меняем после commit.
+  void applyCloud(SystemConfig& cfg) const {
     if (cloudEnabled) cfg.cloudEnabled = *cloudEnabled;
     if (cloudUrl) cloudUrl->toCharArray(cfg.cloudUrl, sizeof(cfg.cloudUrl));
     if (cloudApiKey) cloudApiKey->toCharArray(cfg.cloudApiKey, sizeof(cfg.cloudApiKey));
-    applyMidterm(cfg, manager);
   }
 
   void applyMidterm(SystemConfig& cfg, ConfigManager& manager) const {

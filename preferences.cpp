@@ -514,9 +514,11 @@ void ConfigManager::loadConfig(bool restoreProcess) {
 }
 
 // Метка успешной записи не должна изменяться во время копирования настроек.
-void ConfigManager::markSettingsSaved() {
+void ConfigManager::markSettingsSaved(const SettingsUpdate* cloud) {
   SettingsLock ram(configMutex);
   if (!ram) return;
+  // Публикуем разрешение и реквизиты вместе под защитой текущих настроек.
+  if (cloud) cloud->applyCloud(currentConfig);
   currentConfig.localChangeTimestamp = millis();
   currentConfig.configChangedLocally = true;
 }
@@ -530,7 +532,8 @@ void ConfigManager::saveConfig() {
 }
 
 // А16. Одна запись охватывает все настройки DIST и RECT, кроме состояния процесса.
-bool ConfigManager::writeFullConfig(SystemConfig& snapshot, bool saveAddresses, bool saveWifi) {
+bool ConfigManager::writeFullConfig(SystemConfig& snapshot, bool saveAddresses, bool saveWifi,
+                                    const SettingsUpdate* cloud) {
   // Основные настройки
   writeInt(ADDR_HEATER_TYPE, snapshot.heaterType);
   writeInt(ADDR_POWER, snapshot.power);
@@ -596,6 +599,12 @@ bool ConfigManager::writeFullConfig(SystemConfig& snapshot, bool saveAddresses, 
   // ==========================================
   
   // === ОБЛАЧНЫЕ НАСТРОЙКИ ===
+  // А33.4. Сохраняем исходные байты, включая длины строк и промежуток 229.
+  byte previousCloud[ADDR_CLOUD_API_KEY + sizeof(snapshot.cloudApiKey) - ADDR_CLOUD_ENABLED];
+  if (cloud) {
+    for (size_t i=0; i<sizeof(previousCloud); ++i)
+      previousCloud[i] = EEPROM.read(ADDR_CLOUD_ENABLED + i);
+  }
   writeBool(ADDR_CLOUD_ENABLED, snapshot.cloudEnabled);
   writeString(ADDR_CLOUD_URL, snapshot.cloudUrl, sizeof(snapshot.cloudUrl));
   writeString(ADDR_CLOUD_API_KEY, snapshot.cloudApiKey, sizeof(snapshot.cloudApiKey));
@@ -629,13 +638,18 @@ bool ConfigManager::writeFullConfig(SystemConfig& snapshot, bool saveAddresses, 
     saveSensorAddress(ADDR_TANK_ADDRESS, snapshot.tankAddress);
   }
   if (!EEPROM.commit()) {
+    // Следующая запись других настроек не должна закрепить отклонённую правку.
+    if (cloud) {
+      for (size_t i=0; i<sizeof(previousCloud); ++i)
+        EEPROM.write(ADDR_CLOUD_ENABLED + i, previousCloud[i]);
+    }
     // Не оставляем неудачную правку WIFI CHK в буфере для следующей записи профиля.
     if (saveWifi) for (int i = 0; i < 4; ++i) EEPROM.write(ADDR_CHEKWIFI + i, previousWifi[i]);
     return false;
   }
   // Публикуем интервал только после успешной записи, не сбрасывая время последней проверки.
   if (saveWifi) savedWifiMinutes.store(SettingRanges::wifiCheck.bounded(snapshot.chekwifi), std::memory_order_relaxed);
-  markSettingsSaved();
+  markSettingsSaved(cloud);
   Serial.println("Full config saved to EEPROM");
   return true;
 }
@@ -746,7 +760,11 @@ bool ConfigManager::saveChanges(const SettingsUpdate& changes, String* reason) {
     changes.apply(currentConfig, *this);
     snapshot = currentConfig;
   }
-  return writeFullConfig(snapshot, false, !changes.profile && changes.chekwifi.has_value());
+  // Не держим защиту оперативной памяти во время записи. Остальные поля остаются по А16.
+  const bool cloud = changes.cloudEnabled || changes.cloudUrl || changes.cloudApiKey;
+  if (cloud) changes.applyCloud(snapshot);
+  return writeFullConfig(snapshot, false, !changes.profile && changes.chekwifi.has_value(),
+                         cloud ? &changes : nullptr);
 }
 
 // А19. Ноль в таблице означает отсутствие замера. Записываем только выбранные поля.
