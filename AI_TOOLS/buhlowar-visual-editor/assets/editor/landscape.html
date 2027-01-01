@@ -1251,7 +1251,7 @@
         /* A compact instrument window for overall process time, not the
            separate stage/alarm counter #mon-counter. Same palette as "Данные".
            Reserve eight characters for HH:MM:SS but allow longer times to grow. */
-        .hud-status-group > #center-time-val[data-studio-service-display] {
+        #studioHeaderDisplay[data-studio-header-layout="separate"] > #center-time-val {
             display: inline-flex;
             align-items: center;
             justify-content: center;
@@ -1278,7 +1278,7 @@
             .hud-logo { gap: 5px; }
             .hud-status-group { gap: 4px; }
             .hud-indicator { gap: 4px; padding: 3px 6px; }
-            .hud-status-group > .status-tag { padding: 3px 7px; }
+            #studioHeaderDisplay > .status-tag { padding: 3px 7px; }
             .hud-status-group > .logs-toggle { padding: 3px 7px; }
         }
         @media (max-width: 760px) {
@@ -1288,33 +1288,98 @@
             .hud-logo-text { font-size: 13px; letter-spacing: .10em; }
             .hud-status-group { gap: 3px; }
             .hud-indicator { font-size: 10px; gap: 3px; padding: 3px 4px; }
-            .hud-status-group > .status-tag { padding: 3px 6px; }
+            #studioHeaderDisplay > .status-tag { padding: 3px 6px; }
             .hud-status-group > .logs-toggle { padding: 3px 6px; }
         }
         /* A — green vacuum-fluorescent glass; only its own text/glass glow. */
-        #studioServiceDisplay[data-studio-service-display="vfd"],
-        #center-time-val[data-studio-service-display="vfd"] {
+        [data-studio-service-display="vfd"]:not([data-studio-header-layout="separate"]),
+        #studioHeaderDisplay[data-studio-service-display="vfd"][data-studio-header-layout="separate"] > #center-time-val {
             color: #a3fbdc;
             background: repeating-linear-gradient(0deg,#03131014 0 1px,transparent 1px 4px),
                         linear-gradient(165deg,#163b36 0%,#0b2625 52%,#061414 100%);
             text-shadow: 0 0 3px #68e6bd77, 1px 2px 1px #020e0c;
         }
         /* B — old amber dot-matrix terminal with a restrained cell texture. */
-        #studioServiceDisplay[data-studio-service-display="amber"],
-        #center-time-val[data-studio-service-display="amber"] {
+        [data-studio-service-display="amber"]:not([data-studio-header-layout="separate"]),
+        #studioHeaderDisplay[data-studio-service-display="amber"][data-studio-header-layout="separate"] > #center-time-val {
             color: #ffc267;
             background: radial-gradient(circle,#fab94c20 .65px,transparent .85px) 0 0 / 4px 4px,
                         linear-gradient(165deg,#302219 0%,#20150f 56%,#160f0c 100%);
             text-shadow: 0 0 3px #ffa73966, 1px 2px 1px #120b06;
         }
         /* C — olive reflective monochrome LCD and dark characters. */
-        #studioServiceDisplay[data-studio-service-display="lcd"],
-        #center-time-val[data-studio-service-display="lcd"] {
+        [data-studio-service-display="lcd"]:not([data-studio-header-layout="separate"]),
+        #studioHeaderDisplay[data-studio-service-display="lcd"][data-studio-header-layout="separate"] > #center-time-val {
             color: #213829;
             background: repeating-linear-gradient(0deg,#273d2711 0 1px,transparent 1px 4px),
                         repeating-linear-gradient(90deg,#273d2711 0 1px,transparent 1px 4px),
                         linear-gradient(168deg,#acbb88,#9caa78 46%,#758658);
             text-shadow: 0 1px 0 #e7efb833;
+        }
+
+        /* Studio v17 — shared instrument family. Preserve logical node IDs. */
+        #studioHeaderDisplay[data-studio-header-layout="separate"] { display: contents; }
+        #studioHeaderDisplay[data-studio-header-layout="combined"] {
+            display: inline-flex; align-items: center; flex: 0 0 auto;
+            gap: clamp(5px, .8vw, 13px); padding: 4px 9px;
+            box-sizing: border-box; border: 2px solid #26333b; border-radius: 6px;
+            box-shadow: 0 1px 1px #52616b, 2px 3px 4px #03070b99, inset 0 1px 3px #000b, inset 0 -1px 1px #ffffff18;
+            font: 700 clamp(11px, 1.15vw, 15px)/1.15 ui-monospace, "JetBrains Mono", Consolas, "DejaVu Sans Mono", monospace;
+            white-space: nowrap; font-variant-numeric: tabular-nums;
+        }
+        #studioHeaderDisplay[data-studio-header-layout="combined"] > :is(.hud-proc-time,.status-tag,.hud-indicator) {
+            font: inherit; color: inherit; text-shadow: inherit;
+            background: none; border: none; padding: 0; border-radius: 0;
+            backdrop-filter: none; letter-spacing: 0; transition: none;
+        }
+        #studioHeaderDisplay[data-studio-header-layout="combined"] > .hud-proc-time {
+            min-width: 8ch; text-align: center;
+        }
+        #studioHeaderDisplay[data-studio-header-layout="combined"] > .status-tag {
+            border-inline: 1px solid currentColor; padding-inline: 7px;
+        }
+        #studioHeaderDisplay[data-studio-header-layout="combined"] > .status-tag.warn { color: #ffb24d; }
+        #studioHeaderDisplay[data-studio-header-layout="combined"] > .status-tag.alarm { color: #ff6a70; }
+        #studioHeaderDisplay[data-studio-header-layout="combined"][data-studio-service-display="lcd"] > .status-tag:is(.warn,.alarm) { color: #612319; }
+        #studioHeaderDisplay[data-studio-header-layout="combined"] .status-counter { color: inherit; }
+        #studioHeaderDisplay[data-studio-header-layout="combined"] > .hud-indicator:not(.active) { opacity: .46; text-shadow: none; }
+        #studioHeaderDisplay[data-studio-header-layout="combined"] .ind-dot { display: none; }
+        .studio-info-display {
+            box-sizing: border-box; margin-bottom: 12px; padding: 8px 14px;
+            border: 5px solid #26333b; border-radius: 9px;
+            box-shadow: 0 1px 1px #52616b, 3px 5px 8px #03070b99, inset 0 2px 6px #000b, inset 0 -1px 2px #ffffff18;
+            font-family: ui-monospace, "JetBrains Mono", Consolas, "DejaVu Sans Mono", monospace;
+            font-size: clamp(12px, 1.3vw, 17px); line-height: 1.3;
+            font-weight: 650; font-variant-numeric: tabular-nums;
+        }
+        .studio-info-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 0 20px; }
+        .studio-info-grid > div + div { border-left: 1px solid currentColor; padding-left: 20px; }
+        .studio-info-display .calc-row-data, .studio-sensor-row {
+            min-height: 29px; box-sizing: border-box; font: inherit;
+            display: flex; align-items: center; gap: 8px; padding: 3px 0;
+        }
+        .studio-info-display .calc-row-data > :is(.label,.value) {
+            color: inherit; font: inherit; letter-spacing: 0;
+        }
+        .studio-info-display .label { opacity: .82; }
+        .studio-info-display .value { text-align: right; white-space: nowrap; }
+        .studio-info-pair { display: flex; gap: 14px; align-items: center; }
+        .studio-info-pair > .calc-row-data { flex: 1; gap: 6px; font-size: .83em; }
+        .studio-sensor-row { display: grid; grid-template-columns: 1fr 1fr 1fr; }
+        .studio-sensor-row > :nth-child(2) { text-align: center; }
+        .studio-sensor-row > :last-child { text-align: right; }
+        .studio-sensor-row + .studio-sensor-row { border-top: 1px solid #80808033; }
+        .studio-bind-title { margin: 15px 0 8px; }
+        @media (max-width: 880px) {
+            #studioHeaderDisplay[data-studio-header-layout="combined"] { gap: 5px; padding-inline: 5px; font-size: 11px; }
+            #studioHeaderDisplay[data-studio-header-layout="combined"] > .status-tag { padding-inline: 4px; }
+            .studio-info-grid { gap: 0 12px; }
+            .studio-info-grid > div + div { padding-left: 12px; }
+            .studio-info-pair { gap: 6px; }
+        }
+        @media (max-width: 760px) {
+            #studioHeaderDisplay[data-studio-header-layout="combined"] { gap: 4px; font-size: 10px; }
+            #studioHeaderDisplay[data-studio-header-layout="combined"] > .status-tag { padding-inline: 3px; }
         }
 </style>
 </head>
@@ -1364,11 +1429,13 @@
             <div class="hud-status-group">
                 <!-- Сессия 37: общее время процесса и статус (НОРМА/ВНИМАНИЕ/АВАРИЯ)
                      перенесены из полосы этапов в шапку, перед индикатором НАГРЕВ -->
-                <span class="hud-proc-time" id="center-time-val" data-studio-service-display="vfd" title="Общее время процесса">00:00</span>
+                <div id="studioHeaderDisplay" data-studio-service-display="vfd" data-studio-header-layout="combined" aria-label="Общее время и состояние системы">
+                <span class="hud-proc-time" id="center-time-val" title="Общее время процесса">00:00</span>
                 <div class="status-tag normal" id="mon-sys-status">НОРМА<span class="status-counter" id="mon-counter">00:00</span></div>
                 <div class="hud-indicator" id="ind-heater"><div class="ind-dot" id="dot-heater"></div><span>НАГРЕВ</span></div>
                 <div class="hud-indicator" id="ind-mixer"><div class="ind-dot" id="dot-mixer"></div><span>МЕШАЛКА</span></div>
                 <div class="hud-indicator" id="ind-water"><div class="ind-dot" id="dot-water"></div><span>ВОДА</span></div>
+                </div>
                 <button id="logs-toggle-btn" class="logs-toggle">ЛОГИ</button>
             </div>
         </header>
@@ -2349,13 +2416,13 @@
             <div class="page-secondary" id="page-distillation">
                 <div class="page-inner">
                     <div class="page-title">Дистилляция</div>
-                    <div class="hud-panel" style="padding:14px;margin-bottom:10px;">
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                    <div id="studioDistDisplay" class="studio-info-display" data-studio-service-display="vfd">
+                        <div class="studio-info-grid">
                             <div>
-                                <div class="calc-row-data"><span class="label">ТСА</span><span class="value" style="color:var(--neon-amber);" id="dist-tsa">--</span></div>
-                                <div class="calc-row-data"><span class="label">ВОДА</span><span class="value" style="color:var(--neon-blue);" id="dist-aqua">--</span></div>
-                                <div class="calc-row-data"><span class="label">ЦАРГ</span><span class="value" style="color:var(--neon-green);" id="dist-tsar">--</span></div>
-                                <div class="calc-row-data"><span class="label">БАК</span><span class="value" style="color:var(--neon-purple);" id="dist-tank">--</span></div>
+                                <div class="calc-row-data"><span class="label">ТСА</span><span class="value" id="dist-tsa">--</span></div>
+                                <div class="calc-row-data"><span class="label">ВОДА</span><span class="value" id="dist-aqua">--</span></div>
+                                <div class="calc-row-data"><span class="label">ЦАРГ</span><span class="value" id="dist-tsar">--</span></div>
+                                <div class="calc-row-data"><span class="label">БАК</span><span class="value" id="dist-tank">--</span></div>
                             </div>
                             <div>
                                 <div class="calc-row-data"><span class="label">ЭТАП</span><span class="value amber" id="dist-stage">--</span></div>
@@ -2393,26 +2460,25 @@
             <div class="page-secondary" id="page-rectification">
                 <div class="page-inner">
                     <div class="page-title">Ректификация</div>
-                    <div class="hud-panel" style="padding:14px;margin-bottom:10px;">
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                    <div id="studioRectDisplay" class="studio-info-display" data-studio-service-display="vfd">
+                        <div class="studio-info-grid">
                             <div>
-                                <div class="calc-row-data"><span class="label">ТСА</span><span class="value" style="color:var(--neon-amber);" id="rect-tsa">--</span></div>
-                                <div class="calc-row-data"><span class="label">ВОДА</span><span class="value" style="color:var(--neon-blue);" id="rect-aqua">--</span></div>
-                                <div class="calc-row-data"><span class="label">ЦАРГ</span><span class="value" style="color:var(--neon-green);" id="rect-tsar">--</span></div>
-                                <div class="calc-row-data"><span class="label">БАК</span><span class="value" style="color:var(--neon-purple);" id="rect-tank">--</span></div>
+                                <div class="calc-row-data"><span class="label">ТСА</span><span class="value" id="rect-tsa">--</span></div>
+                                <div class="calc-row-data"><span class="label">ВОДА</span><span class="value" id="rect-aqua">--</span></div>
+                                <div class="calc-row-data"><span class="label">ЦАРГ</span><span class="value" id="rect-tsar">--</span></div>
+                                <div class="calc-row-data"><span class="label">БАК</span><span class="value" id="rect-tank">--</span></div>
                             </div>
                             <div>
                                 <div class="calc-row-data"><span class="label">ЭТАП</span><span class="value amber" id="rect-stage">--</span></div>
                                 <div id="rect-golovy-info" style="display:none;">
                                     <div class="calc-row-data"><span class="label">МЕТОД</span><span class="value purple" id="rect-method">--</span></div>
-                                    <div class="calc-row-data"><span class="label">СТАДИЯ</span><span class="value" id="rect-substage" style="color:#8a95a8;">--</span></div>
-                                    <div class="calc-row-data"><span class="label">ОСТАТОК</span><span class="value green" id="rect-remain">--</span></div>
-                                    <div class="calc-row-data"><span class="label">ОБЪЁМ</span><span class="value blue" id="rect-vol">--</span></div>
+                                    <div class="calc-row-data"><span class="label">СТАДИЯ</span><span class="value" id="rect-substage">--</span></div>
+                                    <div class="studio-info-pair"><div class="calc-row-data"><span class="label">ОСТАТОК</span><span class="value green" id="rect-remain">--</span></div><div class="calc-row-data"><span class="label">ОБЪЁМ</span><span class="value blue" id="rect-vol">--</span></div></div>
                                 </div>
                                 <div id="rect-telo-info" style="display:none;">
                                     <div class="calc-row-data"><span class="label">МЕТОД</span><span class="value purple" id="body-method">--</span></div>
                                     <div class="calc-row-data"><span class="label">СКОРОСТЬ</span><span class="value green" id="body-speed">--</span></div>
-                                    <div class="calc-row-data"><span class="label">ЦИКЛ</span><span class="value" id="body-cycle" style="color:#8a95a8;">--</span></div>
+                                    <div class="calc-row-data"><span class="label">ЦИКЛ</span><span class="value" id="body-cycle">--</span></div>
                                 </div>
                             </div>
                         </div>
@@ -2511,26 +2577,25 @@
                 <div class="page-inner">
                     <div class="page-title">Датчики</div>
                     <p id="sensor-search-note" style="font-size:11px;color:#4a5568;margin-bottom:12px;">Ожидание состояния контроллера…</p>
-                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;">
+                    <div id="studioSensorDisplay" class="studio-info-display" data-studio-service-display="vfd" aria-label="Температуры и статусы датчиков">
+                            <div class="studio-sensor-row"><span>TSA</span><span id="sensor-tsa-temp">--°C</span><span id="sensor-tsa-status">--</span></div>
+                            <div class="studio-sensor-row"><span>AQUA</span><span id="sensor-aqua-temp">--°C</span><span id="sensor-aqua-status">--</span></div>
+                            <div class="studio-sensor-row"><span>TSAR</span><span id="sensor-tsar-temp">--°C</span><span id="sensor-tsar-status">--</span></div>
+                            <div class="studio-sensor-row"><span>TANK</span><span id="sensor-tank-temp">--°C</span><span id="sensor-tank-status">--</span></div>
+                    </div>
+                    <div class="calc-title studio-bind-title">ПРИВЯЗКА</div>
+                    <div id="studioSensorBinding" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;">
                         <button disabled data-sensor-search class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;">
                             <div style="font-weight:700;color:var(--neon-amber);font-size:13px;">TSA</div>
-                            <div style="color:var(--neon-amber);font-size:16px;font-weight:700;margin:6px 0;" id="sensor-tsa-temp">--°C</div>
-                            <div style="font-size:10px;color:#4a5568;" id="sensor-tsa-status">--</div>
                         </button>
                         <button disabled data-sensor-search class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;">
                             <div style="font-weight:700;color:var(--neon-blue);font-size:13px;">AQUA</div>
-                            <div style="color:var(--neon-blue);font-size:16px;font-weight:700;margin:6px 0;" id="sensor-aqua-temp">--°C</div>
-                            <div style="font-size:10px;color:#4a5568;" id="sensor-aqua-status">--</div>
                         </button>
                         <button disabled data-sensor-search class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;">
                             <div style="font-weight:700;color:var(--neon-green);font-size:13px;">TSAR</div>
-                            <div style="color:var(--neon-green);font-size:16px;font-weight:700;margin:6px 0;" id="sensor-tsar-temp">--°C</div>
-                            <div style="font-size:10px;color:#4a5568;" id="sensor-tsar-status">--</div>
                         </button>
                         <button disabled data-sensor-search class="hud-panel" style="padding:14px;cursor:pointer;text-align:center;transition:all 0.2s;">
                             <div style="font-weight:700;color:var(--neon-purple);font-size:13px;">TANK</div>
-                            <div style="color:var(--neon-purple);font-size:16px;font-weight:700;margin:6px 0;" id="sensor-tank-temp">--°C</div>
-                            <div style="font-size:10px;color:#4a5568;" id="sensor-tank-status">--</div>
                         </button>
                     </div>
                 </div>

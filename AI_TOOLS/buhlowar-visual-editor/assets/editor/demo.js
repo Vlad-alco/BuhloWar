@@ -21,6 +21,7 @@ const BW_DEMO = (() => {
  };
  // A separate fictional no-pressure snapshot, matching the latest UI's empty BME display.
  stages.rectNoAtmos={...stages.rectBody,name:'RECT · Тело (нет данных BME)',bme:false};
+ stages.indicatorDemo={...stages.idle,name:'Демо · проверка индикации',heat:true,water:true,mixer:true,systemStatus:'ВНИМАНИЕ',sensorStatus:['OK','НЕТ СВЯЗИ','OK','НЕ ОПРЕДЕЛЁН']};
  const sequence={RECT:[['RAZGON','РАЗГОН'],['WAITING','ОЖИДАНИЕ'],['NASEBYA','НА СЕБЯ'],['GOLOVY','ГОЛОВЫ'],['TELO','ТЕЛО'],['FINISHING','ФИНИШ']],DIST:[['RAZGON','РАЗГОН'],['OTBOR','ОТБОР'],['REPLACEMENT','СМЕНА'],['BAKSTOP','БАКСТОП'],['FINISHING','ФИНИШ']]};
  const headIds=['mon-head-done','mon-head-total','mon-head-speed-calc','mon-head-speed-real','mon-head-remain','mon-head-method','mon-head-substage','mon-head-vol','mon-head-vol-target'];
  const bodyIds=['mon-body-done','mon-body-total','mon-body-speed-calc','mon-body-speed-real','mon-body-remain','mon-body-method','mon-body-cycle'];
@@ -38,11 +39,13 @@ const BW_DEMO = (() => {
   set('mon-proc-badge',d.mode|| (d.code==='ENDED'?'ЗАВЕРШЕНО':'ОЖИДАНИЕ'));set('mon-method',d.method||'');
   const pb=by('mon-proc-badge');if(pb&&page==='landscape'){pb.classList.remove('idle','dist','rect');pb.classList.add(d.mode?d.mode.toLowerCase():'idle');}
   const meth=by('mon-method');if(meth){meth.classList.toggle('hidden',!d.method);meth.style.display=d.method?'':'none';}
-  set('mon-sys-status','НОРМА');set('wdt-state','WDT 30 с');
+  set('mon-sys-status',page==='landscape'?(d.systemStatus||'НОРМА'):'НОРМА');set('wdt-state','WDT 30 с');
+  const sys=by('mon-sys-status');if(sys&&page==='landscape'){sys.classList.toggle('normal',!d.systemStatus);sys.classList.toggle('warn',d.systemStatus==='ВНИМАНИЕ');}
   ['tsa','tsar','tank','aqua'].forEach((k,i)=>{
    const v=nums[i];
    set('val-'+k+'-m',v);set('val-'+k+'-hud',v);
-   set('dist-'+k,v+'°');set('rect-'+k,v+'°');set('sensor-'+k+'-temp',v+'°C');set('sensor-'+k+'-status','OK');
+   set('dist-'+k,v+'°');set('rect-'+k,v+'°');set('sensor-'+k+'-temp',v+'°C');set('sensor-'+k+'-status',page==='landscape'?(d.sensorStatus?.[i]||'OK'):'OK');
+   if(page==='landscape'&&d.sensorStatus?.[i]&&d.sensorStatus[i]!=='OK')set('sensor-'+k+'-temp','--°C');
    set('svg-rect-'+k,v+'°');set('svg-dist-'+k,v+'°');
   });
   const bme=d.bme!==false, press=bme?'758':'--', correction=bme?'+0.02':'--';
@@ -54,6 +57,11 @@ const BW_DEMO = (() => {
   set('water-state-hud',d.water?'ОТКРЫТ':'ЗАКРЫТ');set('water-toggle-btn',d.water?'ЗАКРЫТЬ':'ОТКРЫТЬ');
   set('tsar-bar-cur',tsar);set('mon-ref-tsar',d.ref||'--');set('mon-ref-press',d.ref?'758':'--');const pct=page==='portrait'?'':'%';set('mon-abv-tank',(d.mode?'24':'--')+pct);set('mon-abv-out',(d.code==='TELO'?'94':d.code==='OTBOR'?'56':'--')+pct);
   set('dist-stage',d.mode==='DIST'||d.diagram==='DIST'?d.stage:'--');set('rect-stage',d.mode==='RECT'||d.diagram==='RECT'?d.stage:'--');set('rect-substage',d.head?.[6]||'--');
+  if(page==='landscape'){
+   set('dist-str-bak',d.mode==='DIST'?'24':'--');set('dist-str-out',d.code==='OTBOR'?'56':'--');
+   display('rect-golovy-info',d.code==='GOLOVY');display('rect-telo-info',d.code==='TELO');
+   set('rect-method',d.head?.[5]||'--');set('rect-remain',d.head?.[4]||'--');set('rect-vol',d.head?d.head[0]+'/'+d.head[1]+' мл':'--');
+  }
   set('body-method',d.method||'--');set('body-speed',d.body?.[3]||'--');set('body-cycle',d.body?.[6]||'--');
   headIds.forEach((id,i)=>set(id,d.head?.[i]??(i===4?'--:--':'--')));bodyIds.forEach((id,i)=>set(id,d.body?.[i]??(i===4?'--:--':'--')));
   for(const id of ['main-action-btn','main-process-btn-rect','main-process-btn-dist']){
@@ -61,7 +69,7 @@ const BW_DEMO = (() => {
    if(page==='landscape'){el.classList.toggle('stop',on);el.classList.toggle('start',!on);}
    else{el.classList.toggle('bg-red-600',on);el.classList.toggle('bg-green-600',!on);}
   }
-  for(const [id,on] of [['ind-heater',d.heat],['ind-water',d.water],['ind-mixer',false]]){const el=by(id);if(el){el.classList.toggle('active',on);el.classList.toggle('on',on);const dot=el.querySelector('.ind-dot');if(dot){dot.style.background=on?'#7ff0cf':'#495260';dot.style.boxShadow=on?'0 0 6px #7ff0cf':'none';}}}
+  for(const [id,on] of [['ind-heater',d.heat],['ind-water',d.water],['ind-mixer',page==='landscape'&&!!d.mixer]]){const el=by(id);if(el){el.classList.toggle('active',on);el.classList.toggle('on',on);const dot=el.querySelector('.ind-dot');if(dot){dot.style.background=on?'#7ff0cf':'#495260';dot.style.boxShadow=on?'0 0 6px #7ff0cf':'none';}}}
   for(const [id,on] of [['icon-heater-hdr',d.heat],['icon-water-hdr',d.water],['icon-mixer-hdr',false]]){const el=by(id);if(el)el.style.color=on?'#7ff0cf':'#84919f';}
   all('.heat-on',el=>el.style.display=d.heat?'':'none');all('.heat-off',el=>el.style.display=d.heat?'none':'');all('.vapor-layer',el=>el.style.opacity=d.heat?'1':'.25');all('.pipe-vapor-layer',el=>el.style.opacity=d.heat?'1':'.2');all('.coilflow',el=>{el.style.animationPlayState=d.water?'running':'paused';el.style.opacity=d.water?'1':'.25';});
   all('.baro-mercury',el=>{el.hidden=!bme;el.style.height=bme?'54%':'0%';});
