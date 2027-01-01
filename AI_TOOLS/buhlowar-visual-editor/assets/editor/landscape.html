@@ -1381,6 +1381,65 @@
             #studioHeaderDisplay[data-studio-header-layout="combined"] { gap: 4px; font-size: 10px; }
             #studioHeaderDisplay[data-studio-header-layout="combined"] > .status-tag { padding-inline: 3px; }
         }
+
+        /* Studio v18: one glass, not a row of individual badges.
+           Original stageTimeline, mon-proc-badge, mon-method and tl-cells retained. */
+        #stageTimeline[data-studio-service-display] {
+            box-sizing: border-box; display: flex; flex: 0 0 auto; align-self: stretch;
+            align-items: stretch; gap: 4px; padding: 3px 4px; margin: 4px 2px 2px;
+            min-width: 0; min-height: 46px; border: 3px solid #26333b; border-radius: 7px;
+            box-shadow: 0 1px 1px #52616b, 2px 3px 4px #03070b99,
+                        inset 0 1px 3px #000b, inset 0 -1px 1px #ffffff18;
+            font-family: ui-monospace, "JetBrains Mono", Consolas, "DejaVu Sans Mono", monospace;
+            font-variant-numeric: tabular-nums; container-type: inline-size;
+        }
+        #stageTimeline > .tl-left {
+            flex: 0 0 auto; align-self: stretch; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; gap: 1px; min-width: 0;
+            overflow: visible; border-right: 1px solid currentColor; padding-inline: 5px;
+        }
+        #stageTimeline[data-studio-timeline-mode="idle"] > .tl-left { display: none; }
+        #stageTimeline #mon-proc-badge {
+            margin: 0; padding: 0; border: 0; border-radius: 0;
+            color: inherit; background: none; text-shadow: inherit;
+            font: 700 13px/1.15 ui-monospace, "JetBrains Mono", Consolas, "DejaVu Sans Mono", monospace;
+            letter-spacing: 0; white-space: nowrap;
+        }
+        #stageTimeline #mon-method {
+            color: inherit; text-shadow: inherit; font: 650 10px/1.15 ui-monospace, "JetBrains Mono", Consolas, "DejaVu Sans Mono", monospace;
+            opacity: .82; letter-spacing: 0; white-space: nowrap;
+        }
+        #stageTimeline .tl-cells { flex: 1 1 0; min-width: 0; display: flex; align-items: stretch; gap: 0; }
+        #stageTimeline .tl-cell {
+            flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: center;
+            text-align: center; align-items: center; gap: 2px; padding: 1px 1px 0;
+            border: none; border-radius: 0; background: none;
+        }
+        #stageTimeline .tl-cell + .tl-cell { border-left: 1px solid #80808022; }
+        #stageTimeline .tl-nm {
+            color: inherit; text-shadow: inherit; font-size: clamp(7px, 1.8cqw, 12.6px);
+            line-height: 1.15; font-weight: 700; letter-spacing: 0;
+            opacity: .46; white-space: nowrap; overflow: visible; text-overflow: clip;
+        }
+        #stageTimeline .tl-tm {
+            color: inherit; text-shadow: inherit; font-size: clamp(9px, 2.4cqw, 16px);
+            line-height: 1.15; font-weight: 700; white-space: nowrap; opacity: .36;
+        }
+        #stageTimeline .tl-cell.done .tl-tm { opacity: .77; }
+        #stageTimeline .tl-cell.active :is(.tl-nm,.tl-tm) { opacity: 1; }
+        #stageTimeline .tl-idle {
+            flex: 1 1 auto; align-self: center; text-align: center; color: inherit;
+            text-shadow: inherit; font-size: clamp(12px, 3cqw, 18px); font-weight: 700;
+            letter-spacing: 0; line-height: 1.15;
+        }
+        @container (max-width: 490px) {
+            #stageTimeline > .tl-left { padding-inline: 3px; }
+            #stageTimeline #mon-proc-badge { font-size: clamp(10px,2.4cqw,13px); }
+            #stageTimeline #mon-method { font-size: clamp(6.5px,1.8cqw,9.5px); }
+            #stageTimeline .tl-cell { padding-inline: 0; }
+            #stageTimeline .tl-nm { font-size: clamp(6.5px,1.8cqw,9.5px); }
+            #stageTimeline .tl-tm { font-size: clamp(8px,2.4cqw,12px); }
+        }
 </style>
 </head>
 <body>
@@ -2244,7 +2303,7 @@
                           </g>
                         </svg>
                     </div>
-                    <div class="stage-timeline" id="stageTimeline">
+                    <div class="stage-timeline" id="stageTimeline" data-studio-service-display="vfd" data-studio-timeline-mode="idle" aria-label="Дисплей этапов процесса">
                         <div class="tl-left">
                             <span class="gauge-process idle" id="mon-proc-badge">ОЖИДАНИЕ</span>
                             <span class="tl-method" id="mon-method"></span>

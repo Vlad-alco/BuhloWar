@@ -22,7 +22,40 @@ const BW_DEMO = (() => {
  // A separate fictional no-pressure snapshot, matching the latest UI's empty BME display.
  stages.rectNoAtmos={...stages.rectBody,name:'RECT · Тело (нет данных BME)',bme:false};
  stages.indicatorDemo={...stages.idle,name:'Демо · проверка индикации',heat:true,water:true,mixer:true,systemStatus:'ВНИМАНИЕ',sensorStatus:['OK','НЕТ СВЯЗИ','OK','НЕ ОПРЕДЕЛЁН']};
- const sequence={RECT:[['RAZGON','РАЗГОН'],['WAITING','ОЖИДАНИЕ'],['NASEBYA','НА СЕБЯ'],['GOLOVY','ГОЛОВЫ'],['TELO','ТЕЛО'],['FINISHING','ФИНИШ']],DIST:[['RAZGON','РАЗГОН'],['OTBOR','ОТБОР'],['REPLACEMENT','СМЕНА'],['BAKSTOP','БАКСТОП'],['FINISHING','ФИНИШ']]};
+ // The following fixed examples are independent visual states, not a process
+ // simulator or a start/finish prescription. No real timer is calculated.
+ stages.distWaterTest={...stages.idle,name:'DIST · Тест воды',mode:'DIST',stage:'ТЕСТ ВОДЫ',code:'WATER_TEST',water:true};
+ stages.rectWaterTest={...stages.idle,name:'RECT · Тест воды',mode:'RECT',stage:'ТЕСТ ВОДЫ',code:'WATER_TEST',water:true};
+ stages.rectValveCal={...stages.idle,name:'RECT · Калибровка',mode:'RECT',stage:'КАЛИБРОВКА',code:'VALVE_CAL'};
+ stages.rectSettings={...stages.idle,name:'RECT · Настройка',mode:'RECT',stage:'НАСТРОЙКА',code:'SET_PW_AS'};
+ stages.rectHeadsOk={...stages.rectHeads,name:'RECT · Подтверждение голов',stage:'ГОЛОВЫ ОК',code:'GOLOVY_OK'};
+ stages.rectNoStageTime={...stages.rectBody,name:'RECT · Нет времени этапа (демо)',counter:'--:--',timelineElapsed:{}};
+ const sequence={RECT:[['RAZGON','РАЗГОН'],['WAITING','ОЖИДАНИЕ'],['NASEBYA','НА СЕБЯ'],['GOLOVY','ГОЛОВЫ'],['TELO','ТЕЛО'],['FINISHING_WORK','ФИНИШ']],DIST:[['RAZGON','РАЗГОН'],['OTBOR','ОТБОР'],['REPLACEMENT','СМЕНА'],['BAKSTOP','БАКСТОП'],['FINISHING_WORK','ФИНИШ']]};
+ const timelineAliases={GOLOVY_OK:'GOLOVY',FINISHING:'FINISHING_WORK'};
+ const timelineService={IDLE:'ОЖИДАНИЕ',WATER_TEST:'ТЕСТ ВОДЫ',VALVE_CAL:'КАЛИБРОВКА',SET_PW_AS:'НАСТРОЙКА',ENDED:'ЗАВЕРШЕНО'};
+ // Fixed, illustrative recorded durations from the approved design board.
+ // Real durations are supplied by the existing UI; examples never accrue time.
+ const timelineRecorded={RECT:{RAZGON:'17:42',WAITING:'18:38',NASEBYA:'17:48',GOLOVY:'49:10',TELO:'52:19'},DIST:{RAZGON:'13:52',OTBOR:'36:28',REPLACEMENT:'01:12',BAKSTOP:'00:03'}};
+ function drawTimeline(doc,d){
+  const cells=doc.getElementById('tl-cells'),display=doc.getElementById('stageTimeline');
+  if(!cells||!display)return;
+  display.dataset.studioTimelineMode=d.mode?'running':'idle';
+  const method=doc.getElementById('mon-method');
+  if(method)method.style.display=d.mode==='RECT'&&['NASEBYA','GOLOVY','TELO'].includes(d.code)&&d.method?'':'none';
+  const seq=sequence[d.mode],code=timelineAliases[d.code]||d.code;
+  const active=seq?.findIndex(x=>x[0]===code)??-1;
+  cells.replaceChildren();
+  if(!seq||active<0){const el=doc.createElement('span');el.className='tl-idle';el.textContent=timelineService[d.code||'IDLE']||d.stage||'ОЖИДАНИЕ';cells.append(el);return;}
+  const recorded=d.timelineElapsed??timelineRecorded[d.mode]??{};
+  seq.forEach(([stage,label],i)=>{
+   const el=doc.createElement('div');el.className='tl-cell'+(i<active?' done':i===active?' active':'');
+   if(i===active)el.setAttribute('aria-current','step');
+   const nm=doc.createElement('span');nm.className='tl-nm';nm.textContent=label;
+   const tm=doc.createElement('span');tm.className='tl-tm';
+   tm.textContent=i<active?(recorded[stage]??'✓'):i===active?(d.counter??'--:--'):'—';
+   el.append(nm,tm);cells.append(el);
+  });
+ }
  const headIds=['mon-head-done','mon-head-total','mon-head-speed-calc','mon-head-speed-real','mon-head-remain','mon-head-method','mon-head-substage','mon-head-vol','mon-head-vol-target'];
  const bodyIds=['mon-body-done','mon-body-total','mon-body-speed-calc','mon-body-speed-real','mon-body-remain','mon-body-method','mon-body-cycle'];
  function get(key){return stages[key]||stages.idle;}
@@ -77,7 +110,7 @@ const BW_DEMO = (() => {
    const diagram=d.diagram||d.mode||'RECT';display('apparatusRect',diagram==='RECT');display('apparatusDist',diagram==='DIST');
    const configs=diagram==='RECT'?{tsa:['L',6],tsar:['L',43],aqua:['R',6],cube:['R',76]}:{tsa:['L',35],tsar:['R',8],aqua:['L',16],cube:['L',71]};
    for(const [k,[side,top]] of Object.entries(configs)){const el=by('badge-'+k),target=by('badgeGutter'+side);if(!el||!target)continue;if(el.parentElement!==target)target.append(el);el.style.top=top+'%';const val=el.querySelector('.vl');if(val)val.textContent=(k==='cube'?tank:k==='tsa'?tsa:k==='tsar'?tsar:aqua)+'°C';const lim=el.querySelector('.lm');if(lim&&(k==='cube'||k==='tsa'))lim.textContent=k==='cube'?'Стоп 98°C':'Лимит 45°C';}
-   const cells=by('tl-cells');if(cells){cells.replaceChildren();const seq=sequence[d.mode];const active=seq?.findIndex(x=>x[0]===d.code)??-1;if(!seq||active<0){const el=doc.createElement('span');el.className='tl-idle';el.textContent=d.stage;cells.append(el);}else{seq.forEach(([code,label],i)=>{const el=doc.createElement('div');el.className='tl-cell'+(i<active?' done':i===active?' active':'');const nm=doc.createElement('span');nm.className='tl-nm';nm.textContent=label;const tm=doc.createElement('span');tm.className='tl-tm';tm.textContent=i<active?'✓':i===active?d.counter:'—';el.append(nm,tm);cells.append(el);});}}
+   drawTimeline(doc,d);
    drawTsar(doc,d);
   }
   return d;
