@@ -1729,6 +1729,47 @@ int main(int argc, char** argv) {
         }
         out<<1; return 0;
     }
+    // В1. В обоих направлениях проверяем кнопки, смешанный запрос и прежнее значение.
+    if (test.rfind("typeLock.",0)==0) {
+        const int n=std::stoi(test.substr(9));
+        const bool nc=n%2, dist=n/2<3;
+        const Stage stages[]={Stage::WATER_TEST,Stage::OTBOR,Stage::FINISHING_WORK,
+            Stage::WATER_TEST,Stage::VALVE_CAL,Stage::SET_PW_AS,Stage::GOLOVY,
+            Stage::GOLOVY_OK,Stage::TELO,Stage::NASEBYA,Stage::TELO,Stage::FINISHING_WORK};
+        cfg.bodyValveNC=nc;
+        cfg.headsTypeKSS=cfg.useHeadValve=true;
+        assert(cmd(dist?Cmd::START_DIST:Cmd::START_RECT)==EngineResponse::SHOW_WATER_TEST);
+        const auto stage=stages[n/2];
+        if (stage==Stage::FINISHING_WORK) cmd(Cmd::STOP_PROCESS);
+        else engine.changeStage(stage);
+        engine.processPaused=n/2==10;
+        const auto old=EEPROM.persisted;
+        const auto writes=pinWrites;
+        const bool outputType=outputs.bodyIsNC();
+        const String patch=nc?R"({"bodyValveNC":false,"power":3200})":R"({"bodyValveNC":true,"power":3200})";
+        http.body=patch;
+        settingsRequest(&http,[](){});
+        assert(http.code==409 && cfg.bodyValveNC==nc && cfg.power==1000 && EEPROM.persisted==old);
+        RectSetupMenu rect(&lcd,&configManager);
+        editItem(rect,7,1,false);
+        assert(cfg.bodyValveNC==nc && outputs.bodyIsNC()==outputType && writes==pinWrites);
+        assert(logger.count("VALVEBODY")>=2 && engine.currentStage==stage);
+        http.body=nc?R"({"bodyValveNC":true,"power":3100})":R"({"bodyValveNC":false,"power":3100})";
+        settingsRequest(&http,[](){});
+        assert(http.code==200 && cfg.power==3100 && cfg.bodyValveNC==nc);
+        if(stage==Stage::FINISHING_WORK) {
+            clockms=engine.stageStartTime+300000;
+            engine.handleFinishingWork();
+            assert(!cfg.processRunning);
+            http.body=patch;
+            settingsRequest(&http,[](){});
+            assert(http.code==200 && cfg.bodyValveNC!=nc && cfg.power==3200);
+            RectSetupMenu idle(&lcd,&configManager);
+            editItem(idle,7,1,false);
+            assert(cfg.bodyValveNC==nc);
+        }
+        out<<1;return 0;
+    }
     if (test=="kssLock") {
         cfg.headsTypeKSS = true;
         cfg.useHeadValve = cfg.bodyValveNC = false;
@@ -1740,7 +1781,7 @@ int main(int argc, char** argv) {
         assert(http.code==409 && cfg.bodyValveNC && cfg.power==1000);
         engine.changeStage(Stage::TELO);
         settingsRequest(&http,[](){});
-        assert(http.code==200 && !cfg.bodyValveNC && cfg.power==3200);
+        assert(http.code==409 && cfg.bodyValveNC && cfg.power==1000);
         out << 1; return 0;
     }
     if (test.rfind("restartBind.", 0) == 0) {
@@ -2647,7 +2688,7 @@ int main(int argc, char** argv) {
         if (test.find(".switch.") != string::npos) {
             const bool valve = test.find(".valve.") != string::npos;
             const bool keep = mode == "keep";
-            const bool nextShpora = keep || mode == "profile" ? shpora : !shpora;
+            const bool nextShpora = valve || keep || mode == "profile" ? shpora : !shpora;
             if (mode == "lcd") {
                 RectSetupMenu rectMenu(&lcd, &configManager);
                 editItem(rectMenu, valve ? 7 : 2, valve ? 1 : shpora ? 2 : -2, false);
@@ -2662,7 +2703,11 @@ int main(int argc, char** argv) {
                     http.body = payload;
                     settingsRequest(&http, [](){});
                 }
-                if (mode != "profile") assert(http.code == 200);
+                if (mode != "profile") assert(http.code == (valve ? 409 : 200));
+            }
+            if (valve) {
+                // В1. Тип и выбранный метод сохраняются при отклонённой правке.
+                assert(cfg.bodyValveNC && cfg.cycleLim==1);
             }
             engine.update();
             assert(engine.currentStage == Stage::TELO && cfg.histeresis == .24f && cfg.delta == .06f);
@@ -2670,7 +2715,7 @@ int main(int argc, char** argv) {
             assert(outputs.bodyIsNC() == cfg.bodyValveNC && taking());
             data.tsar.value = ref + .40f;
             engine.update();
-            assert(engine.currentStage == (nextShpora || (valve && mode != "profile") ? Stage::FINISHING_WORK : Stage::NASEBYA));
+            assert(engine.currentStage == (nextShpora ? Stage::FINISHING_WORK : Stage::NASEBYA));
             out << 1; return 0;
         }
         // К моменту восстановления минимальный интервал между снижениями истёк.

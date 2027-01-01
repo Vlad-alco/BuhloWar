@@ -294,7 +294,7 @@ struct SystemConfig {
     if (useHeadValve) return valve_head_capacity>0 ? nullptr : "HCAP";
     return valve_body_capacity>0 ? nullptr : "BCAP";
   }
-  bool rectBodyStarted = false;
+
   bool processRunning = false;
   unsigned long processStartTime = 0;
   

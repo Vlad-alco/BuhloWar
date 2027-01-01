@@ -1834,6 +1834,14 @@
         function updateConfigDisplay() {
             if(!currentData.cfg) return;
             // Накладываем местные правки на последнее принятое состояние.
+            // В1. Старый черновик типа клапана не должен попасть в следующую запись.
+            const typeLocked = currentData.process==1 || currentData.process==2;
+            if (typeLocked && pendingCfg) delete pendingCfg.bodyValveNC;
+            const typeButton=document.getElementById('btn-bodyValveNC');
+            if (typeButton) {
+                typeButton.disabled=typeLocked;
+                typeButton.title=typeLocked?'Тип клапана можно изменить после завершения процесса':'';
+            }
             const cfg = pendingCfg ? {...currentData.cfg, ...pendingCfg} : currentData.cfg;
             
             const setVal = (id, val) => { const el = document.getElementById(id); if(el) el.textContent = val; };
@@ -2360,6 +2368,7 @@
         }
 
         function toggleCfg(key) {
+            if (key==='bodyValveNC' && (currentData.process==1 || currentData.process==2)) return;
             if(!currentData.cfg) return;
             const draft = getEditCfg();
             const value = draft[key] ?? currentData.cfg[key];

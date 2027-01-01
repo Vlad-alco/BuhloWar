@@ -78,6 +78,18 @@ async function probe(file, landscape) {
     }
 
     if (process.argv[2] === 'capacities') {
+        nodes['btn-bodyValveNC']={};
+        ctx.pendingCfg={power:3200,bodyValveNC:false};
+        ctx.currentData.cfg={bodyValveNC:true};
+        const block=source(html,'updateConfigDisplay').split('const typeLocked')[1].split('const cfg = pendingCfg')[0];
+        vm.runInContext(source(html,'toggleCfg'),ctx);
+        for(const process of [1,2,0]) {
+            ctx.currentData.process=process;
+            vm.runInContext('{const typeLocked'+block+'}',ctx);
+            assert.equal(nodes['btn-bodyValveNC'].disabled,!!process);
+            if(process) ctx.toggleCfg('bodyValveNC');
+            assert.deepEqual(ctx.pendingCfg,{power:3200});
+        }
         for (const [i,key] of ['HCAP','BCAP','B0CAP',null].entries()) {
             assert.ok(ctx.acceptFrame({bootId:'b',runId:'r',snapshot:i+1,stage:'SET_PW_AS',process:2,capacityRequired:key,sensorErrorMsg:'отбор запрещён'}));
             assert.equal(ctx.currentData.capacityWarning,key?'отбор запрещён':'');

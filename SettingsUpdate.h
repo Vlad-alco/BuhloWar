@@ -103,10 +103,9 @@ struct SettingsUpdate {
         return "BCAP нельзя обнулить во время Спита";
     }
     if (profile) return "Загрузка профиля доступна после завершения процесса";
-    // При КСС без клапана голов до первого входа в тело нужен НЗ.
-    if (cfg.activeProcess == PROCESS_RECT && !cfg.rectBodyStarted && cfg.headsTypeKSS &&
-        !cfg.useHeadValve && cfg.bodyValveNC && bodyValveNC && !*bodyValveNC)
-      return "КСС без клапана голов требует НЗ до отбора тела";
+    // В1. Тип установленного клапана неизменен до полного завершения DIST или RECT.
+    if (bodyValveNC && *bodyValveNC!=cfg.bodyValveNC)
+      return "VALVEBODY можно изменить только после завершения процесса";
     const char* field = nullptr;
     if (heaterType && *heaterType != cfg.heaterType) field = "NAGREV";
     else if (headsTypeKSS && *headsTypeKSS != cfg.headsTypeKSS) field = "HEADTYPE";

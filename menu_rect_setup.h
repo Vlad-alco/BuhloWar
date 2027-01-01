@@ -89,8 +89,8 @@ private:
     // Те же ограничения для клавиш, что и для веба.
     if (cfg.processRunning && value != getCurrentValueInt(itemIndex)) {
       if (itemIndex == 5 || itemIndex == 6 || itemIndex == 8 || itemIndex == 9) return false;
-      if (itemIndex == 7 && !value && cfg.activeProcess == PROCESS_RECT &&
-          !cfg.rectBodyStarted && cfg.headsTypeKSS && !cfg.useHeadValve) return false;
+      // В1 включает паузу и охлаждение. Повтор того же значения разрешён.
+      if (itemIndex == 7) return false;
     }
     switch(itemIndex) {
       case 0: cfg.tsaLimit = SettingRanges::tsaLimit.bounded(value); break;
@@ -250,8 +250,9 @@ public:
       else if (!setCurrentValue(selectedItem, tempEditValue)) {
         // Сообщаем об отказе уже после освобождения настроек.
         lcd->clear();
-        lcd->print(selectedItem==10?"HCAP blocked":selectedItem==11?"BCAP blocked":"Change blocked");
-        logger.log(String("[LCD] Правка отклонена: RECT ") + String(selectedItem));
+        lcd->print(selectedItem==7?"VALVEBODY: wait END":selectedItem==10?"HCAP blocked":selectedItem==11?"BCAP blocked":"Change blocked");
+        if (selectedItem==7) logger.log("[LCD] VALVEBODY доступен после завершения процесса");
+        else logger.log(String("[LCD] Правка отклонена: RECT ") + String(selectedItem));
         return;
       }
       

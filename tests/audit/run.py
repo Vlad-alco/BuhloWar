@@ -179,6 +179,7 @@ CASES = [
     *[("A18", f"slot18.{n}", BOTH, "1", None) for n in range(8)],
     *[("A22",f"cap22.{v}.{mode}",RECT,"1",None)
       for v in (1,2,3) for mode in range(6) if (v!=3 or mode in (2,3,4))],
+    *[("A22",f"typeLock.{n}",ONCE,"1",None) for n in range(24)],
     ("A17", "kssLock", RECT, "1", None),
     ("A28", "legacyValve", ONCE, "1", None),
     ("A28", "wizardGuard", BOTH, "1", None),

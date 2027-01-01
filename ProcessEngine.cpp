@@ -2527,11 +2527,6 @@ void ProcessEngine::changeStage(Stage newStage) {
     if (currentStage==Stage::SET_PW_AS && setPwAsMenu) setPwAsMenu->resetChoice();
     previousStage = currentStage;
     currentStage = newStage;
-    // Ограничение КСС действует только до первого входа в тело.
-    if (newStage == Stage::TELO) {
-        SettingsLock ram(configMutex);
-        if (ram) configManager->getConfig().rectBodyStarted = true;
-    }
     // Снимок делаем при переходе, до следующего прохода обработчика.
     if (newStage == Stage::BAKSTOP) activeBakstopSec = configManager->getConfig().bakstopDelaySec;
     if (newStage == Stage::TELO && !teloRefCaptured)

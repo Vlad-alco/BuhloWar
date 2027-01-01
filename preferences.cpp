@@ -816,7 +816,7 @@ bool ConfigManager::startProcess(ProcessType process) {
     // Под тем же замком, что и регистрация старта, учитываем правку с другого ядра.
     if (process==PROCESS_RECT && !currentConfig.calibration && currentConfig.missingSpitCapacity()) return false;
     currentConfig.spitActive=false;
-    currentConfig.rectBodyStarted = false;
+
     currentConfig.activeProcess = process;
     currentConfig.processRunning = true;
     currentConfig.processStartTime = started;
