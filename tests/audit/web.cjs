@@ -77,6 +77,14 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if (process.argv[2] === 'archive29') {
+        if (!landscape) return 'skip';
+        const model={list:['DIST_20261222_1234','RECT_23_N11','DIST_20260101_1200_N9'].map(n=>({n:'report_'+n+'.html'}))};
+        vm.runInNewContext(source(html,'prettyReportName')+'\n'+one(source(html,'openReportsView'),/list\.sort\(\(a,b\)=>\{[\s\S]*?\n                \}\);/g),model);
+        const names=model.list.map(x=>model.prettyReportName(x.n));
+        assert.deepEqual(names,['№11 · Ректификация · дата неизвестна','№9 · Дистилляция · 01.01.2026 12:00','Дистилляция · 22.12.2026 12:34']);
+        return 'ok';
+    }
     if (process.argv[2] === 'heads25') {
         assert.ok(html.includes('Цель <span id="mon-head-total"') && html.includes('Всего <span id="mon-head-done"'));
         const indicator=nodes['extra-heads']={};

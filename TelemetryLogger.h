@@ -82,9 +82,7 @@ private:
     String csvName = "";               // Только имя файла (для логов)
     unsigned long rowsWritten = 0;     // Строк записано в текущий файл
 
-    bool sdAvailable();                              // Лёгкая проверка карты
     String buildBaseName(const String& processName); // "run_RECT_20261218_1432"
-    void rotateOldSessions();                        // Лимит последних прогонов
     void appendLine(const String& line);             // Открыл-дописал-закрыл
 };
 

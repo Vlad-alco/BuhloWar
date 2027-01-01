@@ -142,6 +142,108 @@ struct Endpoint {
 #include "extracted.inc"
 #include <sstream>
 #include "csv25.inc"
+// Настоящие начало телеметрии и ротация с отказами памяти и SD.
+namespace model29 {
+using nvs_handle_t=int;
+enum {ESP_OK=0,ESP_ERR_NVS_NOT_FOUND=1,NVS_READWRITE=2,DT_REG=3,DT_DIR=4,FILE_WRITE=5};
+int fault=0, writes=0;
+uint32_t memory=0, pending=0;
+int nvs_open(const char*,int,int* h){*h=1;return fault==1?-1:0;}
+int nvs_get_u32(int,const char*,uint32_t* v){*v=memory;return fault==2?-1:memory?0:1;}
+int nvs_set_u32(int,const char*,uint32_t n){pending=n;return fault==3?-1:0;}
+int nvs_commit(int){if(fault==4)return -1;memory=pending;return 0;}
+void nvs_close(int){}
+std::map<string,int> files;
+struct DIR { std::vector<string> names; unsigned i=0; };
+DIR* opendir(const char* path){
+    if(fault==5)return nullptr;
+    auto d=new DIR;
+    string folder=string(path+3)+"/";
+    for(auto& f:files)if(f.first.find(folder)==0)d->names.push_back(f.first.substr(folder.size()));
+    return d;
+}
+struct Entry {int d_type=DT_REG;const char* d_name;} entry;
+Entry* readdir(DIR* d){
+    if(fault==6){errno=EIO;return nullptr;}
+    if(d->i==d->names.size())return nullptr;
+    entry.d_name=d->names[d->i++].c_str();return &entry;
+}
+int closedir(DIR* d){delete d;return 0;}
+struct File {
+    operator bool()const{return fault!=7;}
+    size_t write(const uint8_t*,size_t n){return fault==8?1:n;}
+    size_t println(const char* s){return strlen(s)+(fault==9?0:2);}
+    void close(){}
+};
+struct SDScopeLock { bool locked=fault!=10; };
+struct Card {
+    int cardSize(){return fault!=11;}
+    void mkdir(const char*){}
+    bool exists(String path){
+        if(fault==12 && path.indexOf("/data/")==0)return true;
+        if(fault==13 && path.indexOf("/report/")==0)return true;
+        return files.count(path);
+    }
+    File open(String path,int){assert(!files.count(path));++writes;if(fault!=7)files[path]=1;return {};}
+    bool remove(String path){
+        if((fault==14 && path.endsWith(".csv")) || (fault==15 && path.endsWith(".html")))return false;
+        return files.erase(path);
+    }
+} SD;
+struct Log {String warning;void log(String s){if(s.indexOf("CSV: телеметрия начата")!=0)warning=s;}} logger;
+#include "ArchiveOrder.h"
+struct TelemetryLogger {
+    bool open=false;unsigned rowsWritten=0;String csvName,csvPath;
+    String buildBaseName(String p){return "run_"+p+"_20270101_1010";}
+    void beginProcess(const String&);
+};
+#include "begin29.inc"
+void check(int n){
+    TelemetryLogger log;
+    auto start=[&](){log.beginProcess("RECT");};
+    auto pair=[](String body){
+        files["/data/run_"+body+".csv"]=1;
+        files["/report/report_"+body+".html"]=1;
+    };
+    if(n==0){
+        start();assert(memory==1 && log.open);
+        TelemetryLogger reboot;reboot.beginProcess("DIST");
+        assert(memory==2 && reboot.csvName=="run_DIST_20270101_1010_N2.csv");
+        files.clear();start();assert(memory==3 && log.open);
+        pair("DIST_12_N99");start();assert(memory==100);
+        files["/report/report_DIST_30_N123.html"]=1;start();assert(memory==124);
+        return;
+    }
+    for(int k=1;k<=9;k++) pair("RECT_2026120"+String(k)+"_1200");
+    if(n==16){start();assert(files.size()==19 && log.open);return;}
+    if(n==17)pair("RECT_1");
+    else if(n==18)pair("DIST_20261201_1200");
+    else if(n==19)pair("DIST_20260229_1200");
+    else if(n==20)pair("DIST_20261201_1200_2");
+    else if(n==21)pair("RECT_20261210_1200");
+    else pair("DIST_20261222_1200");
+    if(n==22)memory=UINT32_MAX;
+    if(n==23){
+        files.clear();
+        for(int i=1;i<=10;i++)pair(String(i==1?"RECT_100_N":"DIST_1_N")+String(i));
+    }
+    fault=n;start();
+    if(n<=13 || n==22){
+        assert(!log.open && logger.warning.length() && files.size()==(n==8||n==9?21:20));
+        assert(writes==(n>=7&&n<=9));
+        if(n==10||n==11)assert(memory==1);
+        return;
+    }
+    assert(log.open);
+    if(n==14 || (n>=17 && n<=20))assert(files.size()==21 && logger.warning.length());
+    else if(n==15)assert(files.size()==20 && logger.warning.length() &&
+        files.count("/report/report_RECT_20261201_1200.html") && !files.count("/data/run_RECT_20261201_1200.csv"));
+    else if(n==23)assert(memory==11 && !files.count("/data/run_RECT_100_N1.csv") && files.size()==19);
+    else assert(files.size()==19 && !files.count("/data/run_RECT_20261201_1200.csv") &&
+        (n==21 || files.count("/data/run_DIST_20261222_1200.csv")));
+}
+}
+
 
 void tick(int ms) {
     // Соблюдаем порядок loop и даём датчикам закончить преобразование.
@@ -1592,6 +1694,7 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if(test.rfind("archive29.",0)==0){model29::check(std::stoi(test.substr(10)));out<<1;return 0;}
     // Настройки и профиль при работе, на паузе, после СТОП и после завершения.
     if (test.rfind("live.",0) == 0) {
         const int n = std::stoi(test.substr(5));

@@ -2693,12 +2693,17 @@
         // Имя вида report_RECT_20261218_1153.html -> «Ректификация · 18.12.2026 11:53».
         // Часы не были синхронизированы (в имени секунды от включения) — имя как есть.
         function prettyReportName(nm){
-            const m=/^report_([A-Za-z]+)_(\d{8})_(\d{4})\.html$/.exec(nm||'');
+            // Номер хранится после даты либо секунд от включения.
+            const id=/_N(\d+)\.html$/.exec(nm||'');
+            const prefix=id?'№'+id[1]+' · ':'';
+            const m=/^report_([A-Za-z]+)_(\d{8})_(\d{4})(?:_(?:N)?\d+)?\.html$/.exec(nm||'');
             if(m){
                 const proc=m[1]==='RECT'?'Ректификация':(m[1]==='DIST'?'Дистилляция':m[1]);
                 const dd=m[2].slice(6,8)+'.'+m[2].slice(4,6)+'.'+m[2].slice(0,4);
-                return proc+' \u00B7 '+dd+' '+m[3].slice(0,2)+':'+m[3].slice(2);
+                return prefix+proc+' \u00B7 '+dd+' '+m[3].slice(0,2)+':'+m[3].slice(2);
             }
+            const uptime=/^report_(RECT|DIST)_\d+_N\d+\.html$/.exec(nm||'');
+            if(uptime)return prefix+(uptime[1]==='RECT'?'Ректификация':'Дистилляция')+' · дата неизвестна';
             return String(nm||'').replace(/\.html$/,'');
         }
         function fmtReportSize(s){
@@ -2714,10 +2719,11 @@
             fetch(reportUrlBase()+'/api/reports').then(r=>r.json()).then(d=>{
                 if(reportsViewHidden())return;   // панель успели закрыть, пока шёл запрос
                 const list=(d&&d.reports)?d.reports.slice():[];
-                // Новейшие сверху по ключу даты из имени (ГГГГММДД_ЧЧММ). Имена БЕЗ
-                // даты (часы не были синхронизированы — секунды от включения) идут
-                // в конец: пустой ключ всегда меньше датированного при убывании.
+                // Новые архивы упорядочены независимо от часов и режима.
                 list.sort((a,b)=>{
+                    const number=n=>Number((String(n||'').match(/_N(\d+)\.html$/)||[])[1]||0);
+                    const diff=number(b.n)-number(a.n);
+                    if(diff)return diff;
                     const ka=(String(a.n||'').match(/(\d{8}_\d{4})/)||['',''])[1];
                     const kb=(String(b.n||'').match(/(\d{8}_\d{4})/)||['',''])[1];
                     return kb.localeCompare(ka);

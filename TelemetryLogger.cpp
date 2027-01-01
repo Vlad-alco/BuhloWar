@@ -1,6 +1,10 @@
 #include "TelemetryLogger.h"
 #include "config.h"
 #include <time.h>
+#include <dirent.h>
+#include <errno.h>
+#include <nvs.h>
+#include "ArchiveOrder.h"
 
 // ==================== Этап 6 (С44): CSV-ТЕЛЕМЕТРИЯ ПРОГОНА ====================
 // Реализация. Все обращения к SD — под общим sdMutex через SDScopeLock
@@ -19,67 +23,51 @@ static String telemetryBaseName(const String& n) {
 
 // ==================== НАЧАЛО ПРОГОНА ====================
 void TelemetryLogger::beginProcess(const String& processName) {
-    open = false;        // На случай рестарта без endProcess
-    rowsWritten = 0;
-
-    if (!sdAvailable()) {
-        Serial.println("[Telemetry] SD недоступна — CSV-телеметрия не пишется");
-        return;
-    }
-
-    // Папки для CSV (/data) и отчётов (/report, шаг 6.2). mkdir не трогает
-    // уже существующие папки.
+    open=false;
+    rowsWritten=0;
+    csvName=csvPath="";
+    String note;
     {
         SDScopeLock lock;
-        if (!lock.locked) {
-            Serial.println("[Telemetry] SD занята — старт телеметрии пропущен");
-            return;
+        Archive29::List files;
+        bool ready=lock.locked && SD.cardSize()>0;
+        if (ready) {
+            SD.mkdir("/data");
+            SD.mkdir("/report");
+            ready=Archive29::scan(files,false) && Archive29::scan(files,true);
         }
-        SD.mkdir("/data");
-        SD.mkdir("/report");
+        // Даже без карты принятый запуск занимает номер. Пропуски допустимы.
+        uint32_t number=Archive29::reserve(files.highest);
+        if (!number) note="CSV: ошибка счётчика ESP32, запись пропущена";
+        else if (!ready) note="CSV: SD занята, недоступна или каталог не прочитан";
+        else {
+            String name=buildBaseName(processName)+"_N"+String(number)+".csv";
+            String path="/data/"+name;
+            // Не открывать занятое имя с очисткой, даже если остался только HTML.
+            if (SD.exists(path) || SD.exists(Archive29::pairName(name)))
+                note="CSV: имя занято "+name;
+            else {
+                File file=SD.open(path,FILE_WRITE);
+                static const uint8_t bom[]={0xEF,0xBB,0xBF};
+                static const char header[]="sec;этап;T_куб;T_царга;T_TSA;T_вода;крепость;давление;"
+                  "скор_тела;скор_гол;объём_гол;объём_тело;вода;ТЭН;клапан_гол;клапан_тело";
+                bool good=file && file.write(bom,sizeof(bom))==sizeof(bom) &&
+                          file.println(header)==sizeof(header)-1+2;
+                if (file) file.close();
+                if (!good) note="CSV: не записан заголовок "+name;
+                else {
+                    csvPath=path;
+                    csvName=name;
+                    open=true;
+                    Archive29::add(files,name.c_str(),false);
+                    note=Archive29::rotate(files);
+                }
+            }
+        }
     }
-
-    // Не даём файлам копиться бесконечно: удаляем самые старые прогоны,
-    // чтобы после создания нового осталось ровно CSV_KEEP_SESSIONS.
-    rotateOldSessions();
-
-    // Имя файла: run_<процесс>_<дата_время>.csv. Если файл с таким именем
-    // уже есть (два старта в одну минуту) — добавляем _2, _3... чтобы НЕ
-    // затереть старый прогон.
-    String base = buildBaseName(processName);
-    String candidate = "/data/" + base + ".csv";
-    int suffix = 1;
-    {
-        SDScopeLock lock;
-        if (!lock.locked) {
-            Serial.println("[Telemetry] SD занята — старт телеметрии пропущен");
-            return;
-        }
-        while (SD.exists(candidate) && suffix < 10) {
-            suffix++;
-            candidate = "/data/" + base + "_" + String(suffix) + ".csv";
-        }
-        // Создаём файл и сразу пишем UTF-8 BOM + строку заголовка колонок.
-        // BOM (как у /system.log, С38-П2) — чтобы Excel сам понял кодировку
-        // и русские названия колонок не превратились в «Ñ‹Ñ€Ð¾Ðµ».
-        File f = SD.open(candidate, FILE_WRITE);   // FILE_WRITE = создать/очистить
-        if (!f) {
-            Serial.println("[Telemetry] Не удалось создать " + candidate);
-            return;
-        }
-        static const uint8_t utf8Bom[3] = {0xEF, 0xBB, 0xBF};
-        f.write(utf8Bom, 3);
-        f.println("sec;этап;T_куб;T_царга;T_TSA;T_вода;крепость;давление;"
-                  "скор_тела;скор_гол;объём_гол;объём_тело;вода;ТЭН;клапан_гол;клапан_тело");
-        f.close();
-    }
-
-    csvPath = candidate;
-    csvName = telemetryBaseName(csvPath);
-    open = true;
-
-    // Видимость в «человеческом» логе: откуда взялся отчёт за этот прогон.
-    logger.log("CSV: телеметрия начата: " + csvPath);
+    // Журнал сам берёт замок SD, поэтому вызываем его после выхода из блока.
+    if (note.length()) logger.log(note);
+    if (open) logger.log("CSV: телеметрия начата: "+csvPath);
 }
 
 // ==================== СТРОКА ТЕЛЕМЕТРИИ ====================
@@ -120,14 +108,6 @@ void TelemetryLogger::endProcess() {
 
 // ==================== СЛУЖЕБНЫЕ ====================
 
-// Лёгкая проверка карты: cardSize()>0 значит карта отвечает. Под мьютексом —
-// cardSize() делает SPI-транзакцию.
-bool TelemetryLogger::sdAvailable() {
-    SDScopeLock lock;
-    if (!lock.locked) return false;
-    return SD.cardSize() > 0;
-}
-
 // База имени файла с датой/временем. Если системное время ещё не выставлено
 // (RTC/NTP не успели синхронизироваться) — порог тот же, что в SDLogger —
 // вместо даты используем секунды от включения: имя всё равно уникальное.
@@ -140,54 +120,6 @@ String TelemetryLogger::buildBaseName(const String& processName) {
         return "run_" + processName + "_" + String(buf);
     }
     return "run_" + processName + "_" + String(millis() / 1000);
-}
-
-// Хранить последние CSV_KEEP_SESSIONS прогонов: считаем run_*.csv в /data и,
-// пока их не меньше лимита (новому прогону нужно место), удаляем самый старый
-// CSV вместе с его отчётом. Имена содержат дату — алфавитный порядок совпадает
-// с порядком по времени, поэтому «самый старый» = минимальное имя.
-// Вызывается один раз на старт процесса — перебор маленькой папки дешёвый.
-void TelemetryLogger::rotateOldSessions() {
-    SDScopeLock lock;
-    if (!lock.locked) return;   // Мьютекс не достался — удалять не будем, файлы не пропадут
-
-    // 1) Считаем существующие CSV
-    int count = 0;
-    {
-        File dir = SD.open("/data");
-        if (!dir) return;   // Папки нет — удалять нечего
-        for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
-            String n = telemetryBaseName(f.name());
-            if (n.startsWith("run_") && n.endsWith(".csv")) count++;
-            f.close();
-        }
-        dir.close();
-    }
-
-    // 2) Пока файлов не меньше лимита — находим и удаляем старейший (и парный отчёт)
-    while (count >= CSV_KEEP_SESSIONS) {
-        String oldest = "";
-        File dir = SD.open("/data");
-        if (!dir) return;
-        for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
-            String n = telemetryBaseName(f.name());
-            if (n.startsWith("run_") && n.endsWith(".csv")) {
-                if (oldest == "" || n < oldest) oldest = n;
-            }
-            f.close();
-        }
-        dir.close();
-        if (oldest == "") return;   // CSV больше нет — защита от зацикливания
-
-        SD.remove("/data/" + oldest);
-        // Парный отчёт (создаётся в шаге 6.2): report_ вместо run_, .html вместо .csv
-        String rep = oldest;
-        rep.replace("run_", "report_");
-        rep.replace(".csv", ".html");
-        SD.remove("/report/" + rep);
-        Serial.println("[Telemetry] Ротация: удалён " + oldest);
-        count--;
-    }
 }
 
 // Дописать строку: открыл-дописал-закрыл под мьютексом, 3 повтора при неудаче
