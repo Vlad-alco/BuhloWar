@@ -260,6 +260,20 @@ void ConfigManager::migrateSettings() {
   // А18. Смотрим все 512 исходных байтов до первой правки, включая адреса.
   initialPending.store(empty || ((version == 3 || version == 0xFF) && before[ADDR_INITIAL_REVIEW] == INITIAL_PENDING));
   if (empty) EEPROM.write(ADDR_INITIAL_REVIEW, INITIAL_PENDING);
+
+  // А33.4. До первого переноса обмен зависел только от наличия адреса и ключа.
+  // После переноса сохраняем выбор оператора даже при заполненных реквизитах.
+  constexpr byte cloudMigrated = 0xC3;
+  const bool migrateCloud = before[ADDR_CLOUD_MIGRATED] != cloudMigrated;
+  if (migrateCloud) {
+    char url[sizeof(currentConfig.cloudUrl)], key[sizeof(currentConfig.cloudApiKey)];
+    readString(ADDR_CLOUD_URL, url, sizeof(url));
+    readString(ADDR_CLOUD_API_KEY, key, sizeof(key));
+    writeBool(ADDR_CLOUD_ENABLED, !empty && url[0] && key[0]);
+    // Флаг и отметка попадут в одну общую запись с проверкой и откатом.
+    EEPROM.write(ADDR_CLOUD_MIGRATED, cloudMigrated);
+  }
+
   // А17. Исправление старой пары включаем в ту же запись, что MIDTERM и перенос формата.
   const float savedH = readFloat(ADDR_HISTERESIS, 0.24f);
   const float savedD = readFloat(ADDR_DELTA, 0.06f);
@@ -280,7 +294,7 @@ void ConfigManager::migrateSettings() {
   // В формате 3 не трогаем старые ячейки слива. Без изменений запись не нужна.
   if (version == 3) {
     review.midtermOnly = true;
-    if (!reviewMidterm() && !rectChanged && !badCorr && !badPause) return;
+    if (!reviewMidterm() && !rectChanged && !badCorr && !badPause && !migrateCloud) return;
   } else {
     const int oldFlush = readInt(ADDR_ENG_CALIB_FLUSH_SEC, -1);
     // Старое число могло означать и секунды, и производительность клапана.

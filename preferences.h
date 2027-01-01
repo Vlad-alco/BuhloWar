@@ -147,6 +147,7 @@ enum EEPROMAddress {
   
   // === ОБЛАЧНОЕ ПОДКЛЮЧЕНИЕ ===
   ADDR_CLOUD_ENABLED = 228,   // cloudEnabled (bool)
+  ADDR_CLOUD_MIGRATED = 229,  // А33.4: разрешение обмена уже определено
   ADDR_CLOUD_URL = 230,       // cloudUrl (128 bytes)
   ADDR_CLOUD_API_KEY = 358,    // cloudApiKey (64 bytes)
 

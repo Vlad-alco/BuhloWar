@@ -477,6 +477,10 @@ static void storageProbe(const string& scenario) {
         reserve(ADDR_ENG_CALIB_CAP_SEC, 4);
         reserve(ADDR_ENG_CALIB_FLUSH_SEC, 4);
         reserve(ADDR_CONFIG_VERSION, 1);
+        reserve(ADDR_CLOUD_ENABLED, 1);
+        reserve(ADDR_CLOUD_MIGRATED, 1);
+        reserve(ADDR_CLOUD_URL, 128);
+        reserve(ADDR_CLOUD_API_KEY, 64);
         reserve(ADDR_HEADS_MANUAL_ML, 4);
         reserve(ADDR_ENG_TELO_REF_DELAY, 4);
         reserve(ADDR_INITIAL_REVIEW, 1);
@@ -567,6 +571,60 @@ static void storageProbe(const string& scenario) {
 static void migrationProbe(const string& scenario) {
     auto& cfg = configManager.getConfig();
     auto& out = std::cout;
+    // А33.4. Проверяем все 512 байтов при переносе и после решения оператора.
+    if (scenario.rfind("cloud33.",0)==0) {
+        const int n=std::stoi(scenario.substr(8));
+        EEPROM.bytes.fill(255);
+        const bool blank=n==16, marked=n&8, enabled=n&4;
+        if(!blank) {
+            EEPROM.write(ADDR_CONFIG_VERSION,n==19 ? 4 : 3);
+            EEPROM.write(ADDR_CLOUD_ENABLED,enabled);
+            if(marked) EEPROM.write(ADDR_CLOUD_MIGRATED,0xC3);
+            configManager.writeString(ADDR_CLOUD_URL,n&1 ? "https://example.invalid" : "",128);
+            configManager.writeString(ADDR_CLOUD_API_KEY,n&2 ? "fixture" : "",64);
+            configManager.writeInt(ADDR_MIDTERM,920);
+            configManager.writeInt(ADDR_MIDTERM_ABV,560);
+        }
+        EEPROM.persisted=EEPROM.bytes;
+        auto wanted=EEPROM.bytes;
+        EEPROM.trace=true;
+        EEPROM.failCommit=n==17;
+        EEPROM.badReadback=n==18;
+        configManager.begin();
+        if(n==17 || n==18) {
+            assert(configManager.startupReview().failed && EEPROM.bytes==wanted);
+            EEPROM.failCommit=EEPROM.badReadback=false;
+            EEPROM.bytes=EEPROM.persisted;
+            configManager.begin();
+        }
+        if(n==19) {
+            assert(EEPROM.bytes==wanted && EEPROM.snapshots.empty());
+            out<<1; return;
+        }
+        const bool expected=marked ? enabled : (n&3)==3;
+        assert(!configManager.startupReview().failed && cfg.cloudEnabled==expected);
+        assert(configManager.needsInitialReview()==blank);
+        wanted[228]=expected;
+        wanted[229]=0xC3;
+        if(!blank) assert(EEPROM.bytes==wanted && EEPROM.persisted==wanted);
+        if(n<17) assert(EEPROM.snapshots.size()==(marked?0u:1u));
+        EEPROM.bytes=EEPROM.persisted;
+        EEPROM.snapshots.clear();
+        configManager.begin();
+        assert(cfg.cloudEnabled==expected && EEPROM.snapshots.empty());
+        if(n==3) {
+            cfg.cloudEnabled=false;
+            configManager.saveConfig();
+            EEPROM.bytes=EEPROM.persisted;
+            configManager.begin();
+            assert(!cfg.cloudEnabled && cfg.cloudUrl[0] && cfg.cloudApiKey[0]);
+        }
+        out<<1; return;
+    }
+    // Для изолированных проверок А14/А17 перенос облака уже выполнен.
+    if (scenario.rfind("shpora.",0)==0 || scenario.rfind("limits.",0)==0 ||
+        scenario.rfind("mid.",0)==0 || scenario=="midFailure" || scenario=="untouched")
+        EEPROM.write(ADDR_CLOUD_MIGRATED,0xC3);
     // А17. Проверяем запись исправленной пары, сохранность остальных полей и второй запуск.
     // С56-39. Проверяем весь блок до и после двух включений.
     if (scenario.rfind("shpora.", 0) == 0) {
