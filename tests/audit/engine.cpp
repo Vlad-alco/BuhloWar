@@ -2544,6 +2544,10 @@ int main(int argc, char** argv) {
             cfg.minBodySpeed = 100;
             cfg.shporaCorr = 1.25f;
         }
+        if (mode.rfind("speed23",0)==0) {
+            cfg.speedTeloBase=500; cfg.power=1000;
+            cfg.shporaCorr=1.25f; cfg.minBodySpeed=300;
+        }
         outputs.begin(cfg.bodyValveNC);
         cmd(Cmd::START_RECT);
         engine.update();
@@ -2571,6 +2575,52 @@ int main(int argc, char** argv) {
             assert(engine.teloRefCaptured && engine.teloBmeReferenceCaptured);
             assert(logger.count("TELO: Reference captured") == 1);
         };
+        // А23. Два разных интервала вокруг смены команды. Прежний объём сохраняется.
+        if (mode.rfind("speed23",0)==0) {
+            const int n=std::stoi(mode.substr(7));
+            auto step=[&](unsigned long ms) {
+                clockms+=ms;
+                engine.handleTelo();
+                engine.updateRectWebInfo();
+            };
+            assert(std::abs(state.bodySpeed-500)<.01f);
+            if (shpora) {
+                engine.lastShporaAdjustTime=millis()-60000;
+                data.tsar.value=ref+.10f;
+                step(0);
+                assert(std::abs(state.bodySpeed-400)<.01f);
+                data.tsar.value=ref;
+            }
+            if (n==3) { cfg.speedTeloBase=700; step(0); }
+            const float previous=(n==3?700.f:500.f)*(shpora?.8f:1.f);
+            const float before=engine.bodyVolDone;
+            if (n==0) cfg.speedTeloBase=700;
+            if (n==1) cfg.power=1400;
+            if (n==2 || n==3) cfg.speedBodyCorr=80;
+            if (n==4) cfg.cycleLim=shpora?3:1;
+            if (n==5) cfg.speedBodyCorr=75;
+            if (n==6) cfg.speedBodyCorr=74;
+            step(12000);
+            const float atChange=before+previous/300;
+            assert(std::abs(engine.bodyVolDone-atChange)<.001f);
+            if (n==6) {
+                assert(engine.currentStage==Stage::FINISHING_WORK && logger.count("Min actual speed")==1);
+                out<<1; return 0;
+            }
+            const float initial[]={700,700,400,560,500,375};
+            const float reduced[]={560,560,320,448,500,300};
+            const float actual=shpora?reduced[n]:initial[n];
+            assert(engine.currentStage==Stage::TELO && taking());
+            assert(std::abs(state.bodySpeedCalc-initial[n])<.01f && std::abs(state.bodySpeed-actual)<.01f);
+            int open,closed;
+            engine.calcValveTiming(actual,cfg.valve_body_capacity,open,closed);
+            assert(outputs.bodyValveOpenMs==open && outputs.bodyValveCloseMs==closed);
+            step(18000);
+            assert(std::abs(engine.bodyVolDone-atChange-actual/200)<.001f);
+            const float left=cfg.asVolume*.85f-engine.headsVolDone-engine.bodyVolDone;
+            assert(std::abs(state.rectTimeRemaining-int(left*3600/actual))<=1);
+            out<<1; return 0;
+        }
         // Обе скорости, прогноз и реально заданные импульсы при разных базах.
         if (base) {
             const float target = base * percent / 100.f;

@@ -907,6 +907,8 @@ function rangeProbe(file) {
     const calc = file === 'index.html'
         ? one(html, /bodySpeedCalcEl\.textContent = Number[^\n]+\s*bodySpeedRealEl\.textContent = Math[^\n]+/g)
         : one(html, /hs\('mon-body-speed-calc',Number[^\n]+\s*hs\('mon-body-speed-real',Math[^\n]+/g);
+    assert.match(html,/По настройкам <b [^>]*id="mon-body-speed-calc"/);
+    assert.match(html,/Текущая <b [^>]*id="mon-body-speed-real"/);
     function verifyBody(percent) {
         const first = {}, second = {};
         const currentData = {bodySpeedCalc:7*percent,bodySpeed:5.6*percent};
