@@ -486,6 +486,7 @@
                                 <div class="flex justify-between flex-wrap text-xs">
                                     <span>По настройкам <b id="mon-body-speed-calc" class="text-green">--</b></span>
                                     <span>Текущая <b id="mon-body-speed-real" class="text-cyan">--</b></span>
+                                    <span id="body-rate-notice" hidden role="status" style="flex-basis:100%;color:#ffac54;font-size:12px"></span>
                                 </div>
                                 <div class="flex justify-between items-center mt-1">
                                     <span class="text-[10px] text-gray-400">Коррекция:</span>
@@ -2174,6 +2175,13 @@
             currentData.bootId = data.bootId;
             currentData.snapshot = data.snapshot;
             currentData.configReview = data.configReview;
+            // А24. Предел относится только к действующей команде отбора тела.
+            const rateNotice=document.getElementById('body-rate-notice');
+            if (rateNotice) {
+                const cause=['','Нижний предел импульсов','Верхний предел импульсов','Отбор тела остановлен: скорость 0','Отбор тела остановлен: BCAP 0'];
+                rateNotice.textContent=data.stage==='TELO' ? (cause[data.bodyLimit] || '') : '';
+                rateNotice.hidden=!rateNotice.textContent;
+            }
             // А22. На обеих страницах показываем причину, полученную от ESP32.
             currentData.capacityWarning = data.capacityRequired ? data.sensorErrorMsg : '';
             currentData.initialReview = data.initialReview;

@@ -77,6 +77,15 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if (process.argv[2] === 'pulse24') {
+        const warning=nodes['body-rate-notice']={};
+        for (const [i,label] of ['','Нижний','Верхний','скорость 0','BCAP 0',''].entries()) {
+            assert.ok(ctx.acceptFrame({bootId:'b',runId:'r',snapshot:i+1,stage:i===5?'ENDED':'TELO',process:2,bodyLimit:i===5?1:i}));
+            assert.equal(warning.hidden,!label);
+            assert.ok(warning.textContent.includes(label));
+        }
+        return 'ok';
+    }
     if (process.argv[2] === 'capacities') {
         nodes['btn-bodyValveNC']={};
         ctx.pendingCfg={power:3200,bodyValveNC:false};

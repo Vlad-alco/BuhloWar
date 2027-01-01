@@ -255,6 +255,8 @@ CASES = [
     ("A17", "after.shpora.priority", RECT, "0/0", None),
     *[("A17", "mig.shpora." + mode, ONCE, "1", None)
       for mode in ("blank", "valid", "old", "corr", "nan", "pause", "both")],
+    *[("A24",f"after.{method}.pulse24{n}",RECT,"1",None)
+      for method in ("nc","shpora") for n in (range(15) if method=="nc" else (3,10))],
     *[("A23",f"after.{method}.speed23{n}",RECT,"1",None)
       for method in ("nc","shpora") for n in range(7 if method=="shpora" else 5)],
     *[("A17", f"after.{method}.base{base}_{corr}", RECT, "1", None)
@@ -1237,6 +1239,11 @@ def main():
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "sensor"], ROOT))
             for page in ("index.html", "index_landscape_knob.html"):
                 checks.append(("A06", page + ".sensor", pages[page], "ok", None))
+        if "A24" in groups:
+            import json
+            pages = json.loads(execute(["node", str(HERE / "web.cjs"), "pulse24"], ROOT))
+            for page in ("index.html", "index_landscape_knob.html"):
+                checks.append(("A24", page + ".pulse", pages[page], "ok", None))
         if "A22" in groups:
             import json
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "capacities"], ROOT))

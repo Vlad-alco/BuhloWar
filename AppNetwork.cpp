@@ -823,6 +823,7 @@ void AppNetwork::handleApiStatus() {
     json += "\"bodyMethodName\":\"" + status.bodyMethodName + "\",";
     json += "\"bodySpeedCalc\":" + String(status.bodySpeedCalc, 1) + ",";
     json += "\"bodySpeed\":" + String(status.bodySpeed, 1) + ",";
+    json += "\"bodyLimit\":" + String(status.bodyLimit) + ",";
     json += "\"bodyVolDone\":" + (frame.rectVolumes ? String(status.bodyVolDone, 1) : String("null")) + ",";
     json += "\"headsSpeed\":" + String(status.headsSpeed, 1) + ",";
     json += "\"headsSpeedCalc\":" + String(status.headsSpeedCalc, 1) + ",";
@@ -959,6 +960,7 @@ String AppNetwork::buildTelemetryJson() {
     json += "\"bodyMethodName\":\"" + status.bodyMethodName + "\",";
     json += "\"bodySpeedCalc\":" + String(status.bodySpeedCalc, 1) + ",";
     json += "\"bodySpeed\":" + String(status.bodySpeed, 1) + ",";
+    json += "\"bodyLimit\":" + String(status.bodyLimit) + ",";
     json += "\"bodyVolDone\":" + (frame.rectVolumes ? String(status.bodyVolDone, 1) : String("null")) + ",";
     json += "\"bodyCycle\":" + String(status.bodyCycle) + ",";
     json += "\"headsSpeed\":" + String(status.headsSpeed, 1) + ",";

@@ -161,6 +161,8 @@ struct SystemStatus {
 
     String bodyMethodName = "";      // "Шпора" или "Стандарт"
     float pressureCorrection = 0.0f; // Поправка, применённая движком к порогам царги, °C
+    // А24. 0 — штатно, 1/2 — нижний/верхний предел, 3/4 — нет скорости/BCAP.
+    int bodyLimit = 0;
     float bodySpeedCalc = 0.0f;   // По настройкам до снижений, мл/ч
     float bodySpeed = 0.0f;          // Текущая скорость тела (мл/час)
     float bodyVolDone = 0.0f;        // Накопленный объём тела (мл)

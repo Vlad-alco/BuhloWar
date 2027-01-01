@@ -2575,6 +2575,46 @@ int main(int argc, char** argv) {
             assert(engine.teloRefCaptured && engine.teloBmeReferenceCaptured);
             assert(logger.count("TELO: Reference captured") == 1);
         };
+        // А24. Ожидания заданы по исходной таблице, независимо от формулы прошивки.
+        if (mode.rfind("pulse24",0)==0) {
+            const int n=std::stoi(mode.substr(7));
+            struct Case { int power,corr,cap,minOpen,requested,current,closed,limit; };
+            const Case cases[]={
+                {3500,100,100,100,1750,1750,243,0},{6000,100,100,100,3000,3000,100,0},
+                {6100,100,100,100,3050,3000,100,2},{6000,160,100,100,4800,3000,100,2},
+                {6000,160,100,50,4800,2000,100,2},{6000,160,100,200,4800,4000,100,2},
+                {6000,160,100,400,4800,4800,100,0},{6000,160,100,2000,4800,4800,500,0},
+                {3500,100,50,100,1750,1500,100,2},{6000,200,100,2000,6000,5400,222,2},
+                {1000,10,1000,100,50,60,99900,1},{1000,12,1000,100,60,60,99900,0},
+                {1000,15,1000,100,75,75,79900,0},{1000,0,100,100,0,0,0,3},
+                {1000,100,0,100,500,0,0,4}
+            };
+            const Case c=cases[n];
+            cfg.speedTeloBase=500; cfg.power=c.power;cfg.speedBodyCorr=c.corr;
+            cfg.valve_body_capacity=c.cap;cfg.minOpenTime=c.minOpen;cfg.minBodySpeed=300;
+            auto run=[&](unsigned long ms) { clockms+=ms; engine.handleTelo(); engine.updateRectWebInfo(); };
+            const auto before=engine.bodyVolDone;
+            run(0);
+            if (shpora && n==10) {
+                assert(engine.currentStage==Stage::FINISHING_WORK && !outputs.isBodyValveCycling());
+                out<<1;return 0;
+            }
+            assert(state.bodyLimit==c.limit && std::abs(state.bodySpeedCalc-c.requested)<.01f);
+            assert(std::abs(state.bodySpeed-c.current)<.01f);
+            if (c.current) {
+                assert(outputs.isBodyValveCycling() && outputs.bodyValveOpenMs==c.minOpen && outputs.bodyValveCloseMs==c.closed);
+                const float left=cfg.asVolume*.85f-engine.headsVolDone-before;
+                assert(std::abs(state.rectTimeRemaining-int(left*3600/c.current))<=1);
+            } else assert(!outputs.isBodyValveCycling() && !outputs.isBodyValveOpen() && outputs.isHeadValveCycling());
+            run(360000);
+            assert(std::abs(engine.bodyVolDone-before-c.current*.1f)<.01f);
+            assert(logger.count("TELO: pulse ")==(c.limit?1:0));
+            cfg.power=1000;cfg.speedBodyCorr=100;cfg.valve_body_capacity=100;
+            run(36000);
+            assert(!state.bodyLimit && state.bodySpeed==500 && outputs.isBodyValveCycling());
+            assert(std::abs(engine.bodyVolDone-before-c.current*.11f)<.01f);
+            out<<1;return 0;
+        }
         // А23. Два разных интервала вокруг смены команды. Прежний объём сохраняется.
         if (mode.rfind("speed23",0)==0) {
             const int n=std::stoi(mode.substr(7));

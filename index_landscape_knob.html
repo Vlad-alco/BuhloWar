@@ -1757,6 +1757,7 @@
                         <div class="calc-row-data" title="Расчётные скорости отбора тела, мл/ч" style="flex-wrap:wrap">
                             <span>По настройкам <b class="value green" id="mon-body-speed-calc">--</b> мл/ч</span>
                             <span>Текущая <b class="value green" id="mon-body-speed-real">--</b> мл/ч</span>
+                                    <span id="body-rate-notice" hidden role="status" style="flex-basis:100%;color:#ffac54;font-size:12px"></span>
                         </div>
                         <div class="calc-row-data">
                             <span class="label">МЕТОД / ЦИКЛ</span>
@@ -3750,6 +3751,13 @@
             currentData.bootId = data.bootId;
             currentData.snapshot = data.snapshot;
             currentData.configReview = data.configReview;
+            // А24. Предел относится только к действующей команде отбора тела.
+            const rateNotice=document.getElementById('body-rate-notice');
+            if (rateNotice) {
+                const cause=['','Нижний предел импульсов','Верхний предел импульсов','Отбор тела остановлен: скорость 0','Отбор тела остановлен: BCAP 0'];
+                rateNotice.textContent=data.stage==='TELO' ? (cause[data.bodyLimit] || '') : '';
+                rateNotice.hidden=!rateNotice.textContent;
+            }
             // А22. На обеих страницах показываем причину, полученную от ESP32.
             currentData.capacityWarning = data.capacityRequired ? (cloudMode ? data.sensorErrorMsg : data.sensorErrorMsg.replace('на аппарате.', 'на аппарате или в разделе «Ректификация» → «Калибровка клапанов».')) : '';
             currentData.initialReview = data.initialReview;

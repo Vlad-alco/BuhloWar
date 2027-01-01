@@ -1581,6 +1581,46 @@ void ProcessEngine::handleNasebya() {
 // ==================== GOLOVY LOGIC ====================
 
 // === РАСЧЁТ ТАЙМИНГОВ КЛАПАНА (с уменьшением износа) ===
+// А24. Ограничиваем расчёт до округления миллисекунд, как в формуле импульсов.
+static float pulseRate(float target, float capacity, int minOpen, int& limit) {
+    if (capacity<=0) { limit=4; return 0; }
+    if (target<=0) { limit=3; return 0; }
+    if (minOpen<=0) minOpen=100;
+    const float full=capacity*60.0f;
+    const float low=full/1000.0f;
+    const float high=full*(minOpen>=900 ? 0.9f : minOpen/(minOpen+100.0f));
+    if (target<low) { limit=1; return low; }
+    if (target>high) { limit=2; return high; }
+    limit=0;
+    return target;
+}
+
+// Предыдущий интервал уже начислен. Запоминаем скорость именно этой команды.
+void ProcessEngine::applyBodyPulse(float target, const SystemConfig& cfg) {
+    int limit;
+    const float capacity=cfg.valve_body_capacity;
+    currentStatus.bodySpeed=pulseRate(target,capacity,cfg.minOpenTime,limit);
+    if (limit!=currentStatus.bodyLimit) {
+        currentStatus.bodyLimit=limit;
+        const char* cause=limit==1?"LOW":limit==2?"HIGH":limit==3?"ZERO SPEED":limit==4?"NO BCAP":"OK";
+        logger.log(String("TELO: pulse ")+cause+" "+String(currentStatus.bodySpeed,1)+" ml/h");
+    }
+    // Не выдаём первый импульс при нуле. Независимый клапан голов не затрагиваем.
+    if (limit>=3) {
+        outputManager->stopBodyValveTest();
+        if (outputManager->isBodyValveOpen()) outputManager->closeBodyValve();
+        return;
+    }
+    int openMs, closeMs;
+    calcValveTiming(target,capacity,openMs,closeMs);
+    if (cfg.cycleLim==1 && (openMs!=teloLastOpenMs || closeMs!=teloLastCloseMs)) {
+        Serial.printf("[TELO] Shpora: open=%ums, close=%ums, speed=%.1f ml/h\n",openMs,closeMs,currentStatus.bodySpeed);
+        teloLastOpenMs=openMs;
+        teloLastCloseMs=closeMs;
+    }
+    outputManager->startBodyValveCycling(openMs,closeMs);
+}
+
 void ProcessEngine::calcValveTiming(float targetSpeed, float capacity, int& openMs, int& closeMs) {
     SystemConfig& cfg = configManager->getConfig();
     int minOpen = cfg.minOpenTime > 0 ? cfg.minOpenTime : 100;
@@ -2249,31 +2289,13 @@ void ProcessEngine::handleTelo() {
         }
         // ======================================
 
-        // Управление клапаном тела (через calcValveTiming)
-        int openMs, closeMs;
-        float targetSpeed = speedShpora * (cfg.speedBodyCorr / 100.0f);
-        calcValveTiming(targetSpeed, (float)cfg.valve_body_capacity, openMs, closeMs);
-        
-        // Выводим только при изменении
-        if (openMs != teloLastOpenMs || closeMs != teloLastCloseMs) {
-            Serial.printf("[TELO] Shpora: open=%ums, close=%ums, speed=%.1f ml/h\n", 
-                openMs, closeMs, targetSpeed);
-            teloLastOpenMs = openMs;
-            teloLastCloseMs = closeMs;
-        }
-        outputManager->startBodyValveCycling(openMs, closeMs);
-
-    }
-
-    else {
+        // Минимум «Шпоры» проверен до применения пределов клапана.
+        applyBodyPulse(actualBodySpeed,cfg);
+    } else {
         // === МЕТОД 1: OVERHIST ===
         
         if (cfg.bodyValveNC) {
-            // NC Клапан: Импульсный режим
-            int openMs, closeMs;
-            float targetSpeed = speedTelo * (cfg.speedBodyCorr / 100.0f);
-            calcValveTiming(targetSpeed, (float)cfg.valve_body_capacity, openMs, closeMs);
-            outputManager->startBodyValveCycling(openMs, closeMs);
+            applyBodyPulse(speedTelo*(cfg.speedBodyCorr/100.0f),cfg);
         } else {
             // NO Клапан: Ручной режим (Просто Открыть)
             outputManager->openBodyValve();
@@ -2525,6 +2547,7 @@ void ProcessEngine::changeStage(Stage newStage) {
         if (ram) configManager->getConfig().spitActive=false;
     }
     if (currentStage==Stage::SET_PW_AS && setPwAsMenu) setPwAsMenu->resetChoice();
+    if (newStage!=Stage::TELO) currentStatus.bodyLimit=0;
     previousStage = currentStage;
     currentStage = newStage;
     // Снимок делаем при переходе, до следующего прохода обработчика.
@@ -2691,7 +2714,7 @@ void ProcessEngine::updateDisplayData() {
                  if (isShpora) {
                      // Л-2 (С49): на LCD — фактическая скорость (база × speedBodyCorr),
                      // как в СНИМК/веб. При коррекции 100% вывод прежний.
-                     float speedLh = speedShpora * (cfg.speedBodyCorr / 100.0f) / 1000.0;
+                     float speedLh = currentStatus.bodySpeed / 1000.0f;
                      char teloBuf[15];
                      snprintf(teloBuf, sizeof(teloBuf), "TELO %.2f Sp", speedLh);
                      snprintf(buf, sizeof(buf), "%5.2f %-13s", data.aqua.value, teloBuf);
@@ -2737,6 +2760,11 @@ void ProcessEngine::updateDisplayData() {
                 else strcpy(statusBuf, "ATTENT BOX --");
             }
             else if (currentStatus.safety == SafetyState::EMERGENCY) strcpy(statusBuf, "EMERGENCY");
+            // Предупреждение о пределе не вытесняет тревоги.
+            else if (currentStage==Stage::TELO && currentStatus.bodyLimit) {
+                const int code=currentStatus.bodyLimit;
+                strcpy(statusBuf,code==1?"BODY MIN":code==2?"BODY MAX":code==3?"BODY SPEED 0":"BCAP 0");
+            }
             else strcpy(statusBuf, "NORMA");
             
             snprintf(buf, sizeof(buf), "%5.2f %-14s", data.tsar.value, statusBuf);
@@ -2858,7 +2886,8 @@ void ProcessEngine::updateRectWebInfo() {
         // Публикуем обе скорости с той же коррекцией, что и у команды клапану.
         const float correction = cfg.speedBodyCorr / 100.0f;
         currentStatus.bodySpeedCalc = (cfg.bodyValveNC ? speedTelo : speedShpora) * correction;
-        currentStatus.bodySpeed = isShpora ? speedShpora * correction : currentStatus.bodySpeedCalc;
+        // Для НЗ значение уже записано при выдаче импульса. НО регулируется вручную.
+        if (!cfg.bodyValveNC) currentStatus.bodySpeed=currentStatus.bodySpeedCalc;
         
         // headsSpeed на TELO не нужен (не показываем) - не перезаписываем
         

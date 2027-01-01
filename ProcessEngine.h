@@ -263,6 +263,7 @@ private:
     String formatTimeMMSS(unsigned long seconds) const;
 
     void handleGolovy();
+    void applyBodyPulse(float target, const SystemConfig& cfg);
     void calcValveTiming(float targetSpeed, float capacity, int& openMs, int& closeMs);
     void startStandardGolovy(SystemConfig& cfg);
     void startKssSpit(SystemConfig& cfg);
