@@ -2631,7 +2631,7 @@ void ProcessEngine::changeStage(Stage newStage) {
             // на это время; активная фаза уже завершена, сторож (30 с) не
             // сработает. Не получилось — причина в /system.log, ФИНИШ идёт
             // как шёл. Генератор только пишет файл — на логику не влияет.
-            reportGen.generateFromCsv(telemetry.filePath());
+            reportGen.generateFromCsv(telemetry.filePath(),telemetry.written(),telemetry.loss());
         }
     }
     

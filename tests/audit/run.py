@@ -159,14 +159,17 @@ void profileRequest(FakeServer* server, String content) {
     csv = (ROOT / "TelemetryLogger.cpp").read_text(encoding="utf-8")
     report = (ROOT / "ReportGenerator.cpp").read_text(encoding="utf-8")
     (tmp / "begin29.inc").write_text(extract(csv,r"^void TelemetryLogger::beginProcess\(.*?^\}"),encoding="utf-8")
+    header=(ROOT/"ReportGenerator.h").read_text(encoding="utf-8")
+    (tmp/"report29.inc").write_text(header[header.index("class ReportGenerator {"):header.rindex("#endif")] +
+        report[report.index("// ====="):] + "\n" + extract(csv,r"^void TelemetryLogger::appendLine\(.*?^\}"),encoding="utf-8")
     row = extract(csv, r"^    String row = String\(s.tSec\);.*?^    appendLine\(row\);")
     result = extract(report, r"^        if \(parseF\(fl\[10\], v\)\) \{[^\n]*\n            if \(v > sc.volMax\).*?^        \}")
     parser = extract(report,r"^static bool parseF\(const String& s, float& v\) \{.*?^\}")
     parser = parser.replace("s.charAt(0)","s[0]").replace("isDigit(c)","std::isdigit(c)").replace("s.toFloat()", "String(s).toFloat()")
-    (tmp / "csv25.inc").write_text(parser + "\nstatic String csv25(const TelemetrySample& s) {\n" +
+    (tmp / "csv25.inc").write_text(parser.replace("parseF(","parseF25(") + "\nstatic String csv25(const TelemetrySample& s) {\n" +
         row.replace("appendLine(row);","return row;") +
         "\n}\nstatic float report25(String* fl) { float v; struct { float volMax=0,volHeadsLast=-1; bool hasHeads=false; } sc;\n" +
-        result + "\n return sc.volHeadsLast;\n}\n",encoding="utf-8")
+        result.replace("parseF(","parseF25(") + "\n return sc.volHeadsLast;\n}\n",encoding="utf-8")
     exe = tmp / "model"
     execute([os.environ.get("CXX", "g++"), "-std=c++17", "-I.", "engine.cpp", "-o", str(exe)], tmp)
     return exe
@@ -193,6 +196,7 @@ CASES = [
       for v in (1,2,3) for mode in range(6) if (v!=3 or mode in (2,3,4))],
     *[("A22",f"typeLock.{n}",ONCE,"1",None) for n in range(24)],
     ("A17", "kssLock", RECT, "1", None),
+    *[("A29",f"report29.{n}",ONCE,"1",None) for n in range(26)],
     *[("A29",f"archive29.{n}",ONCE,"1",None) for n in range(25)],
     ("A28", "legacyValve", ONCE, "1", None),
     ("A28", "wizardGuard", BOTH, "1", None),

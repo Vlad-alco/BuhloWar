@@ -2,6 +2,7 @@
 #include "config.h"
 #include <time.h>
 #include <math.h>
+#include <cmath>
 #include <stdlib.h>
 
 // ==================== Этап 6 (С44, шаг 6.2): ГЕНЕРАТОР HTML-ОТЧЁТА ====================
@@ -77,21 +78,30 @@ static int splitCsv(const String& line, String* f, int maxF) {
     return count;
 }
 
-// Числа: наши клетки либо пустые (нет данных), либо правильные числа —
-// проверяем первый символ, остальное доверяем toFloat().
+// Принимаем число целиком. Частично прочитанное число не является нулём.
 static bool parseF(const String& s, float& v) {
-    if (!s.length()) return false;
-    char c = s.charAt(0);
-    if (!(isDigit(c) || c == '-' || c == '.')) return false;
-    v = s.toFloat();
-    return true;
+    bool dot=false, digit=false;
+    for (unsigned i=0;i<s.length();i++) {
+        char c=s.charAt(i);
+        if (!i && c=='-') continue;
+        if (!dot && c=='.') { dot=true; continue; }
+        if (c<'0' || c>'9') return false;
+        digit=true;
+    }
+    if (!digit) return false;
+    v=strtof(s.c_str(),nullptr);
+    return std::isfinite(v) && fabsf(v)<1e30f;
 }
 
 static bool parseUL(const String& s, unsigned long& v) {
     if (!s.length()) return false;
-    char* end = nullptr;
-    v = strtoul(s.c_str(), &end, 10);
-    return (end != nullptr && end != s.c_str() && *end == '\0');
+    v=0;
+    for (unsigned i=0;i<s.length();i++) {
+        unsigned d=s.charAt(i)-'0';
+        if (d>9 || v>(UINT32_MAX-d)/10) return false;
+        v=v*10+d;
+    }
+    return true;
 }
 
 // Красивая верхняя граница оси: 1/2/2.5/5 × 10^n, не меньше v.
@@ -228,48 +238,113 @@ static void parseCsvName(const String& csvPath, String& procRaw, String& dateStr
 
 // ==================== ЧТЕНИЕ CSV ====================
 
-// Читает ОДНУ строку из открытого CSV. Каждое чтение — под общим sdMutex:
-// между строками другие задачи (лог, веб) спокойно работают с SD. Если
-// мьютекс занят — ждём и повторяем ТУ ЖЕ строку (позиция файла не меняется).
-// false = файл кончился (или SD занята дольше ~1 с — тогда отчёт строится
-// по прочитанному, данные всё равно правильные).
-static bool readLine(File& f, String& line) {
-    for (int attempt = 0; attempt < 20; attempt++) {
-        SDScopeLock lock;
-        if (!lock.locked) { delay(50); continue; }
-        if (!f.available()) return false;
-        line = f.readStringUntil('\n');
-        return true;
+// Оба прохода получают строки по одним правилам. Держим замок только для чтения блока.
+struct CsvReader {
+    File& file;
+    size_t remaining, pos=0, used=0;
+    uint8_t bytes[512];
+    int total=0, valid=0;
+    unsigned long last=0;
+    uint32_t fingerprint=2166136261u;
+    bool gap=false, header=true;
+    String reason;
+    CsvReader(File& f,size_t size):file(f),remaining(size){}
+    void issue(const char* note) {
+        if (reason.indexOf(note)<0) {
+            if (reason.length()) reason+=". ";
+            reason+=note;
+        }
+        gap=true;
     }
-    return false;
-}
+    bool refill() {
+        for (int attempt=0;attempt<3;attempt++) {
+            SDScopeLock lock;
+            if (!lock.locked) {
+                if (attempt==2) issue("SD занята");
+                continue;
+            }
+            pos=0;
+            used=file.read(bytes,remaining<sizeof(bytes)?remaining:sizeof(bytes));
+            if (used && used<=remaining && used<=sizeof(bytes)) {
+                remaining-=used;
+                return true;
+            }
+            if (attempt==2) issue("Ошибка чтения CSV");
+        }
+        return false;
+    }
+    bool next(String* fields, unsigned long& t) {
+        gap=false;
+        while (pos<used || remaining) {
+            String line;
+            bool complete=false, damaged=false;
+            int separators=0;
+            while (pos<used || remaining) {
+                if (pos==used && !refill()) return false;
+                char c=bytes[pos++];
+                fingerprint=(fingerprint^uint8_t(c))*16777619u;
+                if (c=='\n') { complete=true; break; }
+                if (c==';') ++separators;
+                if (!c || line.length()>=512 || !line.concat(&c,1)) damaged=true;
+            }
+            if (header) {
+                header=false;
+                if (damaged || !complete || separators!=15 ||
+                    !(line.startsWith("sec;") || line.startsWith("\xEF\xBB\xBFsec;"))) {
+                    issue("Повреждён заголовок CSV");
+                    return false;
+                }
+                continue;
+            }
+            ++total;
+            if (!complete || damaged || separators!=15 || splitCsv(line,fields,16)!=16 ||
+                !parseUL(fields[0],t) || !fields[1].length()) {
+                issue("Повреждена строка CSV");
+                continue;
+            }
+            bool good=true;
+            for (int k=2;k<12;k++) {
+                float value;
+                if (!fields[k].length() && k!=8 && k!=9) continue;
+                if (!parseF(fields[k],value) || (k>=8 && value<0)) good=false;
+            }
+            for (int k=12;k<16;k++) if (fields[k]!="0" && fields[k]!="1") good=false;
+            if (!good) { issue("Ошибка числа в CSV"); continue; }
+            if (valid && t<last) { issue("Время идёт назад"); continue; }
+            if (valid && t-last>CSV_INTERVAL_SEC+1) issue("Пропуск по времени");
+            ++valid;
+            last=t;
+            return true;
+        }
+        return false;
+    }
+};
 
 // ==================== ПРОХОД 1: СКАН ====================
 bool ReportGenerator::scanCsv(const String& csvPath, Scan& sc) {
     File f;
+    size_t size=0;
     {
         SDScopeLock lock;
         if (!lock.locked) { Serial.println("[Report] SD занята — скан пропущен"); return false; }
         f = SD.open(csvPath, FILE_READ);
+        if (f) size=f.size();
     }
     if (!f) {
         logger.log("ОТЧЁТ: не удалось открыть CSV: " + csvPath);
         return false;
     }
 
-    String line, fl[16];
-    bool header = true;               // первая строка = BOM + заголовок колонок
-    while (readLine(f, line)) {
-        line.trim();
-        if (header) { header = false; continue; }
-        if (!line.length()) continue;
-        int n = splitCsv(line, fl, 16);
-        if (n < 12) continue;         // строка неполная — мимо (объёмы не дошли)
-        unsigned long t;
-        if (!parseUL(fl[0], t)) continue;
+    CsvReader rows(f,size);
+    String fl[16];
+    unsigned long t;
+    while (rows.next(fl,t)) {
         sc.rowCount++;
         if (sc.rowCount == 1) sc.t0 = t;
         sc.t1 = t;
+        // Не переносим старые значения в отсутствующие поля последней строки.
+        sc.hasHeads=sc.hasBody=false;
+        sc.strengthLast=0;
 
         float v;
         for (int k = 0; k < 4; k++) {                       // температуры: колонки 2..5
@@ -297,7 +372,7 @@ bool ReportGenerator::scanCsv(const String& csvPath, Scan& sc) {
 
         String stg = fl[1];
         if (stg.length()) {                                         // сегменты этапов
-            if (sc.segs.empty() || sc.segs.back().name != stg) {
+            if (rows.gap || sc.segs.empty() || sc.segs.back().name != stg) {
                 StageSeg seg;
                 seg.t0 = t; seg.t1 = t; seg.name = stg;
                 sc.segs.push_back(seg);
@@ -306,7 +381,10 @@ bool ReportGenerator::scanCsv(const String& csvPath, Scan& sc) {
             }
         }
     }
-    f.close();
+    sc.readCount=rows.total;
+    sc.fingerprint=rows.fingerprint;
+    sc.reason=rows.reason;
+    { SDScopeLock lock; if (lock.locked) f.close(); }
     return true;
 }
 
@@ -316,10 +394,12 @@ bool ReportGenerator::scanCsv(const String& csvPath, Scan& sc) {
 bool ReportGenerator::collectPoints(const String& csvPath, const Scan& sc,
                                     const Scales& ks, String* pts, int* cnt) {
     File f;
+    size_t size=0;
     {
         SDScopeLock lock;
         if (!lock.locked) { Serial.println("[Report] SD занята — точки пропущены"); return false; }
         f = SD.open(csvPath, FILE_READ);
+        if (f) size=f.size();
     }
     if (!f) return false;
 
@@ -337,36 +417,28 @@ bool ReportGenerator::collectPoints(const String& csvPath, const Scan& sc,
     unsigned long span = (sc.t1 > sc.t0) ? (sc.t1 - sc.t0) : 1;
     float pxPerSec = (float)PLOT_W / (float)span;
 
-    String line, fl[16];
-    bool header = true;
-    int rowIdx = -1;
-    while (readLine(f, line)) {
-        line.trim();
-        if (header) { header = false; continue; }
-        if (!line.length()) continue;
-        int n = splitCsv(line, fl, 16);
-        if (n < 12) continue;
-        unsigned long t;
-        if (!parseUL(fl[0], t)) continue;
-        rowIdx++;
-        bool keep = (rowIdx % stride == 0) || (rowIdx == sc.rowCount - 1);
-        if (!keep) continue;
-
-        float x = pxOf(t, sc.t0, pxPerSec);
-        float v;
-        for (int k = 0; k < 4; k++) {
-            if (parseF(fl[2 + k], v)) {
-                addPt(pts[k], x, pyOf(v, ks.tLo, ks.tHi));
-                cnt[k]++;
-            }
+    CsvReader rows(f,size);
+    String fl[16];
+    unsigned long t;
+    bool gap[8]={};
+    while (rows.next(fl,t)) {
+        const int rowIdx=rows.valid-1;
+        const bool keep=(rowIdx%stride==0 || rows.valid==sc.rowCount);
+        if (t<sc.t0 || t>sc.t1) { rows.issue("Изменились данные"); break; }
+        for (int k=0;k<8;k++) {
+            float v;
+            if (rows.gap) gap[k]=true;
+            if (!parseF(fl[k<4?k+2:k+4],v)) { gap[k]=true; continue; }
+            if (!keep) continue;
+            // M начинает новый участок SVG. Через пропуск линию не проводим.
+            if (gap[k] && cnt[k]) pts[k]+=" M";
+            gap[k]=false;
+            addPt(pts[k],pxOf(t,sc.t0,pxPerSec),pyOf(v,k<4?ks.tLo:0,k<4?ks.tHi:k<6?ks.sHi:ks.vHi));
+            ++cnt[k];
         }
-        if (parseF(fl[8], v))  { addPt(pts[4], x, pyOf(v, 0, ks.sHi)); cnt[4]++; }
-        if (parseF(fl[9], v))  { addPt(pts[5], x, pyOf(v, 0, ks.sHi)); cnt[5]++; }
-        if (parseF(fl[10], v)) { addPt(pts[6], x, pyOf(v, 0, ks.vHi)); cnt[6]++; }
-        if (parseF(fl[11], v)) { addPt(pts[7], x, pyOf(v, 0, ks.vHi)); cnt[7]++; }
     }
-    f.close();
-    return true;
+    { SDScopeLock lock; if (lock.locked) f.close(); }
+    return rows.valid==sc.rowCount && rows.total==sc.readCount && rows.fingerprint==sc.fingerprint;
 }
 
 // ==================== ЗАПИСЬ ФАЙЛА ОТЧЁТА ====================
@@ -375,6 +447,7 @@ bool ReportGenerator::outOpen(const String& repPath) {
     SDScopeLock lock;
     if (!lock.locked) { Serial.println("[Report] SD занята — отчёт не начат"); return false; }
     SD.mkdir("/report");              // не помешает: папку уже создаёт beginProcess
+    if (SD.exists(repPath)) return false;
     out = SD.open(repPath, FILE_WRITE);   // создать/очистить
     return (bool)out;
 }
@@ -483,8 +556,8 @@ void ReportGenerator::writeSeries(const String& pts, int cnt, const char* color)
         }
         return;
     }
-    outWrite("<polyline fill=\"none\" stroke=\"" + String(color) +
-             "\" stroke-width=\"2\" stroke-linejoin=\"round\" stroke-linecap=\"round\" points=\"" +
+    outWrite("<path fill=\"none\" stroke=\"" + String(color) +
+             "\" stroke-width=\"2\" stroke-linejoin=\"round\" stroke-linecap=\"round\" d=\"M" +
              pts + "\"/>\n");
 }
 
@@ -525,15 +598,25 @@ bool ReportGenerator::writeHtml(const String& repPath, const String& csvPath,
     h += "<div class=\"sub\">" + escHtml(procLabel(procRaw));
     if (dateStr.length()) h += " · старт " + escHtml(dateStr);
     else h += " · время старта неизвестно (часы не были синхронизированы)";
-    h += "</div>\n<table class=\"sum\">\n";
-    h += "<tr><td>Длительность</td><td>" + fmtDur(sc.t1 - sc.t0) + "</td></tr>\n";
-    h += "<tr><td>Головы, итого</td><td>" + (sc.hasHeads ? fmtNum(sc.volHeadsLast, 2) + " л" : String("—")) + "</td></tr>\n";
-    h += "<tr><td>Тело, итого</td><td>" + (sc.hasBody ? fmtNum(sc.volBodyLast, 2) + " л" : String("—")) + "</td></tr>\n";
-    if (sc.strengthLast > 0)
-        h += "<tr><td>Крепость в струе (в конце)</td><td>" + fmtNum(sc.strengthLast, 1) + " %</td></tr>\n";
+    h += "</div>";
+    const bool partial=sc.reason.length()>0;
+    if (partial) {
+        h+="<p role=\"alert\" style=\"color:#a32b18\"><b>НЕПОЛНЫЙ ОТЧЁТ</b> · "+escHtml(sc.reason)+
+           "</p><p>Прочитано строк: "+String(sc.readCount)+", достоверных: "+String(sc.rowCount)+
+           ". Последний достоверный момент: "+String(sc.t1)+" с от запуска.</p>";
+    }
+    h+="<table class=\"sum\">\n";
+    h+=partial?"<tr><td>Период данных":"<tr><td>Длительность";
+    h+="</td><td>"+fmtDur(sc.t1-sc.t0)+"</td></tr>\n";
+    String label=partial?"промежуточно":"итого";
+    h+="<tr><td>Головы, "+label+"</td><td>"+(sc.hasHeads?fmtNum(sc.volHeadsLast,2)+" л":String("—"))+"</td></tr>\n";
+    h+="<tr><td>Тело, "+label+"</td><td>"+(sc.hasBody?fmtNum(sc.volBodyLast,2)+" л":String("—"))+"</td></tr>\n";
+    if (sc.strengthLast>0)
+        h+="<tr><td>Крепость в последней строке</td><td>"+fmtNum(sc.strengthLast,1)+" %</td></tr>\n";
     h += "</table>\n</div>\n";
     if (!outWrite(h)) { outClose(repPath, true); return false; }
 
+    if (sc.graphs) {
     // ---------- график 1: температуры (с полосами этапов) ----------
     {
         const char* nm[4] = {"Куб", "Царга", "TSA", "Вода"};
@@ -588,6 +671,7 @@ bool ReportGenerator::writeHtml(const String& repPath, const String& csvPath,
     }
     if (outFailed) { outClose(repPath, true); return false; }
 
+    }
     // ---------- подвал ----------
     h = "<div class=\"foot\">BuhloWar v2.0 · строк данных: " + String(sc.rowCount) +
         " · источник: " + escHtml(baseNameOf(csvPath));
@@ -601,7 +685,7 @@ bool ReportGenerator::writeHtml(const String& repPath, const String& csvPath,
 }
 
 // ==================== ВХОД ====================
-bool ReportGenerator::generateFromCsv(const String& csvPath) {
+bool ReportGenerator::generateFromCsv(const String& csvPath, unsigned long written, const String& loss) {
     if (!csvPath.length()) {
         // CSV не открывался (SD была недоступна на старте процесса)
         Serial.println("[Report] CSV нет — отчёт не строится");
@@ -610,7 +694,10 @@ bool ReportGenerator::generateFromCsv(const String& csvPath) {
 
     // --- проход 1: скан ---
     Scan sc;
-    if (!scanCsv(csvPath, sc)) return false;
+    if (!scanCsv(csvPath,sc)) { logger.log("ОТЧЁТ: ошибка доступа к CSV "+csvPath); return false; }
+    if (loss.length()) sc.reason+=" "+loss;
+    if (written!=(unsigned long)sc.readCount) sc.reason+=" Число строк не совпадает с записью";
+    if (sc.reason.length()) logger.log("ОТЧЁТ: "+sc.reason);
     if (sc.rowCount == 0) {
         logger.log("ОТЧЁТ: в CSV нет строк данных — отчёт не строится: " + csvPath);
         return false;
@@ -646,10 +733,21 @@ bool ReportGenerator::generateFromCsv(const String& csvPath) {
     // --- проход 2: точки ---
     String pts[8];
     int cnt[8];
-    if (!collectPoints(csvPath, sc, ks, pts, cnt)) return false;
+    if (!collectPoints(csvPath, sc, ks, pts, cnt)) {
+        sc.graphs=false;
+        sc.reason+=" Второй проход не подтвердил данные, графики пропущены";
+        logger.log("ОТЧЁТ: "+sc.reason);
+    }
 
     // --- сборка HTML ---
-    if (!writeHtml(repPath, csvPath, sc, ks, procRaw, dateStr, pts, cnt)) return false;
+    // Под именем готового отчёта появляется только полностью записанный файл.
+    String temp=repPath+".part";
+    bool saved=writeHtml(temp,csvPath,sc,ks,procRaw,dateStr,pts,cnt);
+    if (saved) {
+        SDScopeLock lock;
+        saved=lock.locked && !SD.exists(repPath) && SD.rename(temp,repPath);
+    }
+    if (!saved) {logger.log("ОТЧЁТ: не удалось сохранить "+repPath);return false;}
 
     logger.log("ОТЧЁТ: создан " + repPath + " (строк данных: " + String(sc.rowCount) + ")");
     return true;

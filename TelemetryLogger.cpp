@@ -25,6 +25,7 @@ static String telemetryBaseName(const String& n) {
 void TelemetryLogger::beginProcess(const String& processName) {
     open=false;
     rowsWritten=0;
+    writeError="";
     csvName=csvPath="";
     String note;
     {
@@ -102,6 +103,7 @@ void TelemetryLogger::endProcess() {
     if (!open) return;   // Идемпотентно: второй путь выхода уже закрыл файл
     open = false;
     // Итог в «человеческий» лог: видно, что отчёт этого прогона готов к шагу 6.2.
+    if (writeError.length()) logger.log("CSV: "+writeError+" "+csvName);
     logger.log("CSV: телеметрия завершена: " + csvName
              + " (строк: " + String((unsigned long)rowsWritten) + ")");
 }
@@ -130,7 +132,7 @@ void TelemetryLogger::appendLine(const String& line) {
     if (!lock.locked) {
         // Мьютекс не достался (кто-то долго читает SD) — лучше потерять одну
         // строку графика, чем блокировать поток процесса.
-        Serial.println("[Telemetry] SD занята — строка CSV пропущена");
+        if (!writeError.length()) writeError="SD занята при записи строки";
         return;
     }
     const int maxRetries = 3;
@@ -141,11 +143,16 @@ void TelemetryLogger::appendLine(const String& line) {
         delay(10);   // Пауза между попытками
     }
     if (!file) {
-        Serial.println("[Telemetry] Не удалось открыть " + csvPath + " — строка пропущена");
+        if (!writeError.length()) writeError="CSV не открылся для записи строки";
         return;
     }
-    file.println(line);
+    // При короткой записи не повторяем уже записанную часть строки.
+    const bool complete=file.println(line)==line.length()+2;
     file.close();
+    if (!complete) {
+        if (!writeError.length()) writeError="Строка CSV записана не полностью";
+        return;
+    }
     rowsWritten++;
     Serial.println("CSV: " + line);   // Дублируем в Serial для отладки
 }

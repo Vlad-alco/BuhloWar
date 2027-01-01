@@ -54,6 +54,14 @@ struct String : string {
     String(char c) : string(1, c) {}
     template<class T, std::enable_if_t<std::is_arithmetic_v<T>, int> = 0>
     String(T x, int = 2) : string(std::to_string(x)) {}
+    char charAt(unsigned i) const{return at(i);}
+    int lastIndexOf(char c)const{return rfind(c)==npos?-1:int(rfind(c));}
+    bool startsWith(const string& s)const{return find(s)==0;}
+    using string::replace;
+    void replace(const string& a,const string& b){
+        size_t pos=0;
+        while((pos=find(a,pos))!=npos){string::replace(pos,a.size(),b);pos+=b.size();}
+    }
     String substring(int a, int b = 10000) const { return substr(a, b - a); }
     template<class T> int indexOf(T item, int start = 0) const {
         auto i = find(item, start);

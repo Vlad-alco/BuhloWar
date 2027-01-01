@@ -74,9 +74,12 @@ public:
     const String& fileName() const { return csvName; }  // Имя файла без папки
     // Полный путь текущего/последнего CSV ("/data/run_...csv") — вход для
     // генератора отчёта (шаг 6.2). После endProcess путь сохраняется.
+    unsigned long written() const { return rowsWritten; }
+    const String& loss() const { return writeError; }
     const String& filePath() const { return csvPath; }
 
 private:
+    String writeError;  // Первая причина неполноты, даже если SD снова доступна.
     bool open = false;                 // Открыт ли файл текущего прогона
     String csvPath = "";               // Полный путь "/data/run_....csv"
     String csvName = "";               // Только имя файла (для логов)

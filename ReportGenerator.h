@@ -37,7 +37,7 @@ class ReportGenerator {
 public:
     // Построить отчёт по CSV. csvPath — полный путь "/data/run_RECT_...csv".
     // Отчёт ложится рядом: "/report/report_RECT_...html". true = записан.
-    bool generateFromCsv(const String& csvPath);
+    bool generateFromCsv(const String& csvPath, unsigned long written, const String& loss);
 
 private:
     // --- сегмент этапа для цветных полос под графиком температур ---
@@ -49,6 +49,10 @@ private:
 
     // --- результат прохода 1 (скан): только числа и короткий список этапов ---
     struct Scan {
+        String reason;
+        int readCount=0;
+        uint32_t fingerprint=0;
+        bool graphs=true;
         int rowCount = 0;                  // строк данных (без строки заголовка)
         unsigned long t0 = 0;              // первая секунда прогона
         unsigned long t1 = 0;              // последняя секунда прогона

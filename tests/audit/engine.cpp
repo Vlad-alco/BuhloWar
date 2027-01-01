@@ -35,7 +35,7 @@ bool powered() {
 void TelemetryLogger::beginProcess(const String&) { open = true; rows.clear(); }
 void TelemetryLogger::endProcess() { open = false; }
 void TelemetryLogger::writeRow(const TelemetrySample& s) { rows.push_back(s); }
-bool ReportGenerator::generateFromCsv(const String&) {
+bool ReportGenerator::generateFromCsv(const String&,unsigned long,const String&) {
     ++reports;
     reportPowered |= powered();
     clockms += 1100; // Искусственная задержка записи, не измерение длительности на ESP32.
@@ -142,6 +142,100 @@ struct Endpoint {
 #include "extracted.inc"
 #include <sstream>
 #include "csv25.inc"
+// А29. Подменяем файловую систему, но строим HTML настоящим генератором.
+namespace report29 {
+int mode=0, pass=0, waits=0;
+String csv,html,temp;
+enum {FILE_READ,FILE_WRITE,FILE_APPEND};
+bool isDigit(char c){return c>='0'&&c<='9';}
+struct SDScopeLock {
+    bool locked=!(mode==13 && pass==1 && waits++<3);
+};
+struct File {
+    bool active=false;
+    size_t pos=0;
+    operator bool() const{return active;}
+    void close(){active=false;}
+    size_t size(){return csv.size();}
+    size_t read(uint8_t* buf,size_t n){
+        if(mode==12 && pass==1 && pos)return 0;
+        if(mode==14 && pass==2)return 0;
+        if(mode==12)n=std::min(n,csv.find('\n',csv.find('\n')+1)+1);
+        memcpy(buf,csv.data()+pos,n);pos+=n;return n;
+    }
+    size_t print(String part){
+        if(mode==15)return 1;
+        temp+=part;return part.length();
+    }
+    size_t println(String line){return mode==24?1:line.length()+2;}
+};
+struct Card {
+    File open(String path,int access){
+        if(access==FILE_READ){
+            ++pass;
+            if(mode==11)return {};
+            if(mode==19 && pass==2)csv[csv.find("78.1")]='6';
+        }
+        if(access==FILE_WRITE && mode==16)return {};
+        if(access==FILE_APPEND && mode==25)return {};
+        return {true};
+    }
+    bool exists(String path){return mode==17 && path.endsWith(".html");}
+    bool rename(String a,String b){if(mode==18)return false;html=temp;return true;}
+    bool remove(String path){temp.clear();return true;}
+    void mkdir(String){}
+} SD;
+struct TelemetryLogger {
+    String csvPath,writeError;
+    unsigned long rowsWritten=0;
+    void appendLine(const String&);
+};
+#include "report29.inc"
+void check(int n){
+    mode=n;
+    if(n>=23){
+        TelemetryLogger log;log.appendLine("row");
+        assert(log.rowsWritten==(n==23));
+        assert(bool(log.writeError.length())==(n!=23));return;
+    }
+    csv="sec;stage;2;3;4;5;6;7;8;9;10;11;12;13;14;15\r\n";
+    auto row=[](String sec,String temp){
+        return String(sec+";TELO;"+temp+";78.1;;;60;760;500;0;0.10;0.25;1;0;0;1\r\n");
+    };
+    csv+=row("1","80");
+    String line=row("12","81");
+    switch(n){
+        case 1:line=row("12","");break;
+        case 2:line=row("12","8bad");break;
+        case 3:line=row("0","81");break;
+        case 4:line=row("4294967296","81");break;
+        case 5:line="12;TELO\n";break;
+        case 6:line="\n";break;
+        case 7:line=row("12","-.");break;
+        case 8:line=row("99","81");break;
+        case 9:csv="";line="";break;
+        case 10:line.pop_back();break;
+        case 21:line="";break;
+        case 22:line=row("12","nan");break;
+    }
+    csv+=line;
+    if(n==1 || n==2)csv+=row("14","82");
+    ReportGenerator gen;
+    bool ok=gen.generateFromCsv("/data/run_RECT_20270101_1010_N3.csv",n==21?1:n==1||n==2?3:2,n==20?"Потеря записи":"");
+    bool failed=n==9 || n==11 || n==13 || (n>=15&&n<=18);
+    assert(ok!=failed && html.empty()==failed);
+    if(failed)return;
+    const bool partial=n!=0 && n!=1 && n!=21;
+    assert(html.endsWith("</html>\n"));
+    assert((html.indexOf("НЕПОЛНЫЙ ОТЧЁТ")>=0)==partial);
+    assert((html.indexOf("Головы, итого")<0)==partial);
+    if(n==1 || n==2)assert(html.indexOf(" M ")>=0);
+    if(n==14 || n==19)assert(html.indexOf("<svg")<0 && html.indexOf("графики пропущены")>=0);
+    if(n==3)assert(html.indexOf("Время идёт назад")>=0);
+    if(n==12)assert(html.indexOf("Ошибка чтения CSV")>=0);
+}
+}
+
 // Настоящие начало телеметрии и ротация с отказами памяти и SD.
 namespace model29 {
 using nvs_handle_t=int;
@@ -193,7 +287,7 @@ struct Card {
 struct Log {String warning;void log(String s){if(s.indexOf("CSV: телеметрия начата")!=0)warning=s;}} logger;
 #include "ArchiveOrder.h"
 struct TelemetryLogger {
-    bool open=false;unsigned rowsWritten=0;String csvName,csvPath;
+    bool open=false;unsigned rowsWritten=0;String csvName,csvPath,writeError;
     String buildBaseName(String p){return "run_"+p+"_20270101_1010";}
     void beginProcess(const String&);
 };
@@ -1694,6 +1788,7 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if(test.rfind("report29.",0)==0){report29::check(std::stoi(test.substr(9)));out<<1;return 0;}
     if(test.rfind("archive29.",0)==0){model29::check(std::stoi(test.substr(10)));out<<1;return 0;}
     // Настройки и профиль при работе, на паузе, после СТОП и после завершения.
     if (test.rfind("live.",0) == 0) {
