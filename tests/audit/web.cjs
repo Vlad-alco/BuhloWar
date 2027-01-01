@@ -77,6 +77,31 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if (process.argv[2] === 'wizardTable') {
+        for(const fn of ['closeCalibWizard','renderTable','finishTable','nextValve'])
+            vm.runInContext(source(html,fn),ctx);
+        for(const id of ['calib-summary','calib-commit','calib-repeat','calib-wizard-panel']) nodes[id]={style:{}};
+        ctx.calibWizard={step:1};
+        const actions=[];
+        ctx._calibSend=(cmd,extra)=>actions.push([cmd,extra?.valve]);
+        await ctx.closeCalibWizard();
+        assert.equal(actions.length,0);
+        const w=ctx.currentData.calibWizard={active:true,step:2,original:[120,350,480],pending:[135,0,475]};
+        await ctx.closeCalibWizard();
+        assert.equal(actions.pop()[0],'CALIB_CANCEL');
+        w.step=5;
+        ctx.renderTable(w);
+        assert.match(nodes['calib-summary'].textContent,/120 → 135.*\n.*350 → 350.*\n.*480 → 475/);
+        ctx.confirm=()=>false;
+        await ctx.finishTable(false); await ctx.finishTable(true);
+        assert.equal(actions.length,0);
+        ctx.confirm=()=>true;
+        await ctx.nextValve(2);
+        assert.deepEqual(actions.pop(),['CALIB_START_DRY',2]);
+        await ctx.finishTable(false); assert.equal(actions.pop()[0],'CALIB_DISCARD');
+        await ctx.finishTable(true); assert.equal(actions.pop()[0],'CALIB_COMMIT');
+        return 'ok';
+    }
     if (process.argv[2] === 'profiles') {
         vm.runInContext(source(html,'saveProfile')+'\n'+source(html,'showLoadProfilePanel'),ctx);
         const make=()=>({children:[],style:{},appendChild(b){this.children.push(b);}});
@@ -420,7 +445,7 @@ async function probe(file, landscape) {
         const buttons = [{},{},{}], panel = {style:{}};
         let sent = 0;
         const wizardCtx = vm.createContext({
-            currentData:{}, calibWizard:{step:0,measurementId:987}, _getValveNum:()=>1,
+            crypto:require('node:crypto').webcrypto,setTimeout:noop,clearTimeout:noop,currentData:{}, calibWizard:{step:0,measurementId:987}, _getValveNum:()=>1,
             document:{querySelectorAll:()=>buttons,getElementById:id=>id==='calib-wizard-panel'?panel:null},
             fetch:async(url,opt)=>{assert.equal(JSON.parse(opt.body).measurementId,987);sent++;return {ok:true};}
         });

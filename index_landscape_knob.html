@@ -2203,27 +2203,31 @@
                 <p style="color:#4a5568;font-size:10px;text-align:center;margin-bottom:12px;">Шаг: 1 мл</p>
                 <div id="calib-input-error" role="alert"></div>
                 <button onclick="sendCalibRedo()" class="dialog-btn">Повторить замер</button>
-                <button onclick="submitCalibVolume()" class="dialog-btn dialog-btn-blue" style="width:100%;" id="btn-calib-submit">РАССЧИТАТЬ И СОХРАНИТЬ</button>
+                <button onclick="submitCalibVolume()" class="dialog-btn dialog-btn-blue" style="width:100%;" id="btn-calib-submit">РАССЧИТАТЬ</button>
             </div>
 
             <!-- Step 5: Result -->
             <div id="calib-step-5" class="calib-step" style="display:none;">
-                <div style="background:rgba(0,255,136,0.04);border:1px solid rgba(0,255,136,0.15);border-radius:6px;padding:16px;margin-bottom:12px;text-align:center;">
-                    <p style="color:#8a95a8;font-size:12px;" id="calib-result-label">Capacity:</p>
-                    <p style="font-size:28px;font-weight:700;color:var(--neon-green);" id="calib-result-single"><span id="calib-result-cap">--</span> <span style="font-size:14px;">мл/мин</span></p>
+                <strong>Итог · было → станет, мл/мин</strong>
+                <pre id="calib-summary" style="line-height:1.8;padding:12px 0"></pre>
+                <div style="display:grid;gap:8px;color:white">
+                    <button style="background:#156554;padding:10px" id="calib-commit" onclick="finishTable(true)">Сохранить и завершить</button>
+                    <button id="calib-repeat" style="background:#25486a;padding:8px" onclick="sendCalibRedo()">Повторить замер этого клапана</button>
+                    <div>Ещё один пролив</div>
+                    <button style="background:#25486a;padding:8px" onclick="nextValve(1)">Головы</button>
+                    <button style="background:#25486a;padding:8px" onclick="nextValve(2)">Тело НЗ</button>
+                    <button style="background:#25486a;padding:8px" onclick="nextValve(3)">Тело НО</button>
+                    <button style="background:#633442;padding:8px" onclick="finishTable(false)">Отменить изменения</button>
                 </div>
-                <p style="color:var(--neon-green);font-size:12px;text-align:center;margin-bottom:12px;">Сохранено!</p>
-                <button onclick="closeCalibWizard()" class="dialog-btn dialog-btn-gray" style="width:100%;">ЗАКРЫТЬ</button>
             </div>
 
-            <!-- Step Warn: sanity-предупреждение (Этап 2.2) -->
             <div id="calib-step-warn" class="calib-step" style="display:none;">
                 <div style="background:rgba(255,80,80,0.06);border:1px solid rgba(255,80,80,0.35);border-radius:6px;padding:14px;margin-bottom:12px;text-align:center;">
                     <p style="color:var(--neon-red);font-weight:700;font-size:13px;margin-bottom:6px;">ЗАМЕР НЕДОСТОВЕРЕН — ПОВТОРИ</p>
                     <p style="color:#8a95a8;font-size:11px;">Capacity: <span id="calib-warn-cap">--</span> мл/мин</p>
                     <p style="color:#4a5568;font-size:10px;margin-top:6px;">Объём менее 5 мл или capacity менее 20 мл/мин: линия не заполнилась, клапан не открылся или мерили не то.</p>
                 </div>
-                <button onclick="sendCalibSaveAnyway()" id="btn-calib-save-anyway" class="dialog-btn dialog-btn-blue" style="width:100%;margin-bottom:8px;">СОХРАНИТЬ ВСЁ РАВНО</button>
+                <button onclick="sendCalibSaveAnyway()" id="btn-calib-save-anyway" class="dialog-btn dialog-btn-blue" style="width:100%;margin-bottom:8px;">ПРИНЯТЬ В ТАБЛИЦУ</button>
                 <button onclick="sendCalibRedo()" id="btn-calib-redo" class="dialog-btn dialog-btn-gray" style="width:100%;">ПОВТОРИТЬ ЗАМЕР</button>
             </div>
         </div>
@@ -3780,8 +3784,10 @@
                 const detail = data.sensorErrorMsg?.replace(/NO ADDRESS|NO LINK|NO DATA|INVALID|STALE|RECOVERING/g,
                     key => ({'NO ADDRESS':'не определён','NO LINK':'нет связи','NO DATA':'нет измерения',
                         INVALID:'недостоверное измерение',STALE:'измерение устарело',RECOVERING:'проверка восстановления'})[key]);
-                const reason = {1:'занято',2:'процесс не запущен',3:detail || 'недоступно на этом этапе',4:'авария'}[code];
-                if (reason) commandNotice(request.label + ' — ' + reason);
+                const reason = {1:'занято',2:'процесс не запущен',3:data.calibWizard?.rejection || detail || 'недоступно на этом этапе',4:'авария'}[code];
+                if (request.wizard && reason) alert(data.calibWizard?.rejection || reason);
+                else if (request.wizard && request.done) alert(request.done);
+                else if (reason) commandNotice(request.label + ' — ' + reason);
                 else if (currentData.unknownId === id) {
                     currentData.unknownId = null;
                     commandNotice('');
@@ -4231,11 +4237,27 @@
         function _hideAllCalibSteps(){document.querySelectorAll('.calib-step').forEach(el=>el.style.display='none');}
         function showCalibStep(step){_hideAllCalibSteps();const elId=stepToElId[step]||('calib-step-'+step);const stepEl=document.getElementById(elId);if(stepEl){stepEl.style.display='';calibWizard.step=step;}}
         function _getValveNum(){return calibWizard.valve==='heads'?1:(calibWizard.valve==='body_nc'?2:3);}
-        function _calibSend(cmd,extra){if (!valveWizardAllowed()) return;
-            return fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({cmd,valve:_getValveNum(), measurementId:calibWizard.measurementId},extra||{}))}).then(async response => {
-                if (!response.ok) alert('Команда не принята. ' + await response.text());
+        function _calibSend(cmd,extra) {
+            if (!valveWizardAllowed()) return;
+            // HTTP подтверждает очередь, ответ движка приходит в очередном статусе.
+            const requestId=Array.from(crypto.getRandomValues(new Uint8Array(12)),n=>n.toString(16).padStart(2,'0')).join('');
+            const pending=currentData.waitingCommands ||= {};
+            pending[requestId]={wizard:true,label:'Калибровка',done:cmd==='CALIB_COMMIT'?'Результаты сохранены. Для перехода нажмите «Далее».':
+                cmd==='CALIB_DISCARD'?'Изменения отменены.':'',timer:setTimeout(()=>{
+                    delete pending[requestId];
+                    commandNotice('Результат команды калибровки неизвестен. Проверьте состояние на ESP32.');
+                },5000)};
+            const body=JSON.stringify(Object.assign({cmd,requestId,valve:_getValveNum(),measurementId:calibWizard.measurementId},extra||{}));
+            return fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body}).then(async response=>{
+                if (!response.ok) {
+                    clearTimeout(pending[requestId]?.timer);
+                    delete pending[requestId];
+                    alert('Команда не принята. '+await response.text());
+                }
                 return response;
-            });}
+            }).catch(()=>commandNotice('Нет ответа ESP32. Проверьте состояние мастера.'));
+        }
+
         function _showProg(cid,bid,tid,el,tot){const c=document.getElementById(cid);if(c)c.style.display='';const b=document.getElementById(bid);if(b)b.style.width=(el/tot*100)+'%';const t=document.getElementById(tid);if(t)t.textContent=el+' / '+tot+' с';}
         function _resetBtn(bid,pid){const b=document.getElementById(bid);if(b)b.style.display='';const p=document.getElementById(pid);if(p)p.style.display='none';}
 
@@ -4246,12 +4268,38 @@
             showCalibStep(1);const panel=document.getElementById('calib-wizard-panel');if(panel)panel.style.display='flex';
         }
 
-        async function closeCalibWizard(){
-            if(calibWizard.timerInterval){clearInterval(calibWizard.timerInterval);calibWizard.timerInterval=null;}
-            try{await _calibSend('CALIB_CANCEL');}catch(e){}
-            calibWizard.step=0;calibWizard.volume=0;calibWizard._lastInputStep=0;
-            const panel=document.getElementById('calib-wizard-panel');if(panel)panel.style.display='none';
-            _resetBtn('btn-calib-dry-start','calib-dry-progress');_resetBtn('btn-calib-flush-start','calib-flush-progress');_resetBtn('btn-calib-cap-start','calib-cap-progress');
+        // Сессия живёт на плате. Закрытие предварительного окна локально.
+        async function closeCalibWizard() {
+            const w=currentData.calibWizard;
+            if (w?.active) {
+                if (w.step!==5) await _calibSend('CALIB_CANCEL');
+                return;
+            }
+            calibWizard.step=calibWizard.measurementId=calibWizard.volume=calibWizard._lastInputStep=0;
+            document.getElementById('calib-wizard-panel').style.display='none';
+        }
+
+        function renderTable(w) {
+            const changed=w.pending.some(v=>v>0);
+            document.getElementById('calib-repeat').hidden=!(w.capacity>0);
+            document.getElementById('calib-commit').disabled=!changed;
+            document.getElementById('calib-summary').textContent=
+                ['Головы ','Тело НЗ','Тело НО'].map((name,i)=>name+'   '+w.original[i]+' → '+
+                    (w.pending[i] || w.original[i])+(w.pending[i]?' *':'')).join('\n')+
+                (w.writeError?'\nОшибка записи. Повторите.':changed?'\n* Новый замер. Пока не записан.':'\nНовых замеров нет.');
+        }
+
+        async function finishTable(save) {
+            const w=currentData.calibWizard;
+            if (!w?.active || w.step!==5 || (save && !w.pending.some(v=>v>0))) return;
+            if (confirm(document.getElementById('calib-summary').textContent+'\n'+
+                (save?'Сохранить результаты и остаться на этапе калибровки?':'Отменить ВСЕ изменения?')))
+                await _calibSend(save?'CALIB_COMMIT':'CALIB_DISCARD');
+        }
+
+        async function nextValve(valve) {
+            if (currentData.calibWizard?.step===5 && confirm('Начать пролив: '+['Головы','Тело НЗ','Тело НО'][valve-1]+'?'))
+                await _calibSend('CALIB_START_DRY',{valve});
         }
 
         async function startCalibDryRun(){const b=document.getElementById('btn-calib-dry-start');if(b)b.style.display='none';_showProg('calib-dry-progress','calib-dry-bar','calib-dry-time',0,10);await _calibSend('CALIB_START_DRY');}
@@ -4291,8 +4339,15 @@
                 return;
             }
             const panel=document.getElementById('calib-wizard-panel');if(!panel)return;
-            if(calibWizard.step>0&&(!currentData.calibWizard||currentData.calibWizard.step===0)){if(panel.style.display!=='flex')panel.style.display='flex';return;}
-            if(!currentData.calibWizard)return;const cw=currentData.calibWizard;
+            const cw=currentData.calibWizard;
+            if (!cw) return;
+            if (!cw.active && calibWizard.measurementId) {
+                calibWizard.step=calibWizard.measurementId=calibWizard._lastInputStep=0;
+                panel.style.display='none';
+                return;
+            }
+            if (cw.active && cw.step!==4) calibWizard.measurementId=cw.measurementId;
+            if (cw.sanityWarn) calibWizard.measurementId=cw.measurementId;
             if(cw.step>0){
                 if(panel.style.display!=='flex')panel.style.display='flex';
                 const vn={1:'ГОЛОВЫ',2:'ТЕЛО NC (НЗ)',3:'ТЕЛО NO (НО)'};const titleEl=document.getElementById('calib-wizard-title');if(titleEl)titleEl.textContent='Калибровка: '+(vn[cw.valve]||'Клапан');
@@ -4313,7 +4368,7 @@
                     else if(cw.step===2)_resetBtn('btn-calib-flush-start','calib-flush-progress');
                     else if(cw.step===3)_resetBtn('btn-calib-cap-start','calib-cap-progress');
                 }
-                if(cw.step===5&&cw.capacity>0){const re=document.getElementById('calib-result-cap');if(re)re.textContent=Math.round(cw.capacity);updateValveCalibrationStatus();}
+                if (cw.step===5) renderTable(cw);
                 calibWizard.step=cw.step;calibWizard.valve={1:'heads',2:'body_nc',3:'body_no'}[cw.valve]||'';
                 // Новый замер начинается с пустого поля, без подстановки мл/мин.
                 if (cw.step === 4 && (calibWizard._lastInputStep !== 4 || calibWizard.measurementId !== cw.measurementId)) {

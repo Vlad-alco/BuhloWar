@@ -735,6 +735,32 @@ bool ConfigManager::saveChanges(const SettingsUpdate& changes, String* reason) {
   return writeFullConfig(snapshot, false, !changes.profile && changes.chekwifi.has_value());
 }
 
+// А19. Ноль в таблице означает отсутствие замера. Записываем только выбранные поля.
+bool ConfigManager::saveCalibration(const int values[3]) {
+  SettingsLock storage(eepromMutex, 0);
+  if (!storage) return false;
+  const int addr[] = {ADDR_VALVE_HEAD_CAP, ADDR_VALVE_BODY_CAP, ADDR_VALVE0_BODY_CAP};
+  byte before[3][4];
+  for (int i=0;i<3;i++) {
+    if (values[i]<0 || values[i]>SettingRanges::capacity.high) return false;
+    for (int j=0;j<4;j++) before[i][j]=EEPROM.read(addr[i]+j);
+  }
+  for (int i=0;i<3;i++) if (values[i]) writeInt(addr[i],values[i]);
+  const bool saved=EEPROM.commit();
+  if (!saved || !verifySettings()) {
+    // Не оставляем в буфере неподтверждённые значения для следующего сохранения.
+    for (int i=0;i<3;i++) for (int j=0;j<4;j++) EEPROM.write(addr[i]+j,before[i][j]);
+    if (saved) EEPROM.commit();
+    return false;
+  }
+  SettingsLock ram(configMutex);
+  if (!ram) return false;
+  if (values[0]) currentConfig.valve_head_capacity=values[0];
+  if (values[1]) currentConfig.valve_body_capacity=values[1];
+  if (values[2]) currentConfig.valve0_body_capacity=values[2];
+  return true;
+}
+
 // Только локальная страница. Не применяем присланные настройки: сверяем показанный снимок.
 bool ConfigManager::confirmInitial(int razgon, bool nc, int stop, bool use, String& reason) {
   SettingsLock storage(eepromMutex);

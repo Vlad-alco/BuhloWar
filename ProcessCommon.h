@@ -198,6 +198,9 @@ struct SystemStatus {
         int totalSec = 0;        // Общее время теста
         float volume = 0.0f;     // Введённый объём (мл)
         float capacity = 0.0f;   // Рассчитанный capacity (мл/мин)
+        const char* rejection=""; // Только постоянные подписи отказа мастера.
+        bool active=false, writeError=false;
+        int original[3]={}, pending[3]={};
         bool invalidMeasure = false;
         bool sanityWarn = false; // Этап 2.2: замер не прошёл sanity, ждём решения оператора
     } calibWizard;
@@ -260,7 +263,8 @@ enum class UiCommand {
     // А06. Передаём номер показанного вопроса в param. Другие диалоги не затрагиваем.
     SENSOR_CONTINUE,
     SENSOR_FINISH,
-    SENSOR_SAVE_ADDRESS, SENSOR_CANCEL_SEARCH
+    SENSOR_SAVE_ADDRESS, SENSOR_CANCEL_SEARCH,
+    CALIB_COMMIT, CALIB_DISCARD  // Только с итоговой таблицы
 };
 
 // ==================== ОТВЕТЫ PROCESSENGINE ====================

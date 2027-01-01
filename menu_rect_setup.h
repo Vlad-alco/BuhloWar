@@ -83,6 +83,8 @@ private:
     SettingsLock ram(configMutex);
     if (!ram) return false;
     SystemConfig& cfg = config->getConfig();
+    // Мастер владеет всеми тремя значениями до подтверждения или отмены.
+    if (cfg.calibrationActive && itemIndex>=10 && itemIndex<=12 && value!=getCurrentValueInt(itemIndex)) return false;
     // Те же ограничения для клавиш, что и для веба.
     if (cfg.processRunning && value != getCurrentValueInt(itemIndex)) {
       if (itemIndex == 5 || itemIndex == 6 || itemIndex == 8 || itemIndex == 9) return false;

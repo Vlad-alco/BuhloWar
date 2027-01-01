@@ -283,6 +283,7 @@ struct SystemConfig {
   // Текущий активный процесс
   ProcessType activeProcess = PROCESS_NONE;
   // Служебный признак, в профили и память не записывается.
+  bool calibrationActive = false; // Только на время мастера, не хранится в профиле.
   bool rectBodyStarted = false;
   bool processRunning = false;
   unsigned long processStartTime = 0;
@@ -351,6 +352,7 @@ public:
   void flushStoppedProcess();
   
   bool needsInitialReview() const { return initialPending.load(); }
+  bool saveCalibration(const int values[3]);
   bool confirmInitial(int razgon, bool nc, int stop, bool use, String& reason);
   bool startProcess(ProcessType process);
   void stopProcess();

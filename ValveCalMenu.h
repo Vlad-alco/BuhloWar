@@ -6,6 +6,7 @@
 #include "preferences.h"
 #include "common.h"
 #include "OutputManager.h"
+#include "SDLogger.h"
 #include <cstring>
 
 // === КОНСТАНТЫ КАЛИБРОВКИ ===
@@ -48,13 +49,17 @@ enum class CalibStep {
 
 // === СОСТОЯНИЕ МАСТЕРА КАЛИБРОВКИ ===
 struct CalibWizardState {
-  int measurementId = 0; // Ноль до первого завершённого замера.
+  int measurementId = 0; // Обновляем в начале попытки и при переходе к вводу.
   CalibValve valve = CalibValve::HEADS;    // HEADS / BODY_NC / BODY_NO
   CalibStep step = CalibStep::IDLE;
   bool launchedByProcess = false;           // true = авто (LCD+Web sync), false = ручной Web only
   bool isTestRunning = false;
   unsigned long testStartTime = 0;
   int testDurationSec = 0;                  // 10 или 60
+  int pending[3] = {}; // Только принятые замеры. Ноль означает «не измеряли».
+  int original[3] = {};
+  bool active = false;
+  bool writeError = false;
   bool invalidMeasure = false;              // Для повторного ввода после отказа
   float enteredVolume = 0.0f;               // мл (введённый пользователем)
   float calculatedCapacity = 0.0f;          // мл/мин (рассчитанный результат)
@@ -93,6 +98,7 @@ private:
   }
   
   void startWizard(CalibValve valve) {
+    wizard.invalidMeasure = false;
     wizard.valve = valve;
     wizard.step = CalibStep::DRY_RUN;
     wizard.launchedByProcess = true;
@@ -209,50 +215,39 @@ private:
 
     wizard.sanityWarn = false;
     wizard.enteredVolume = volume;
-    saveCapacity();
+    // До итогового подтверждения рабочие настройки не меняются.
+    wizard.pending[int(wizard.valve)] = int(wizard.calculatedCapacity + 0.5f);
+    action = -1;
+    wizard.writeError = false;
+    nextId(); // Запоздалый ввод или отмена не относятся к показанной таблице.
     wizard.step = CalibStep::RESULT;
     currentState = CalibState::WIZARD_RESULT;
   }
   
-  // Сохранить результат калибровки в config
-  void saveCapacity() {
-    SystemConfig& cfg = config->getConfig();
-    
-    switch(wizard.valve) {
-      case CalibValve::HEADS: {
-        int cap = (int)(wizard.calculatedCapacity + 0.5f);
-        { // А16. Освобождаем настройки до печати и записи EEPROM.
-          SettingsLock ram(configMutex);
-          if (!ram) return;
-          cfg.valve_head_capacity = cap;
-        }
-        Serial.printf("[Calib] Save HEADS capacity: %d ml/min\n", cap);
-        break;
-      }
-      case CalibValve::BODY_NC: {
-        int cap = (int)(wizard.calculatedCapacity + 0.5f);
-        { // А16. Освобождаем настройки до печати и записи EEPROM.
-          SettingsLock ram(configMutex);
-          if (!ram) return;
-          cfg.valve_body_capacity = cap;
-        }
-        Serial.printf("[Calib] Save BODY NC capacity: %d ml/min\n", cap);
-        break;
-      }
-      case CalibValve::BODY_NO: {
-        int cap = (int)(wizard.calculatedCapacity + 0.5f);
-        { // А16. Освобождаем настройки до печати и записи EEPROM.
-          SettingsLock ram(configMutex);
-          if (!ram) return;
-          cfg.valve0_body_capacity = cap;
-        }
-        Serial.printf("[Calib] Save BODY NO capacity: %d ml/min\n", cap);
-        break;
-      }
-    }
-    config->saveRectConfig();
+  int action = -1; // Таблица, затем выбор действия на корпусе.
+  void nextId() {
+    if (!lastMeasurementId) lastMeasurementId = esp_random() % 2147483647u;
+    lastMeasurementId = lastMeasurementId == 2147483647 ? 1 : lastMeasurementId + 1;
+    wizard.measurementId = lastMeasurementId;
   }
-  
+
+  // Выбор в меню предварительный. Блокируем все три поля только при первом проливе.
+  bool beginAttempt() {
+    if (!wizard.active) {
+      SettingsLock ram(configMutex);
+      if (!ram) return false;
+      auto& c=config->getConfig();
+      c.calibrationActive=wizard.active=true;
+      wizard.original[0]=c.valve_head_capacity;
+      wizard.original[1]=c.valve_body_capacity;
+      wizard.original[2]=c.valve0_body_capacity;
+    }
+    wizard.step=CalibStep::DRY_RUN;
+    wizard.writeError=false;
+    nextId();
+    return true;
+  }
+
 public:
   ValveCalMenu(LiquidCrystal_I2C* lcdPtr, ConfigManager* cfg, OutputManager* out) {
     lcd = lcdPtr;
@@ -262,6 +257,22 @@ public:
   
   // === ГЕТТЕРЫ ДЛЯ WEB ===
   CalibWizardState& getWizardState() { return wizard; }
+  // А19. Отмена всей таблицы вызывается отдельно после подтверждения.
+  bool finishReview(bool save) {
+    if (!wizard.active || wizard.isTestRunning || wizard.step!=CalibStep::RESULT) return false;
+    if (save && (!hasResults() || !config->saveCalibration(wizard.pending))) {
+      wizard.writeError=true;
+      action=-1;
+      display();
+      logger.log("CALIB: нет результатов или ошибка записи");
+      return false;
+    }
+    abortForStop();
+    display();
+    logger.log(save?"CALIB: результаты сохранены":"CALIB: изменения отменены");
+    return true;
+  }
+  bool hasResults() const { return wizard.pending[0] || wizard.pending[1] || wizard.pending[2]; }
   bool isTestRunning() { return wizard.isTestRunning; }
   int getTestRemaining() {
     if (!wizard.isTestRunning) return 0;
@@ -412,7 +423,7 @@ public:
     lcd->print(" ml");
     
     lcd->setCursor(0, 2);
-    lcd->print(wizard.invalidMeasure ? "INVALID! BACK=redo" : "UP/DOWN +/-1");
+    lcd->print(wizard.invalidMeasure ? "INVALID! BACK=table" : "UP/DOWN +/-1");
     
     lcd->setCursor(0, 3);
     lcd->print("SET-confirm");
@@ -432,28 +443,36 @@ public:
     lcd->print("UNRELIABLE! Repeat?");
     
     lcd->setCursor(0, 3);
-    lcd->print("SET=save BACK=redo");
+    lcd->print("SET=keep BACK=table");
   }
   
   void displayResult() {
-    lcd->setCursor(0, 0);
-    lcd->print("CALIBRATION DONE");
-    
-    lcd->setCursor(0, 1);
-    lcd->print("Cap: ");
-    lcd->print(wizard.calculatedCapacity, 1);
-    lcd->print(" ml/min");
-    
-    lcd->setCursor(0, 2);
-    lcd->print("Cycle: 1s/1s (0.5)");
-    
-    lcd->setCursor(0, 3);
-    lcd->print("SET-next BACK-exit");
+    if (action<0) {
+      lcd->print(wizard.writeError?"SAVE FAILED - SET":"OLD > NEW ml/min SET");
+      for(int i=0;i<3;i++) {
+        char row[21];
+        snprintf(row,sizeof(row),"%-7s%4d >%4d",getValveName(CalibValve(i)),wizard.original[i],
+                 wizard.pending[i]?wizard.pending[i]:wizard.original[i]);
+        lcd->setCursor(0,i+1); lcd->print(row);
+      }
+    } else if (action==4) {
+      lcd->print("DISCARD ALL?");
+      lcd->setCursor(0,1); lcd->print("SET=yes BACK=no");
+    } else {
+      const char* labels[]={"SAVE AND EXIT","CONTINUE","CANCEL CHANGES","REPEAT MEASURE"};
+      for(int i=0;i<(wizard.calculatedCapacity>0?4:3);i++) {
+        lcd->setCursor(0,i); lcd->print(action==i?">":" "); lcd->print(labels[i]);
+      }
+      if (wizard.calculatedCapacity<=0) { lcd->setCursor(0,3); lcd->print("BACK - table"); }
+    }
   }
-  
-  // === ОБРАБОТЧИКИ КНОПОК ===
-  
+
   void handleUpButton() {
+    if(currentState==CalibState::WIZARD_RESULT && action>=0 && action<4) {
+      const int count=wizard.calculatedCapacity>0?4:3;
+      action=(action+count-1)%count;
+      display(); return;
+    }
     if (wizard.isTestRunning) return;
     
     switch(currentState) {
@@ -476,6 +495,10 @@ public:
   }
   
   void handleDownButton() {
+    if(currentState==CalibState::WIZARD_RESULT && action>=0 && action<4) {
+      action=(action+1)%(wizard.calculatedCapacity>0?4:3);
+      display(); return;
+    }
     if (wizard.isTestRunning) return;
     
     switch(currentState) {
@@ -505,11 +528,13 @@ public:
         if (selectedItem < 3) {
           startWizard((CalibValve)selectedItem);
         } else {
-          exitConfirmed = true;  // EXIT
+          if (wizard.active) cancelCalibFromWeb();
+          else exitConfirmed = true;  // Только отдельное Далее.
         }
         break;
         
       case CalibState::WIZARD_DRY_RUN: {
+        if (!beginAttempt()) return;
         // Начинаем dry run — клапан 100% open
         SystemConfig& cfgDry = config->getConfig();
         wizard.testDurationSec = cfgDry.calibDrySec > 0 ? cfgDry.calibDrySec : 10;
@@ -562,64 +587,29 @@ public:
       }
       
       case CalibState::WIZARD_RESULT:
-        wizard.step = CalibStep::IDLE;
-        currentState = CalibState::MENU_MAIN;
-        selectedItem = 0;
+        if (action==-1) action=1;
+        else if (action==0) { finishReview(true); return; }
+        else if (action==1) {
+          currentState=CalibState::MENU_MAIN;
+          selectedItem=0;
+        } else if (action==2) action=4;
+        else if (action==3) redoMeasureFromWeb();
+        else { finishReview(false); return; }
         display();
         break;
     }
   }
-  
+
   void handleBackButton() {
-    if (wizard.isTestRunning) {
-      // Останавливаем тест
-      closeValveForTest();
-      wizard.isTestRunning = false;
-      display();
-      return;
-    }
-    
-    switch(currentState) {
-      case CalibState::WIZARD_RESULT:
-        // Повторная запись завершённого замера запрещена.
-        wizard.step = CalibStep::IDLE;
-        currentState = CalibState::MENU_MAIN;
-        display();
-        break;
-        
-      case CalibState::WIZARD_INPUT:
-        wizard.step = CalibStep::CAPACITY;
-        currentState = CalibState::WIZARD_CAPACITY;
-        display();
-        break;
-        
-      case CalibState::WIZARD_CAPACITY:
-      case CalibState::WIZARD_FLUSH:
-      case CalibState::WIZARD_DRY_RUN:
-        currentState = CalibState::MENU_MAIN;
-        display();
-        break;
-        
-      case CalibState::WIZARD_SANITY:
-        // Этап 2.2: «повторить замер» — назад к экрану замера
-        // (шаг 3/3, отсчёт стартует после SET)
-        wizard.sanityWarn = false;
-        wizard.step = CalibStep::CAPACITY;
-        currentState = CalibState::WIZARD_CAPACITY;
-        display();
-        break;
-        
-      case CalibState::MENU_MAIN:
-        exitConfirmed = true;
-        break;
-        
-      default:
-        currentState = CalibState::MENU_MAIN;
-        display();
-        break;
-    }
+    // 1А. Даже при повторной попытке сохраняем предыдущий успешный замер.
+    if (currentState==CalibState::WIZARD_RESULT) { action=-1; display(); return; }
+    if (wizard.active) { cancelCalibFromWeb(); return; }
+    if (currentState==CalibState::MENU_MAIN) { exitConfirmed=true; return; }
+    wizard=CalibWizardState{};
+    currentState=CalibState::MENU_MAIN;
+    display();
   }
-  
+
   bool isReadyToExit() {
     return exitConfirmed;
   }
@@ -656,10 +646,7 @@ public:
           
           case CalibStep::CAPACITY: {
             // Замер завершён → ввод объёма
-            // Случайное начало после перезагрузки, затем новый номер на каждую попытку.
-            if (!lastMeasurementId) lastMeasurementId = esp_random() % 2147483647u;
-            lastMeasurementId = lastMeasurementId == 2147483647 ? 1 : lastMeasurementId + 1;
-            wizard.measurementId = lastMeasurementId;
+            nextId(); // Отдельный номер завершённого замера.
             wizard.step = CalibStep::INPUT_VOLUME;
             currentState = CalibState::WIZARD_INPUT;
             // Мерная ёмкость даёт мл, прежняя производительность хранится в мл/мин.
@@ -708,7 +695,7 @@ public:
   // Этап 2.2: оператор в вебе выбрал «повторить замер» на предупреждении
   void redoMeasureFromWeb() {
     // Повтор начинаем без данных предыдущей попытки.
-    wizard.invalidMeasure = false;
+    wizard.invalidMeasure = wizard.writeError = false;
     wizard.pendingVolume = wizard.enteredVolume = 0;
     wizard.sanityWarn = false;
     wizard.step = CalibStep::CAPACITY;
@@ -720,83 +707,35 @@ public:
   
   // Начать dry run (100% open) из Web
   // valveNum: 1=heads, 2=body_nc, 3=body_no
+  // Общая последовательность и таймеры для корпуса и веба.
   bool startDryRunFromWeb(int valveNum) {
-    if (wizard.isTestRunning) return false;
-    
-    // Сброс состояния
-    wizard.isTestRunning = false;
-    wizard.enteredVolume = 0.0f;
-    wizard.calculatedCapacity = 0.0f;
-    wizard.testDurationSec = 0;
-    wizard.testStartTime = 0;
-    wizard.testOpenMs = 0;
-    wizard.testCloseMs = 0;
-    wizard.testIsCycling = false;
-    wizard.launchedByProcess = false;
-    wizard.sanityWarn = false;    // Этап 2.2
-    wizard.pendingVolume = 0.0f;  // Этап 2.2
-    
-    wizard.valve = (valveNum == 1) ? CalibValve::HEADS : 
-                   (valveNum == 2) ? CalibValve::BODY_NC : CalibValve::BODY_NO;
-    
-    SystemConfig& cfg = config->getConfig();
-    int drySec = cfg.calibDrySec > 0 ? cfg.calibDrySec : 10;
-    
-    wizard.step = CalibStep::DRY_RUN;
-    currentState = CalibState::WIZARD_DRY_RUN;
-    wizard.testDurationSec = drySec;
-    wizard.isTestRunning = true;
-    wizard.testStartTime = millis();
-    
-    openValveForTest();
-    Serial.printf("[Calib] Web DRY: valve=%d, %d sec\n", valveNum, drySec);
-    return true;
+    if (valveNum<1 || valveNum>3 || wizard.isTestRunning ||
+        (wizard.step!=CalibStep::IDLE && wizard.step!=CalibStep::RESULT &&
+         wizard.step!=CalibStep::DRY_RUN)) return false;
+    startWizard(CalibValve(valveNum-1));
+    handleSetButton();
+    return wizard.isTestRunning;
   }
-  
-  // Начать capacity тест из Web (цикл 1с/1с для всех клапанов)
   bool startCapacityFromWeb(int valveNum) {
-    if (wizard.isTestRunning) return false;
-    
-    SystemConfig& cfg = config->getConfig();
-    int capSec = cfg.calibCapacitySec > 0 ? cfg.calibCapacitySec : 60;
-    
-    wizard.step = CalibStep::CAPACITY;
-    currentState = CalibState::WIZARD_CAPACITY;
-    wizard.testDurationSec = capSec;
-    wizard.isTestRunning = true;
-    wizard.testStartTime = millis();
-    wizard.launchedByProcess = false;
-    
-    startCyclingForTest();
-    Serial.printf("[Calib] Web CAPACITY (1s/1s): valve=%d, %d sec\n", valveNum, capSec);
-    return true;
+    if (wizard.isTestRunning || wizard.step!=CalibStep::CAPACITY ||
+        valveNum!=int(wizard.valve)+1) return false;
+    handleSetButton();
+    return wizard.isTestRunning;
   }
-  
-  // Этап 2.2: слив линии из Web — цикл 1с/1с, жидкость уходит в приёмник НЕ в мерную ёмкость
   bool startFlushFromWeb(int valveNum) {
-    if (wizard.isTestRunning) return false;
-    
-    SystemConfig& cfg = config->getConfig();
-    int flushSec = cfg.calibFlushSec > 0 ? cfg.calibFlushSec : CALIB_FLUSH_DEFAULT_SEC;
-    
-    wizard.valve = (valveNum == 1) ? CalibValve::HEADS : 
-                   (valveNum == 2) ? CalibValve::BODY_NC : CalibValve::BODY_NO;
-    wizard.step = CalibStep::FLUSH;
-    currentState = CalibState::WIZARD_FLUSH;
-    wizard.testDurationSec = flushSec;
-    wizard.isTestRunning = true;
-    wizard.testStartTime = millis();
-    wizard.launchedByProcess = false;
-    wizard.sanityWarn = false;
-    
-    startCyclingForTest();
-    Serial.printf("[Calib] Web FLUSH (1s/1s): valve=%d, %d sec\n", valveNum, flushSec);
-    return true;
+    if (wizard.isTestRunning || wizard.step!=CalibStep::FLUSH ||
+        valveNum!=int(wizard.valve)+1) return false;
+    handleSetButton();
+    return wizard.isTestRunning;
   }
-  
-  // === МЕТОД ДЛЯ ОТМЕНЫ ТЕСТА ИЗ WEB ===
-  // Выходы уже переключены движком. Здесь сбрасываем только незавершённый замер.
+
+  // Выход без повторного открытия клапанов после общей команды СТОП.
   void abortForStop() {
+    if (wizard.active) {
+      SettingsLock ram(configMutex);
+      if (ram) config->getConfig().calibrationActive=false;
+    }
+    action=-1;
     wizard = CalibWizardState{};
     exitConfirmed = false;
     selectedItem = 0;
@@ -804,16 +743,18 @@ public:
   }
 
   void cancelCalibFromWeb() {
-    if (wizard.isTestRunning) {
-      closeValveForTest();
-      wizard.isTestRunning = false;
-    }
-    wizard.step = CalibStep::IDLE;
-    currentState = CalibState::MENU_MAIN;
-    Serial.println("[Calib] Web cancelled");
+    if (!wizard.active) return;
+    if (wizard.isTestRunning) closeValveForTest();
+    wizard.isTestRunning=false;
+    wizard.sanityWarn=wizard.invalidMeasure=false;
+    wizard.enteredVolume=wizard.pendingVolume=wizard.calculatedCapacity=0;
+    wizard.step=CalibStep::RESULT;
+    currentState=CalibState::WIZARD_RESULT;
+    action=-1;
+    nextId();
+    display();
   }
-  
-  // Совместимость со старым API
+
   bool startCalibFromWeb(int valveNum, int durationSec) {
     if (durationSec <= 15) {
       return startDryRunFromWeb(valveNum);

@@ -202,7 +202,15 @@ void ProcessEngine::update() {
         CalibWizardState& ws = valveCalMenu->getWizardState();
         currentStatus.calibWizard.valve = (int)ws.valve + 1;  // 0-based to 1-based
         currentStatus.calibWizard.measurementId = ws.measurementId;
-        currentStatus.calibWizard.step = (int)ws.step;
+        auto& table = currentStatus.calibWizard;
+        table.active=ws.active;
+        table.writeError=ws.writeError;
+        for(int i=0;i<3;i++) {
+            table.original[i]=ws.original[i];
+            table.pending[i]=ws.pending[i];
+        }
+        // До первого пролива выбор предварительный.
+        table.step = ws.active ? (int)ws.step : 0;
         currentStatus.calibWizard.isRunning = ws.isTestRunning;
         currentStatus.calibWizard.totalSec = ws.testDurationSec;
         currentStatus.calibWizard.remainingSec = valveCalMenu->getTestRemaining();
@@ -703,11 +711,47 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
         return EngineResponse::ERROR_BUSY;
     // Проверяем при исполнении, в том числе для команд, задержавшихся в очереди.
     // Калибровка датчиков не входит в диапазон команд мастера клапанов.
-    const bool valveCommand = command == UiCommand::FINISH_CALIBRATION ||
+    const bool reviewCommand = command==UiCommand::CALIB_COMMIT || command==UiCommand::CALIB_DISCARD;
+    const bool valveCommand = reviewCommand || command == UiCommand::FINISH_CALIBRATION ||
         (command >= UiCommand::CALIB_START_DRY && command <= UiCommand::CALIB_CANCEL);
     if (valveCommand && (!processRunning || activeProcess != PROCESS_RECT ||
                          currentStage != Stage::VALVE_CAL))
         return EngineResponse::ERROR_BUSY;
+
+    // А20. Подтверждение таблицы и переход к мощности — две разные команды.
+    if (currentStage==Stage::VALVE_CAL && valveCalMenu) {
+        const auto& w=valveCalMenu->getWizardState();
+        if (valveCommand || command==UiCommand::NEXT_STAGE) currentStatus.calibWizard.rejection="";
+        auto reject=[&](const char* reason) {
+            logger.log(String("CALIB: ")+reason);
+            currentStatus.calibWizard.rejection=reason;
+            return EngineResponse::ERROR_INVALID_STATE;
+        };
+        if (w.active && (command==UiCommand::NEXT_STAGE || command==UiCommand::FINISH_CALIBRATION))
+            return reject("Закончите или отмените калибровку");
+        if (reviewCommand || command==UiCommand::CALIB_CANCEL) {
+            if (!w.active || measurementId!=w.measurementId || measuredValve!=int(w.valve)+1)
+                return reject("Клапан или попытка изменились");
+            if (command==UiCommand::CALIB_CANCEL && w.step==CalibStep::RESULT)
+                return reject("Попытка уже завершена");
+            if (reviewCommand) {
+                if (w.step!=CalibStep::RESULT) return reject("Нет итоговой таблицы");
+                if (!valveCalMenu->finishReview(command==UiCommand::CALIB_COMMIT))
+                    return reject("Нет замеров или ошибка записи");
+                return EngineResponse::OK;
+            }
+        }
+        if (command==UiCommand::CALIB_START_DRY || command==UiCommand::CALIB_START_FLUSH ||
+            command==UiCommand::CALIB_START_CAPACITY) {
+            if (param<1 || param>3 || (measuredValve && measurementId!=w.measurementId))
+                return reject("Неверный клапан или устаревшая попытка");
+            const bool started=command==UiCommand::CALIB_START_DRY ? valveCalMenu->startDryRunFromWeb(param) :
+                command==UiCommand::CALIB_START_FLUSH ? valveCalMenu->startFlushFromWeb(param) :
+                valveCalMenu->startCapacityFromWeb(param);
+            if (!started) return reject("Проверьте клапан и порядок шагов");
+            return EngineResponse::OK;
+        }
+    }
 
     // === КОМАНДА ЗАВЕРШИТЬ КАЛИБРОВКУ (ДО проверки VALVE_CAL) ===
     if (command == UiCommand::FINISH_CALIBRATION) {
@@ -719,41 +763,18 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
         return EngineResponse::SHOW_PROCESS_SCREEN;
     }
 
-    // Команды веб-мастера разрешены только на этапе калибровки RECT.
-    if (command == UiCommand::CALIB_START_DRY) {
-        if (valveCalMenu) {
-            valveCalMenu->startDryRunFromWeb(param);
-            Serial.printf("[WebCmd] Calib DRY: valve=%d\n", param);
-        }
-        return EngineResponse::OK;
-    }
-    
-    if (command == UiCommand::CALIB_START_CAPACITY) {
-        if (valveCalMenu) {
-            valveCalMenu->startCapacityFromWeb(param);
-            Serial.printf("[WebCmd] Calib CAPACITY: valve=%d\n", param);
-        }
-        return EngineResponse::OK;
-    }
-    
-    // === Этап 2.2: слив линии перед замером (цикл 1с/1с) ===
-    if (command == UiCommand::CALIB_START_FLUSH) {
-        if (valveCalMenu) {
-            valveCalMenu->startFlushFromWeb(param);
-            Serial.printf("[WebCmd] Calib FLUSH: valve=%d\n", param);
-        }
-        return EngineResponse::OK;
-    }
-    
     // Проверяем завершённый замер после очереди. Номер из запроса не выбирает клапан.
     if (command == UiCommand::CALIB_SET_VOLUME || command == UiCommand::CALIB_SAVE_ANYWAY ||
         command == UiCommand::CALIB_REDOMEASURE) {
         if (!valveCalMenu) return EngineResponse::ERROR_INVALID_STATE;
         const auto& w = valveCalMenu->getWizardState();
         if (measurementId <= 0 || measurementId != w.measurementId ||
-            w.isTestRunning || w.step != CalibStep::INPUT_VOLUME || measuredValve != int(w.valve)+1 ||
+            w.isTestRunning || measuredValve != int(w.valve)+1 ||
+            (w.step != CalibStep::INPUT_VOLUME &&
+             !(command==UiCommand::CALIB_REDOMEASURE && w.step==CalibStep::RESULT && w.calculatedCapacity>0)) ||
             (command == UiCommand::CALIB_SAVE_ANYWAY && !w.sanityWarn) ||
             (command == UiCommand::CALIB_SET_VOLUME && w.sanityWarn)) {
+            currentStatus.calibWizard.rejection="Клапан, шаг или номер замера изменились";
             logger.log("CALIB: отказ, неверный клапан, шаг или номер замера");
             return EngineResponse::ERROR_INVALID_STATE;
         }
@@ -763,6 +784,7 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
     if (command == UiCommand::CALIB_SAVE_ANYWAY) {
         if (valveCalMenu) {
             valveCalMenu->saveAnywayFromWeb();
+            valveCalMenu->display();
             Serial.println("[WebCmd] Calib SAVE_ANYWAY");
         }
         return EngineResponse::OK;
@@ -771,6 +793,7 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
     if (command == UiCommand::CALIB_REDOMEASURE) {
         if (valveCalMenu) {
             valveCalMenu->redoMeasureFromWeb();
+            valveCalMenu->display();
             Serial.println("[WebCmd] Calib REDOMEASURE");
         }
         return EngineResponse::OK;
@@ -787,8 +810,10 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
     if (command == UiCommand::CALIB_SET_VOLUME) {
         if (valveCalMenu) {
             valveCalMenu->setVolumeFromWeb((float)param);
+            valveCalMenu->display();
             if (valveCalMenu->getWizardState().invalidMeasure) {
-                logger.log("CALIB: неверный объём или производительность вне пределов");
+                currentStatus.calibWizard.rejection="Неверный объём или производительность";
+            logger.log("CALIB: неверный объём или производительность вне пределов");
                 return EngineResponse::ERROR_INVALID_STATE;
             }
             Serial.printf("[WebCmd] Calib SET_VOLUME: %d ml\n", param);

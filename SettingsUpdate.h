@@ -88,6 +88,12 @@ struct SettingsUpdate {
 
   // Вызывается под защитой текущих настроек. Сравниваем значения, а не наличие ключа.
   String blocked(const SystemConfig& cfg) const {
+    // Полный запрос может повторять старые значения без изменения.
+    if (cfg.calibrationActive &&
+        ((valve_head_capacity && *valve_head_capacity!=cfg.valve_head_capacity) ||
+         (valve_body_capacity && *valve_body_capacity!=cfg.valve_body_capacity) ||
+         (valve0_body_capacity && *valve0_body_capacity!=cfg.valve0_body_capacity)))
+      return "Сначала сохраните или отмените калибровку клапанов";
     if (!cfg.processRunning) return "";
     if (profile) return "Загрузка профиля доступна после завершения процесса";
     // При КСС без клапана голов до первого входа в тело нужен НЗ.

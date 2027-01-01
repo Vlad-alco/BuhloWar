@@ -854,6 +854,18 @@ void AppNetwork::handleApiStatus() {
     json += ",\"calibWizard\":{";
     json += "\"valve\":" + String(status.calibWizard.valve) + ",";
     json += "\"measurementId\":" + String(status.calibWizard.measurementId) + ",";
+    const auto& reviewTable=status.calibWizard;
+    if (*reviewTable.rejection) json += String("\"rejection\":\"")+reviewTable.rejection+"\",";
+    json += "\"active\":" + String(reviewTable.active?"true":"false") + ",";
+    json += "\"writeError\":" + String(reviewTable.writeError?"true":"false") + ",";
+    if (reviewTable.active) {
+        for(int k=0;k<2;k++) {
+            const int* values=k?reviewTable.pending:reviewTable.original;
+            json += k?"\"pending\":[":"\"original\":[";
+            for(int i=0;i<3;i++) { if(i) json+=","; json+=String(values[i]); }
+            json+="],";
+        }
+    }
     json += "\"step\":" + String(status.calibWizard.step) + ",";
     json += "\"isRunning\":" + String(status.calibWizard.isRunning ? "true" : "false") + ",";
     json += "\"remainingSec\":" + String(status.calibWizard.remainingSec) + ",";
@@ -1005,19 +1017,6 @@ void AppNetwork::handleApiCommand() {
         accepted = submitLocal(cmd, param, id);
     };
     
-    auto getValveParam = [&body]() -> int {
-        int idx = body.indexOf("\"valve\":");
-        if (idx > 0) {
-            int start = idx + 8;
-            int end = body.indexOf(',', start);
-            if (end == -1) end = body.indexOf('}', start);
-            String valStr = body.substring(start, end);
-            valStr.trim();
-            return valStr.toInt();
-        }
-        return 0;
-    };
-
     if      (body.indexOf("\"cmd\":\"START_DIST\"") > 0)        sendCmd(UiCommand::START_DIST);
     else if (body.indexOf("\"cmd\":\"START_RECT\"") > 0)        sendCmd(UiCommand::START_RECT);
     else if (body.indexOf("\"cmd\":\"STOP\"") > 0)              sendCmd(UiCommand::STOP_PROCESS);
@@ -1042,11 +1041,32 @@ void AppNetwork::handleApiCommand() {
     else if (body.indexOf("\"cmd\":\"DIALOG_YES\"") > 0)        sendCmd(UiCommand::DIALOG_YES);
     else if (body.indexOf("\"cmd\":\"DIALOG_NO\"") > 0)         sendCmd(UiCommand::DIALOG_NO);
     else if (body.indexOf("\"cmd\":\"NEXT_STAGE\"") > 0)        sendCmd(UiCommand::NEXT_STAGE);
-    else if (body.indexOf("\"cmd\":\"CALIB_START_DRY\"") > 0)   sendCmd(UiCommand::CALIB_START_DRY, getValveParam());
-    else if (body.indexOf("\"cmd\":\"CALIB_START_FLUSH\"") > 0) sendCmd(UiCommand::CALIB_START_FLUSH, getValveParam()); // Этап 2.2: слив линии
-    else if (body.indexOf("\"cmd\":\"CALIB_START_CAP\"") > 0)   sendCmd(UiCommand::CALIB_START_CAPACITY, getValveParam());
-    // Этап 2.2: решения оператора на sanity-предупреждении
-    else if (body.indexOf("\"cmd\":\"CALIB_CANCEL\"") > 0) sendCmd(UiCommand::CALIB_CANCEL);
+    else if (body.indexOf("\"cmd\":\"CALIB_START_") > 0 ||
+             body.indexOf("\"cmd\":\"CALIB_COMMIT\"") > 0 ||
+             body.indexOf("\"cmd\":\"CALIB_DISCARD\"") > 0 ||
+             body.indexOf("\"cmd\":\"CALIB_CANCEL\"") > 0) {
+        String reason;
+        SettingsJson parsed(body,reason);
+        const auto action=parsed.getString("cmd");
+        const auto valve=parsed.getInt("valve");
+        const auto number=parsed.getInt("measurementId");
+        UiCommand cmd=UiCommand::NONE;
+        if (action) {
+            if (*action=="CALIB_START_DRY") cmd=UiCommand::CALIB_START_DRY;
+            if (*action=="CALIB_START_FLUSH") cmd=UiCommand::CALIB_START_FLUSH;
+            if (*action=="CALIB_START_CAP") cmd=UiCommand::CALIB_START_CAPACITY;
+            if (*action=="CALIB_COMMIT") cmd=UiCommand::CALIB_COMMIT;
+            if (*action=="CALIB_DISCARD") cmd=UiCommand::CALIB_DISCARD;
+            if (*action=="CALIB_CANCEL") cmd=UiCommand::CALIB_CANCEL;
+        }
+        if (reason.length() || cmd==UiCommand::NONE || !valve || *valve<1 || *valve>3 ||
+            (cmd!=UiCommand::CALIB_START_DRY && number.value_or(0)<=0)) {
+            logger.log("CALIB: неверный запрос");
+            server->send(400,"text/plain; charset=utf-8","Проверьте клапан и номер попытки");
+            return;
+        }
+        accepted=submitLocal(cmd,*valve,id,*valve,number.value_or(0));
+    }
     else if (body.indexOf("\"cmd\":\"CALIB_SET_VOLUME\"") > 0 ||
              body.indexOf("\"cmd\":\"CALIB_SAVE_ANYWAY\"") > 0 ||
              body.indexOf("\"cmd\":\"CALIB_REDOMEASURE\"") > 0) {

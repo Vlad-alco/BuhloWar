@@ -325,6 +325,12 @@ static void storageProbe(const string& scenario) {
         assert(outputs.bodyValveCycling);
         out << outputs.bodyValveOpenMs << "/" << outputs.bodyValveCloseMs;
     } else if (scenario == "flush") {
+        // А13. Проверяем прежние 15 секунд после обязательного пролива А19.
+        assert(!engine.valveCalMenu->startFlushFromWeb(2));
+        assert(engine.valveCalMenu->startDryRunFromWeb(2));
+        auto& step=engine.valveCalMenu->getWizardState();
+        clockms=step.testStartTime+step.testDurationSec*1000;
+        engine.valveCalMenu->update();
         assert(engine.valveCalMenu->startFlushFromWeb(2));
         out << engine.valveCalMenu->getWizardState().testDurationSec;
     } else if (scenario == "neighbors") {
@@ -886,8 +892,10 @@ static void overlapProbe(const string& scenario, const char* arg) {
         start(true);
         auto& menu = *engine.valveCalMenu;
         menu.wizard.valve = CalibValve::HEADS;
-        menu.wizard.calculatedCapacity = 789;
-        menu.saveCapacity();
+        assert(menu.beginAttempt());
+        menu.wizard.pending[0]=789;
+        menu.wizard.step=CalibStep::RESULT;
+        assert(menu.finishReview(true));
         assert(cfg.valve_head_capacity == 789);
     }
     else if (scenario == "before") { start(false); save(patch, none); }
@@ -4313,6 +4321,154 @@ int main(int argc, char** argv) {
         out << 1; return 0;
     }
     // Ввод с корпуса. Ноль и превышение диапазона сохраняют прежнюю калибровку.
+    // А20. Оба выхода при каждом активном шаге. Проверяем журнал и запоздалый ввод.
+    if(test.rfind("owner.",0)==0) {
+        int v,stage,finish;
+        assert(sscanf(test.c_str(),"owner.%d.%d.%d",&v,&stage,&finish)==3);
+        engine.changeStage(Stage::VALVE_CAL);
+        auto& menu=*engine.valveCalMenu;
+        auto& w=menu.getWizardState();
+        const auto old=EEPROM.persisted;
+        const Cmd starts[]={Cmd::CALIB_START_DRY,Cmd::CALIB_START_FLUSH,Cmd::CALIB_START_CAPACITY};
+        assert(engine.handleCommand(Cmd::CALIB_SET_VOLUME,77,v,0)==EngineResponse::ERROR_INVALID_STATE);
+        for(int i=0;i<3;i++){
+            assert(engine.handleCommand(starts[i],v)==EngineResponse::OK);
+            if(i==stage) break;
+            clockms=w.testStartTime+w.testDurationSec*1000;
+            menu.update();
+        }
+        if(stage>=4) assert(engine.handleCommand(Cmd::CALIB_SET_VOLUME,stage==4?1:77,v,w.measurementId)==EngineResponse::OK);
+        const int id=w.measurementId;
+        const Cmd exit=finish?Cmd::FINISH_CALIBRATION:Cmd::NEXT_STAGE;
+        const auto writes=pinWrites;
+        assert(engine.handleCommand(exit,0)==EngineResponse::ERROR_INVALID_STATE);
+        assert(engine.currentStage==Stage::VALVE_CAL && w.active && pinWrites==writes);
+        assert(logger.count("Закончите или отмените калибровку")==1);
+        assert(w.isTestRunning==(stage<3));
+        if(stage!=3) assert(engine.handleCommand(Cmd::CALIB_SET_VOLUME,77,v,id)==EngineResponse::ERROR_INVALID_STATE);
+        if(stage!=5) menu.handleBackButton();
+        assert(!w.isTestRunning && w.step==CalibStep::RESULT);
+        assert(!outputs.isHeadValveCycling() && !outputs.isBodyValveCycling());
+        assert(!outputs.isHeadValveOpen() && !outputs.isBodyValveOpen());
+        assert(menu.finishReview(false));
+        assert(engine.handleCommand(Cmd::CALIB_SET_VOLUME,77,v,id)==EngineResponse::ERROR_INVALID_STATE);
+        assert(EEPROM.persisted==old && !cfg.calibrationActive);
+        assert(engine.handleCommand(exit,0)==EngineResponse::SHOW_PROCESS_SCREEN);
+        assert(engine.currentStage==Stage::SET_PW_AS);
+        out<<1; return 0;
+    }
+    if(test.rfind("table.",0)==0) {
+        const int v=test[6]-'0', other=v%3+1;
+        const string mode=test.substr(8);
+        engine.changeStage(Stage::VALVE_CAL);
+        auto& menu=*engine.valveCalMenu;
+        auto& w=menu.getWizardState();
+        int* caps[]={&cfg.valve_head_capacity,&cfg.valve_body_capacity,&cfg.valve0_body_capacity};
+        for(int i=0;i<3;i++) *caps[i]=101+i;
+        cfg.calibCapacitySec=60;
+        configManager.saveConfig();
+        const auto old=EEPROM.persisted;
+        auto press=[&](Cmd c,int param=0){return engine.handleCommand(c,param,int(w.valve)+1,w.measurementId);};
+        auto complete=[&](){
+            assert(w.isTestRunning);
+            clockms=w.testStartTime+w.testDurationSec*1000;
+            menu.update();
+            assert(!w.isTestRunning);
+        };
+        auto measure=[&](int valve,int ml) {
+            assert(engine.handleCommand(Cmd::CALIB_START_DRY,valve)==EngineResponse::OK);
+            assert(cfg.calibrationActive && w.active);
+            assert(engine.handleCommand(Cmd::CALIB_START_DRY,valve)==EngineResponse::ERROR_INVALID_STATE);
+            complete();
+            assert(engine.handleCommand(Cmd::CALIB_START_FLUSH,valve%3+1)==EngineResponse::ERROR_INVALID_STATE);
+            assert(engine.handleCommand(Cmd::CALIB_START_FLUSH,valve)==EngineResponse::OK);
+            complete();
+            assert(engine.handleCommand(Cmd::CALIB_START_CAPACITY,valve)==EngineResponse::OK);
+            complete();
+            assert(press(Cmd::CALIB_SET_VOLUME,ml)==EngineResponse::OK);
+            assert(w.step==CalibStep::RESULT && w.pending[valve-1]==2*ml);
+            assert(EEPROM.persisted==old);
+        };
+        menu.startWizard(CalibValve(v-1));
+        menu.handleBackButton();
+        assert(!w.active && !cfg.calibrationActive);
+        assert(engine.handleCommand(Cmd::CALIB_START_CAPACITY,v)==EngineResponse::ERROR_INVALID_STATE);
+        for(int bad:{0,4}) assert(engine.handleCommand(Cmd::CALIB_START_DRY,bad)==EngineResponse::ERROR_INVALID_STATE);
+        measure(v,70);
+        const int first=w.measurementId;
+        assert(press(Cmd::NEXT_STAGE)==EngineResponse::ERROR_INVALID_STATE);
+        assert(press(Cmd::FINISH_CALIBRATION)==EngineResponse::ERROR_INVALID_STATE);
+        assert(engine.currentStage==Stage::VALVE_CAL);
+        if(mode=="back" || mode=="cancel" || mode=="stop") {
+            assert(engine.handleCommand(Cmd::CALIB_START_DRY,other)==EngineResponse::OK);
+            assert(engine.handleCommand(Cmd::CALIB_CANCEL,0,v,first)==EngineResponse::ERROR_INVALID_STATE);
+            if(mode=="stop") {
+                cmd(Cmd::STOP_PROCESS);
+                assert(!w.active && !cfg.calibrationActive && !menu.hasResults() && *caps[v-1]==100+v);
+                out<<1; return 0;
+            }
+            if(mode=="back") menu.handleBackButton(); else assert(press(Cmd::CALIB_CANCEL)==EngineResponse::OK);
+            assert(!w.isTestRunning && w.step==CalibStep::RESULT && !outputs.isHeadValveOpen() && !outputs.isBodyValveOpen());
+            assert(w.pending[v-1]==140 && !w.pending[other-1]);
+        }
+        if(mode=="lock") {
+            RectSetupMenu rect(&lcd,&configManager);
+            for(int i=0;i<10;i++) rect.handleDownButton();
+            for(int i=0;i<3;i++) {
+                rect.handleSetButton(); rect.handleUpButton(); rect.handleSetButton();
+                assert(*caps[i]==101+i);
+                rect.handleBackButton(); rect.handleDownButton();
+            }
+            for(auto key:{"valve_head_capacity","valve_body_capacity","valve0_body_capacity"}) {
+                String reason;
+                assert(!configManager.saveChanges(SettingsUpdate(String("{\"")+key+"\":240,\"power\":2000}",false),&reason));
+                assert(reason.length() && EEPROM.persisted==old);
+            }
+        }
+        if (mode=="redo" || mode=="invalid" || mode=="warning") {
+            assert(press(Cmd::CALIB_REDOMEASURE)==EngineResponse::OK);
+            assert(w.step==CalibStep::CAPACITY);
+            assert(engine.handleCommand(Cmd::CALIB_START_CAPACITY,v)==EngineResponse::OK);
+            complete();
+            if(mode=="invalid") {
+                assert(press(Cmd::CALIB_SET_VOLUME,501)==EngineResponse::ERROR_INVALID_STATE);
+                menu.handleBackButton();
+            } else if(mode=="warning") {
+                assert(press(Cmd::CALIB_SET_VOLUME,1)==EngineResponse::OK && w.sanityWarn);
+                menu.handleBackButton();
+            } else assert(press(Cmd::CALIB_SET_VOLUME,70)==EngineResponse::OK);
+            assert(w.step==CalibStep::RESULT && w.pending[v-1]==140 && EEPROM.persisted==old);
+        }
+        if(mode=="multi" || mode=="repeat") measure(other,80);
+        if(mode=="repeat") measure(v,90);
+        if(mode=="failed" || mode=="readback") {
+            EEPROM.failCommit=mode=="failed"; EEPROM.badReadback=mode=="readback";
+            assert(press(Cmd::CALIB_COMMIT)==EngineResponse::ERROR_INVALID_STATE);
+            assert(w.active && w.writeError && w.pending[v-1]==140 && EEPROM.persisted==old);
+            EEPROM.failCommit=EEPROM.badReadback=false;
+        }
+        if(mode=="discard") {
+            assert(press(Cmd::CALIB_DISCARD)==EngineResponse::OK);
+            assert(EEPROM.persisted==old);
+        } else if(mode=="lcd") {
+            menu.handleSetButton(); menu.handleUpButton(); menu.handleSetButton();
+        } else {
+            assert(press(Cmd::CALIB_COMMIT)==EngineResponse::OK);
+        }
+        assert(!w.active && !cfg.calibrationActive && !menu.hasResults() && !menu.isReadyToExit());
+        assert(engine.currentStage==Stage::VALVE_CAL);
+        EEPROM.bytes=EEPROM.persisted;
+        configManager.loadConfig();
+        for(int i=1;i<=3;i++) {
+            int expected=100+i;
+            if(i==v && mode!="discard") expected=mode=="repeat"?180:140;
+            if(i==other && (mode=="multi"||mode=="repeat")) expected=160;
+            assert(*caps[i-1]==expected);
+        }
+        assert(press(Cmd::NEXT_STAGE)==EngineResponse::SHOW_PROCESS_SCREEN);
+        assert(engine.currentStage==Stage::SET_PW_AS);
+        out<<1; return 0;
+    }
     if (test.rfind("capInput.",0) == 0) {
         int valve, ml;
         assert(sscanf(test.c_str(),"capInput.%d.%d",&valve,&ml)==2);
@@ -4363,7 +4519,7 @@ int main(int argc, char** argv) {
         if (ml<=0 || ml>500) {
             assert(w.invalidMeasure && !w.sanityWarn && EEPROM.persisted == old);
             menu.handleBackButton();
-            assert(w.step == CalibStep::CAPACITY);
+            assert(w.step == CalibStep::RESULT && !menu.hasResults());
         } else {
             if (ml < 10) {
                 assert(w.sanityWarn && EEPROM.persisted == old);
@@ -4371,7 +4527,9 @@ int main(int argc, char** argv) {
             }
             assert(w.step == CalibStep::RESULT);
             expected = 2*ml;
+            assert(w.pending[valve-1]==expected && EEPROM.persisted==old);
             menu.handleBackButton();
+            assert(w.step==CalibStep::RESULT && menu.finishReview(true));
             assert(w.step == CalibStep::IDLE);
         }
         EEPROM.bytes = EEPROM.persisted;
@@ -4388,6 +4546,15 @@ int main(int argc, char** argv) {
         const Cmd starts[] = {Cmd::CALIB_START_DRY,Cmd::CALIB_START_FLUSH,Cmd::CALIB_START_CAPACITY};
         int* timers[] = {&cfg.calibDrySec,&cfg.calibFlushSec,&cfg.calibCapacitySec};
         *timers[item] = sec;
+        // Проходим обязательные шаги перед проверкой нужного таймера или СТОП.
+        for(int i=0;i<item;i++){
+            auto& m=*engine.valveCalMenu;
+            engine.handleCommand(i?Cmd::CALIB_START_FLUSH:Cmd::CALIB_START_DRY,valve);
+            auto& step=m.getWizardState();
+            assert(step.isTestRunning);
+            clockms=step.testStartTime+step.testDurationSec*1000;
+            m.update();
+        }
         engine.handleCommand(starts[item],valve);
         *timers[item] = sec == 30 ? 60 : 30;
         assert(w.isTestRunning && w.testDurationSec == sec);
@@ -4408,7 +4575,16 @@ int main(int argc, char** argv) {
         const auto capacity = cfg.valve_head_capacity;
         if (n / 3 < 3) {
             const Cmd starts[] = {Cmd::CALIB_START_DRY, Cmd::CALIB_START_FLUSH, Cmd::CALIB_START_CAPACITY};
-            engine.handleCommand(starts[n / 3], valve);
+            // Проходим обязательные шаги перед проверкой нужного таймера или СТОП.
+        for(int i=0;i<n/3;i++){
+            auto& m=*engine.valveCalMenu;
+            engine.handleCommand(i?Cmd::CALIB_START_FLUSH:Cmd::CALIB_START_DRY,valve);
+            auto& step=m.getWizardState();
+            assert(step.isTestRunning);
+            clockms=step.testStartTime+step.testDurationSec*1000;
+            m.update();
+        }
+        engine.handleCommand(starts[n / 3], valve);
             assert(w.isTestRunning);
         } else {
             menu.currentState = CalibState(n / 3 - 3);
@@ -4480,6 +4656,15 @@ int main(int argc, char** argv) {
         timerProbe(test.substr(6));
     } else if (test == "activeValve") {
         engine.changeStage(Stage::VALVE_CAL);
+        // Проходим обязательные шаги перед проверкой нужного таймера или СТОП.
+        for(int i=0;i<2;i++){
+            auto& m=*engine.valveCalMenu;
+            engine.handleCommand(i?Cmd::CALIB_START_FLUSH:Cmd::CALIB_START_DRY,1);
+            auto& step=m.getWizardState();
+            assert(step.isTestRunning);
+            clockms=step.testStartTime+step.testDurationSec*1000;
+            m.update();
+        }
         engine.handleCommand(Cmd::CALIB_START_CAPACITY, 1);
         engine.update();
         assert(engine.valveCalMenu->getWizardState().isTestRunning);
