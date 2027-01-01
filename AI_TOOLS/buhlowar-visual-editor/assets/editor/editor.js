@@ -162,8 +162,8 @@ function setSize(w,h){w=Math.max(320,Math.min(1920,Math.round(w)||1280));h=Math.
 function zoom(s){scale=Math.max(.2,Math.min(2,s));const [w,h]=size[activeSize()];$('canvas').style.transform='scale('+scale+')';$('sizer').style.width=w*scale+'px';$('sizer').style.height=h*scale+'px';$('zoomLabel').textContent=Math.round(scale*100)+'%';}
 function autoFit(){const a=$('stage');const [w,h]=size[activeSize()];zoom(Math.min(1,(a.clientWidth-48)/w,(a.clientHeight-48)/h));}
 $('vw').onchange=$('vh').onchange=()=>setSize(+$('vw').value,+$('vh').value);$('fit').onclick=autoFit;$('zoomIn').onclick=()=>zoom(scale+.1);$('zoomOut').onclick=()=>zoom(scale-.1);window.addEventListener('resize',autoFit);
-async function load(key){const my=++token;ready=false;page=key;screen='monitoring';selected=null;doc=null;patchStyle=null;stageStyle=null;mark();renderInspector();fillScreens();setSize(...size[page]);textStatus('Загрузка '+files[key]+'…');document.querySelectorAll('[data-page]').forEach(x=>x.classList.toggle('active',x.dataset.page===key));try{if(!cache[key]){const resp=await fetch(key+'.html');if(!resp.ok)throw Error('HTTP '+resp.status);cache[key]=await resp.text();}if(my!==token)return;
- const frame=$('preview');frame.onload=()=>{if(my!==token)return;doc=frame.contentDocument;if(!doc?.body)return;ready=true;patchStyle=doc.createElement('style');patchStyle.id='studio-patch';doc.head.append(patchStyle);stageStyle=doc.createElement('style');stageStyle.id='studio-screen';doc.head.append(stageStyle);doc.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();let el=e.target;if(!isSvgScreen()){if(tankGroup(el))el=tankGroup(el);else if(pipeGroup(el))el=pipeGroup(el);else if(el.closest('svg')&&!el.id)el=el.closest('svg');}choose(el);},true);doc.addEventListener('submit',e=>e.preventDefault(),true);doc.addEventListener('scroll',mark,true);doc.defaultView.addEventListener('resize',()=>{mark();BW_DEMO.drawTsar(doc,BW_DEMO.get(demoKey));BW_DEMO.drawBadgeLeads(doc);});apply();switchScreen(screen);autoFit();};frame.srcdoc=cache[key];}catch(e){textStatus('Не удалось открыть макет: '+e.message);}}
+async function load(key){const my=++token;ready=false;$('exportHtml').disabled=true;page=key;screen='monitoring';selected=null;doc=null;patchStyle=null;stageStyle=null;mark();renderInspector();fillScreens();setSize(...size[page]);textStatus('Загрузка '+files[key]+'…');document.querySelectorAll('[data-page]').forEach(x=>x.classList.toggle('active',x.dataset.page===key));try{if(!cache[key]){const resp=await fetch(key+'.html');if(!resp.ok)throw Error('HTTP '+resp.status);cache[key]=await resp.text();}if(my!==token)return;
+ const frame=$('preview');frame.onload=()=>{if(my!==token)return;doc=frame.contentDocument;if(!doc?.body)return;ready=true;patchStyle=doc.createElement('style');patchStyle.id='studio-patch';doc.head.append(patchStyle);stageStyle=doc.createElement('style');stageStyle.id='studio-screen';doc.head.append(stageStyle);doc.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();let el=e.target;if(!isSvgScreen()){if(tankGroup(el))el=tankGroup(el);else if(pipeGroup(el))el=pipeGroup(el);else if(el.closest('svg')&&!el.id)el=el.closest('svg');}choose(el);},true);doc.addEventListener('submit',e=>e.preventDefault(),true);doc.addEventListener('scroll',mark,true);doc.defaultView.addEventListener('resize',()=>{mark();BW_DEMO.drawTsar(doc,BW_DEMO.get(demoKey));BW_DEMO.drawBadgeLeads(doc);});apply();switchScreen(screen);autoFit();$('exportHtml').disabled=false;};frame.srcdoc=cache[key];}catch(e){textStatus('Не удалось открыть макет: '+e.message);}}
 document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{if(b.dataset.page!==page||!ready)load(b.dataset.page);});
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));renderInspector();});
 $('parent').onclick=()=>{if(selected?.parentElement&&selected!==doc.body)choose(selected.parentElement);};
@@ -174,6 +174,51 @@ function moveDrag(e){const d=dragState;if(!d||d.element!==selected)return;const 
 function finishDrag(){const d=dragState;if(!d)return;dragState=null;if(d.moved){undo.push(d.start);if(undo.length>60)undo.shift();redo=[];persist();renderInspector();textStatus(d.kind==='resize'?'Размер изменён':'Положение изменено');}}
 for(const [id,k] of [['resize','resize'],['drag','move']]){const b=$(id);b.onpointerdown=e=>beginDrag(e,k);b.onpointermove=moveDrag;b.onpointerup=finishDrag;b.onpointercancel=finishDrag;}
 function download(name,contents,type){const blob=new Blob([contents],{type});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+// Export a passive snapshot of the live document: its DOM already includes the
+// selected screen, fixture, SVG variants, inline readings and the user's CSS.
+// A fixed-size sandboxed srcdoc preserves the very viewport in which SVG leads
+// and marks were positioned; neither the editor nor controller scripts run.
+function exportHtmlSnapshot(){
+ if(!ready||!doc?.body)return;
+ BW_DEMO.drawTsar(doc,BW_DEMO.get(demoKey));
+ BW_DEMO.drawBadgeLeads(doc);
+ const root=doc.documentElement.cloneNode(true);
+ const liveControls=doc.querySelectorAll('input,textarea,select');
+ const copiedControls=root.querySelectorAll('input,textarea,select');
+ liveControls.forEach((source,i)=>{
+  const el=copiedControls[i];if(!el)return;
+  if(source.localName==='textarea')el.textContent=source.value;
+  else if(source.localName==='select')Array.from(source.options).forEach((opt,j)=>el.options[j].toggleAttribute('selected',opt.selected));
+  else if(source.type!=='file'){el.setAttribute('value',source.value);el.toggleAttribute('checked',source.checked);}
+ });
+ // The in-editor iframe was already isolated. Keep its CSP and explicitly
+ // discard active/external content as a second boundary when saved to disk.
+ root.querySelectorAll('script,base,iframe,object,embed,link,meta[http-equiv="refresh" i]').forEach(e=>e.remove());
+ root.querySelectorAll('*').forEach(e=>{
+  for(const a of Array.from(e.attributes)){
+   const n=a.name.toLowerCase(),v=a.value.trim();
+   if(n.startsWith('on')||['action','formaction','ping','srcdoc','srcset','contenteditable'].includes(n))e.removeAttribute(a.name);
+   else if((n==='href'||n==='xlink:href')&&(!v.startsWith('#')||e.localName==='a'))e.removeAttribute(a.name);
+   else if((n==='src'||n==='poster')&&!/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(v))e.removeAttribute(a.name);
+  }
+  if(e.matches('button,input,textarea,select,a'))e.setAttribute('inert','');
+ });
+ const [w,h]=size[activeSize()];
+ const label='BuhloWar · '+screens[screen]+' · '+BW_DEMO.get(demoKey).name;
+ const out=document.implementation.createHTMLDocument(label);
+ const add=(parent,tag,attrs={},value=null)=>{const e=out.createElement(tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(value!==null)e.textContent=value;parent.append(e);return e;};
+ out.documentElement.lang='ru';
+ const charset=out.createElement('meta');charset.setAttribute('charset','UTF-8');out.head.prepend(charset);
+ const policy=out.createElement('meta');policy.httpEquiv='Content-Security-Policy';policy.content="default-src 'none'; frame-src 'self' about:; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";out.head.insertBefore(policy,charset.nextSibling);
+ add(out.head,'meta',{name:'viewport',content:'width=device-width, initial-scale=1'});
+ add(out.head,'style',{},'html{color-scheme:dark;background:#0e1219}body{margin:0;color:#a3afbf;font:13px system-ui}main{width:max-content;min-width:100%;padding:10px;box-sizing:border-box}p{margin:0 auto 8px;width:'+w+'px}iframe{display:block;width:'+w+'px;height:'+h+'px;border:0;margin:auto;background:#111820}');
+ const main=add(out.body,'main');
+ add(main,'p',{},'Демонстрационный макет · '+screens[screen]+' · '+BW_DEMO.get(demoKey).name+' · '+w+' × '+h+' · Команды отключены');
+ add(main,'iframe',{title:label,sandbox:'',width:w,height:h,srcdoc:'<!doctype html>\n'+root.outerHTML});
+ download('buhlowar-'+page+'-'+screen+'-'+demoKey+'.html','<!doctype html>\n'+out.documentElement.outerHTML,'text/html;charset=utf-8');
+ textStatus('Автономный HTML подготовлен · '+w+' × '+h+' · без связи с ESP32');
+}
+$('exportHtml').onclick=exportHtmlSnapshot;
 $('export').onclick=()=>{download('buhlowar-'+page+'-1e35090.css',cssPatch(page),'text/css');textStatus('CSS для '+files[page]+' подготовлен к скачиванию');};
 $('saveProject').onclick=()=>download('buhlowar-studio-1e35090.json',JSON.stringify({source:SOURCE,patches:project},null,2),'application/json');
 $('loadProject').onclick=()=>$('fileProject').click();

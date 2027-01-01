@@ -7,3 +7,6 @@ button,input,select{font:inherit;color:inherit}button{background:#232d3b;border:
 .demo-label{margin-top:12px}.demo-hint{margin-top:7px;color:var(--muted);font-size:11px}.tank-button{color:#a1e9d8;background:#163333;border-color:#41655e;font-size:13px}.tank-parts{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:6px}.tank-parts button{white-space:normal;font-size:12px;padding:8px 5px}.tank-parts .full{grid-column:1/-1}.tank-note{grid-column:1/-1;color:var(--muted);font-size:12px}.demo-label select{font-size:12px}.left #filter{margin-top:5px}
 
 .tank-variant-label{margin-top:10px}.tank-variant-label select{font-size:12px}
+
+/* Export remains reachable on compact editor windows. */
+@media(max-width:760px){.actions{flex-wrap:wrap;min-width:0}}
