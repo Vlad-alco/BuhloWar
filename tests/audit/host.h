@@ -104,35 +104,60 @@ struct LiquidCrystal_I2C {
     void setCursor(int, int) {}
     void write(int) {}
 } Serial;
-// А12. Только для опытов BME. Временная папка стенда играет роль исправной SD.
-// Код записи, включая BOM и завершение строки, извлекается из SDLogger.h.
+// А12/А31. Реальные файлы только во временной папке стенда.
 struct LogCard {
     enum Mode { FILE_READ, FILE_APPEND };
-    struct SDScopeLock { bool locked = true; };
+    static inline int fault=0, moves=0;
+    static inline bool held=false;
+    static inline string prefix;
+    struct SDScopeLock {
+        bool locked=fault!=1;
+        SDScopeLock(){assert(!held);held=locked;}
+        ~SDScopeLock(){held=false;}
+    };
     struct File {
         std::fstream stream;
         explicit operator bool() const { return stream.is_open(); }
-        size_t size() { return size_t(stream.tellp()); }
+        size_t size() { assert(held);return size_t(stream.tellp()); }
         void close() { stream.close(); }
-        void write(const uint8_t* bytes, size_t count) {
+        size_t write(const uint8_t* bytes, size_t count) {
+            assert(held);
+            if(fault==2)count=1;
             stream.write(reinterpret_cast<const char*>(bytes), count);
+            return stream?count:0;
         }
-        void println(const String& line) { stream << line << "\r\n"; }
+        size_t println(const String& line) {
+            assert(held);
+            if(fault==3){stream<<"?";return 1;}
+            stream<<line<<"\r\n";return stream?line.size()+2:0;
+        }
+        bool seek(unsigned n){stream.clear();stream.seekg(n);return bool(stream);}
+        int read(uint8_t* dst,int n){stream.read((char*)dst,n);return stream.gcount();}
+        int read(){return stream.get();}
+        bool available(){return stream.peek()!=EOF;}
+        size_t position(){return stream.tellg();}
     };
     struct Card {
-        unsigned cardSize() { return 1024; }
-        File open(const string& path, Mode mode) {
-            assert(path == "/system.log");
+        unsigned cardSize() {assert(held);return fault==4?0:1024;}
+        string path(const string& s){assert(held && s.find("/system")==0);return prefix+s.substr(1);}
+        bool exists(const string& s){return bool(std::ifstream(path(s)));}
+        bool remove(const string& s){return fault!=5 && !std::remove(path(s).c_str());}
+        bool rename(const string& a,const string& b){
+            assert(!exists(b));
+            if(++moves==fault-5)return false;
+            return !std::rename(path(a).c_str(),path(b).c_str());
+        }
+        File open(const string& s, Mode mode=FILE_READ) {
             File f;
-            f.stream.open("system.log", std::ios::binary | std::ios::ate |
+            if(fault!=11)f.stream.open(path(s), std::ios::binary | std::ios::ate |
                           (mode == FILE_READ ? std::ios::in : std::ios::out | std::ios::app));
             return f;
         }
     } SD;
     bool sdChecked = false, sdAvailable = false;
-    size_t currentFileSize = 0;
-    static constexpr size_t MAX_LOG_SIZE = 102400;
-    void rotateLogs() { assert(false && "A12: unexpected rotation"); }
+    size_t currentFileSize=0, partialBom=0;
+    std::atomic<unsigned> missedLines{0};
+    static constexpr size_t MAX_LOG_SIZE=102400;
     String getTimeStr() { return String(millis()); }
     #include "system_log.inc"
 };

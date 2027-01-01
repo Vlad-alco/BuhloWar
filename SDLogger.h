@@ -2,6 +2,7 @@
 #define SDLOGGER_H
 
 #include <Arduino.h>
+#include <atomic>
 #include <FS.h>
 #include <SD.h>
 #include <time.h> 
@@ -53,95 +54,22 @@ public:
     }
 
     void log(const String &message) {
-        // === БЕЗОПАСНАЯ ПРОВЕРКА SD ===
-        // Если SD ещё не проверяли - проверяем один раз
-        if (!sdChecked) {
-            // Первичная проверка - без мьютекса, т.к. вызывается только из Core 1
-            sdAvailable = (SD.cardSize() > 0);
-            sdChecked = true;
-            
-            // === Этап 6: восстанавливаем РЕАЛЬНЫЙ размер /system.log после ребута ===
-            // Как было: currentFileSize стартовал с 0, хотя файл мог содержать
-            // до 100 КБ лога. Ротация не срабатывала, пока не дописывалось ещё
-            // 100 КБ — файл распухал вдвое сверх лимита.
-            if (sdAvailable) {
-                SDScopeLock lock;
-                if (lock.locked) {
-                    File f = SD.open("/system.log", FILE_READ);
-                    if (f) {
-                        currentFileSize = f.size();
-                        f.close();
-                        Serial.printf("[SDLogger] Existing log size: %u bytes\n", (unsigned)currentFileSize);
-                    }
-                }
-            }
-        }
-        
-        if (!sdAvailable) {
-            // SD недоступна - выводим только в Serial
-            Serial.println("[NO SD] " + message);
-            return;
-        }
-
-        // === ОПТИМИЗАЦИЯ: Проверка размера ===
-        // Проверяем, превысил ли *отслеживаемый* размер лимит.
-        // Это быстрее, чем открывать файл и вызывать .size() каждый раз.
-        if (currentFileSize > MAX_LOG_SIZE) {
-            rotateLogs();
-            currentFileSize = 0; // Сбрасываем счетчик после ротации
-        }
-        // =====================================
-
-        // Формируем строку (это быстро, мьютекс не нужен)
-        String timeStr = getTimeStr();
-        String logLine = "[" + timeStr + "] " + message;
-
-        // === КРИТИЧЕСКАЯ СЕКЦИЯ: работа с SD ===
+        String logLine="["+getTimeStr()+"] "+message;
+        bool saved=false;
         {
-            SDScopeLock lock;  // Захват мьютекса (автоматически, таймаут 500мс)
-            if (!lock.locked) {
-                // Мьютекс не получен — пропускаем запись лог-строки.
-                // Лог не критичен, лучше пропустить чем блокировать Core 1.
-                Serial.println("[SDLogger] Mutex busy, log line skipped");
-                Serial.println("[NO SD] " + logLine);
-                return;
-            }
-
-            // Пишем на SD карту с retry
-            const int maxRetries = 3;
-            File file;
-            for (int retry = 0; retry < maxRetries; retry++) {
-                file = SD.open("/system.log", FILE_APPEND);
-                if (file) break;
-                delay(10);  // Пауза между попытками
-            }
-            
-            if (file) {
-                // === П2 (Сессия 38): UTF-8 BOM в пустой (только что созданный) файл ===
-                // /system.log пишется в UTF-8, но без BOM (EF BB BF) редакторы на
-                // ПК (Блокнот и др.) угадывают кодировку как CP1251 — русские
-                // строки выглядят как «Ñ‹Ñ€Ð¾Ðµ». BOM в начале файла заставляет
-                // их распознать UTF-8. Пишется один раз при создании: после
-                // ротации новый файл тоже пуст — получит BOM автоматически.
-                // Старые файлы (size>0) не трогаются. Веб и Serial не затронуты:
-                // читатели BOM пропускают (см. stripUtf8Bom ниже и readNewLog).
-                if (file.size() == 0) {
-                    static const uint8_t utf8Bom[3] = {0xEF, 0xBB, 0xBF};
-                    file.write(utf8Bom, 3);
+            // Одна блокировка от проверки карты до закрытия файла на обоих ядрах.
+            SDScopeLock lock;
+            if (lock.locked) {
+                if (!sdChecked) {
+                    sdAvailable=SD.cardSize()>0;
+                    sdChecked=true;
                 }
-                file.println(logLine);
-                // Обновляем счетчик размера (длина строки + 2 байта на \r\n;
-                // 3 байта BOM не учитываем — погрешность счетчика ротации,
-                // реальный размер восстанавливается по f.size() при старте)
-                currentFileSize += logLine.length() + 2; 
-                file.close();
+                if (sdAvailable) saved=appendLocked(logLine);
             }
-            // При выходе из блока lock уничтожается -> мьютекс освобождается
         }
-        // ======================================
-
-        // Выводим в Serial (не требует мьютекса)
-        Serial.println(logLine);
+        // Даже при занятой карте не потерять признак пропуска. Не ждать её повторно.
+        if (!saved) ++missedLines;
+        Serial.println(saved?logLine:"[SD ERROR] "+logLine);
     }
 
     void log(const String &label, int value) { log(label + String(value)); }
@@ -310,7 +238,7 @@ public:
         }
         
         // Читаем только новую часть
-        file.seek(lastSize);
+        if (!file.seek(lastSize)) { file.close(); return ""; }
         
         // === П2 (Сессия 38): читая с начала файла (lastSize==0), пропускаем
         // BOM — иначе первые 3 байта уйдут в облачный payload ===
@@ -318,7 +246,7 @@ public:
             uint8_t bom[3] = {0, 0, 0};
             int got = file.read(bom, 3);
             if (got < 3 || bom[0] != 0xEF || bom[1] != 0xBB || bom[2] != 0xBF) {
-                file.seek(0);  // BOM нет — читаем с самого начала
+                if (!file.seek(0)) { file.close(); return ""; }
             }
         }
         
@@ -327,23 +255,40 @@ public:
         newContent.reserve(maxNewBytes);
         
         int bytesRead = 0;
-        while (file.available() && bytesRead < maxNewBytes) {
-            newContent += (char)file.read();
-            bytesRead++;
+        int lastBreak=0;
+        const unsigned long start=file.position();
+        while (file.available() && bytesRead<maxNewBytes) {
+            int c=file.read();
+            if (c<0) break;
+            char byteRead=char(c);
+            if (!newContent.concat(&byteRead,1)) break;
+            ++bytesRead;
+            if (c=='\n') lastBreak=bytesRead;
         }
-        
         file.close();
-        
-        // Обновляем позицию
-        lastSize = fileSize;
-        
+        // Остаток строки заберём следующим чтением. Для длинной строки оставляем
+        // неполный символ UTF-8 на следующий блок, не перескакивая через байты.
+        if (start+bytesRead<fileSize && bytesRead) {
+            if (lastBreak) bytesRead=lastBreak;
+            else {
+                int i=bytesRead-1;
+                while (i>0 && (newContent[i]&0xC0)==0x80) --i;
+                uint8_t c=newContent[i];
+                int width=c>=0xF0?4:c>=0xE0?3:c>=0xC0?2:1;
+                if (bytesRead-i<width) bytesRead=i;
+            }
+            newContent=newContent.substring(0,bytesRead);
+        }
+        lastSize=start+bytesRead;
         return newContent;
     }
     
     bool isSdAvailable() { return sdAvailable; }
 
 private:
-    bool sdAvailable = false;
+    std::atomic<bool> sdAvailable{false};
+    std::atomic<unsigned> missedLines{0};
+    size_t partialBom=0;
     bool sdChecked = false;  // Флаг: уже проверяли SD
     // === НОВАЯ ПЕРЕМЕННАЯ ===
     unsigned long currentFileSize = 0; 
@@ -372,23 +317,69 @@ private:
         }
     }
 
-    void rotateLogs() {
-        // === КРИТИЧЕСКАЯ СЕКЦИЯ: ротация логов ===
-        // Вызывается из log(), который уже держит мьютекс
-        // Поэтому здесь мьютекс НЕ захватываем повторно!
-        
-        Serial.println("[Logger] Rotating logs...");
-        // Удаляем самый старый
-        if (SD.exists("/system5.log")) SD.remove("/system5.log");
-        if (SD.exists("/system4.log")) SD.rename("/system4.log", "/system5.log");
-        if (SD.exists("/system3.log")) SD.rename("/system3.log", "/system4.log");
-        if (SD.exists("/system2.log")) SD.rename("/system2.log", "/system3.log");
-        if (SD.exists("/system1.log")) SD.rename("/system1.log", "/system2.log");
-        
-        // Переименовываем текущий лог
-        SD.rename("/system.log", "/system1.log");
-        
-        // sdAvailable остается true, счетчик currentFileSize сбрасывается в log()
+    // Открываем без очистки. Прежняя граница — три попытки.
+    bool openLog(File& file) {
+        for (int attempt=0;attempt<3;attempt++) {
+            file=SD.open("/system.log",FILE_APPEND);
+            if (file) return true;
+            delay(10);
+        }
+        return false;
+    }
+
+    bool appendLocked(const String& line) {
+        File file;
+        if (!openLog(file)) return false;
+        currentFileSize=file.size();
+        if (currentFileSize>MAX_LOG_SIZE) {
+            file.close();
+            // При отказе не обнулять размер и не удалять ещё один архив.
+            if (!rotateLogs()) return false;
+            currentFileSize=0;
+            if (!openLog(file)) return false;
+        }
+        static const uint8_t bom[]={0xEF,0xBB,0xBF};
+        bool ok=true;
+        // Если карта приняла лишь начало BOM, дописываем только недостающие байты.
+        if (!currentFileSize || (partialBom && currentFileSize==partialBom)) {
+            size_t n=file.write(bom+currentFileSize,3-currentFileSize);
+            currentFileSize+=n;
+            ok=currentFileSize==3;
+            partialBom=ok?0:currentFileSize;
+        }
+        const unsigned missed=missedLines.load();
+        if (ok && missed) {
+            // Перевод строки отделяет остаток возможной короткой записи.
+            String warning="\r\n[SD] Пропущено записей: "+String(missed);
+            size_t n=file.println(warning);
+            currentFileSize+=n;
+            ok=n==warning.length()+2;
+            if (ok) missedLines.fetch_sub(missed);
+        }
+        if (ok) {
+            size_t n=file.println(line);
+            currentFileSize+=n;
+            ok=n==line.length()+2;
+        }
+        file.close();
+        return ok;
+    }
+
+    // Вызывается с захваченным sdMutex. При частичном сдвиге продолжить
+    // до первого свободного места, не вытеснять пятый архив повторно.
+    bool rotateLogs() {
+        static const char* names[]={"/system.log","/system1.log","/system2.log",
+                                    "/system3.log","/system4.log","/system5.log"};
+        int slot=1;
+        while (slot<=5 && SD.exists(names[slot])) ++slot;
+        if (slot==6) {
+            if (!SD.remove(names[5])) return false;
+            slot=5;
+        }
+        for (;slot>0;--slot) {
+            if (!SD.rename(names[slot-1],names[slot])) return false;
+        }
+        return true;
     }
 };
 

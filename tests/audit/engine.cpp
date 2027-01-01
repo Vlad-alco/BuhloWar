@@ -1788,6 +1788,56 @@ int main(int argc, char** argv) {
     auto& out = std::cout;
     assert(data.isTsaValid() && data.isTankValid() && data.isTsarValid());
 
+    if(test.rfind("log31.",0)==0){
+        int n=std::stoi(test.substr(6));
+        LogCard card;
+        auto& root=LogCard::prefix;
+        root="case"+std::to_string(n)+"-";
+        string current=root+"system.log",bom="\xEF\xBB\xBF";
+        auto write=[](string name,string text){std::ofstream(name,std::ios::binary)<<text;};
+        auto read=[](string name){std::ifstream f(name,std::ios::binary);return string(std::istreambuf_iterator<char>(f),{});};
+        auto path=[&](int i){return root+"system"+std::to_string(i)+".log";};
+        if(n<12){
+            LogCard::fault=n;
+            if(n>=5&&n<=10){
+                write(current,string(102401,'X'));
+                for(int i=1;i<=5;i++)write(path(i),std::to_string(i));
+            }
+            card.log("первое");
+            assert(!LogCard::held && card.missedLines==(n?1:0));
+            assert(card.currentFileSize==read(current).size());
+            if(n!=4){
+                LogCard::fault=0;card.log("второе");
+                auto text=read(current);
+                assert(!card.missedLines && card.currentFileSize==text.size());
+                assert(text.find(bom)==0 && text.find(bom,1)==string::npos);
+                assert(text.find("второе\r\n")!=string::npos);
+                assert((text.find("Пропущено записей: 1")!=string::npos)==bool(n));
+                if(n>=5 && n<=10){
+                    assert(read(path(1))==string(102401,'X'));
+                    for(int i=2;i<=5;i++)assert(read(path(i))==std::to_string(i-1));
+                }
+            }
+        } else {
+            string body(n==12?2048:n==13?2049:3000,'A');
+            if(n==16)body=string(2047,'x')+"Я\n";
+            if(n==17)body="первая\n"+string(2048,'x')+"\n";
+            if(n==18)body=string(2046,'x')+"🌡\n";
+            if(n==19)body="Я";
+            string all=(n==14||n==19?"":bom)+body;
+            write(current,all);
+            unsigned long pos=0;card.sdAvailable=true;
+            String a=card.readNewLog(pos);
+            if(n==16)assert(a.length()==2047);
+            if(n==17)assert(a=="первая\n");
+            if(n==18)assert(a.length()==2046);
+            assert(pos==a.length()+all.length()-body.size());
+            string joined=a;
+            for(int i=0;i<4;i++)joined+=card.readNewLog(pos);
+            assert(joined==body && pos==all.size());
+        }
+        out<<1;return 0;
+    }
     if(test.rfind("report29.",0)==0){report29::check(std::stoi(test.substr(9)));out<<1;return 0;}
     if(test.rfind("archive29.",0)==0){model29::check(std::stoi(test.substr(10)));out<<1;return 0;}
     // Настройки и профиль при работе, на паузе, после СТОП и после завершения.

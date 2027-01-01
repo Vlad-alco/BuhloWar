@@ -36,10 +36,11 @@ def build(tmp):
         if header.name not in ("SDLogger.h", "AppNetwork.h"):
             shutil.copy(header, tmp)
     shutil.copy(HERE / "host.h", tmp / "Arduino.h")
-    # А12. Исполняем штатный способ записи строки на доступную карту без ротации.
+    # А12/А31. Запись, сдвиг архивов и чтение из текущей версии.
     sd = (ROOT / "SDLogger.h").read_text(encoding="utf-8")
-    (tmp / "system_log.inc").write_text(
-        extract(sd, r"^    void log\(const String &message\) \{.*?^    \}"), encoding="utf-8")
+    (tmp / "system_log.inc").write_text("\n".join(
+        extract(sd,r"^    (?:bool|void|String) "+name+r"\([^\n]*\) \{\n.*?^    \}")
+        for name in ("log","openLog","appendLocked","rotateLogs","readNewLog")),encoding="utf-8")
     shutil.copy(HERE / "engine.cpp", tmp)
     (tmp / "freertos").mkdir()
     for module in ("LiquidCrystal_I2C", "EEPROM", "FS", "SD", "SDLogger", "Wire", "OneWire",
@@ -196,6 +197,7 @@ CASES = [
       for v in (1,2,3) for mode in range(6) if (v!=3 or mode in (2,3,4))],
     *[("A22",f"typeLock.{n}",ONCE,"1",None) for n in range(24)],
     ("A17", "kssLock", RECT, "1", None),
+    *[("A31",f"log31.{n}",ONCE,"1",None) for n in range(20)],
     *[("A29",f"report29.{n}",ONCE,"1",None) for n in range(26)],
     *[("A29",f"archive29.{n}",ONCE,"1",None) for n in range(25)],
     ("A28", "legacyValve", ONCE, "1", None),
