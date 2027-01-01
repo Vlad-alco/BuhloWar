@@ -2811,7 +2811,7 @@ int main(int argc, char** argv) {
             cfg.minBodySpeed = 100;
             cfg.shporaCorr = 1.25f;
         }
-        if (mode.rfind("speed23",0)==0) {
+        if (mode.rfind("speed23",0)==0 || mode.rfind("delta26",0)==0) {
             cfg.speedTeloBase=500; cfg.power=1000;
             cfg.shporaCorr=1.25f; cfg.minBodySpeed=300;
         }
@@ -2842,6 +2842,75 @@ int main(int argc, char** argv) {
             assert(engine.teloRefCaptured && engine.teloBmeReferenceCaptured);
             assert(logger.count("TELO: Reference captured") == 1);
         };
+        // Отличаем новое измерение с тем же числом от очередного прохода loop.
+        auto freshTsar=[&]() { ++clockms; data.tsar.readAt=millis(); };
+        if (mode.rfind("delta26",0)==0) {
+            const int n=std::stoi(mode.substr(7));
+            cfg.shporaCorr=1.25f;cfg.minBodySpeed=100;
+            engine.lastShporaAdjustTime=millis()-60000;
+            auto sample=[&](float rise) {
+                freshTsar();data.tsar.value=ref+rise;
+                engine.handleTelo();engine.updateRectWebInfo();
+            };
+            auto check=[&](int count) {
+                assert(engine.shporaReductionCount==count && logger.count("Delta breach")==count);
+            };
+            sample(.10f);check(0);
+            for (int i=0;i<25;i++) engine.handleTelo();
+            check(0);
+            if (n==0) { sample(.03f);sample(.11f);check(0); }
+            if (n==1 || n==2) { sample(n==1?.11f:.10f);check(1); }
+            if (n==3) {
+                data.tsar.status=SensorStatus::OFF;engine.handleTelo();
+                data.tsar.status=SensorStatus::OK;sample(.10f);check(0);sample(.10f);check(1);
+            }
+            if (n==4) {
+                sample(.10f);check(1);
+                clockms+=60000;engine.handleTelo();check(1);
+                sample(.10f);check(1);sample(.10f);check(2);
+                assert(std::abs(state.bodySpeed-320)<.01f);
+            }
+            if (n==5) {
+                sample(.25f);check(0);assert(engine.currentStage==Stage::FINISHING_WORK && !powered());
+            }
+            if (n==6) {
+                engine.lastShporaAdjustTime=millis()-59998;
+                sample(.10f);check(0);
+                ++clockms;engine.handleTelo();check(1);
+                engine.handleTelo();check(1);
+            }
+            if (n==7) {
+                cfg.cycleLim=3;sample(0);cfg.cycleLim=1;sample(.1f);check(0);sample(.1f);check(1);
+            }
+            if (n>=8) {
+                sample(.1f);check(1);
+                assert(std::abs(state.bodySpeed-400)<.01f);
+                cfg.cycleLim=3;sample(0);assert(state.bodySpeed==500);
+                for (int k=0;k<(n==11?2:1);k++) {
+                    sample(.30f);assert(engine.currentStage==Stage::NASEBYA);
+                    const float old=engine.bodyVolDone;
+                    clockms+=65000;freshTsar();data.tsar.value=ref;
+                    engine.skipStageRequested=true;engine.handleNasebya();
+                    assert(engine.currentStage==Stage::TELO);
+                    if (n==9) cfg.speedTeloBase=700;
+                    if (n==10) { cfg.power=1400;cfg.speedBodyCorr=80; }
+                    sample(0);unchanged();check(1);
+                    assert(std::abs(engine.bodyVolDone-old)<.001f);
+                    assert(std::abs(state.bodySpeed-(n==9?700:n==10?560:500))<.01f);
+                }
+                cfg.cycleLim=1;sample(0);check(1);
+                const float expected=n==9?560:n==10?448:400;
+                assert(std::abs(state.bodySpeed-expected)<.01f);
+                if (n==12) {
+                    cmd(Cmd::STOP_PROCESS);clockms=engine.stageStartTime+300000;
+                    engine.handleFinishingWork();
+                    tick(10000); // После скачка времени нужен свежий опрос всех датчиков.
+                    assert(cmd(Cmd::START_RECT)==EngineResponse::SHOW_WATER_TEST);
+                    assert(!engine.shporaReductionCount && engine.shporaFraction==1 && !engine.deltaSamples);
+                }
+            }
+            out<<1;return 0;
+        }
         // А24. Ожидания заданы по исходной таблице, независимо от формулы прошивки.
         if (mode.rfind("pulse24",0)==0) {
             const int n=std::stoi(mode.substr(7));
@@ -2894,7 +2963,8 @@ int main(int argc, char** argv) {
             if (shpora) {
                 engine.lastShporaAdjustTime=millis()-60000;
                 data.tsar.value=ref+.10f;
-                step(0);
+                freshTsar(); step(0);assert(!engine.shporaReductionCount);
+                freshTsar(); step(0);
                 assert(std::abs(state.bodySpeed-400)<.01f);
                 data.tsar.value=ref;
             }
@@ -2949,7 +3019,8 @@ int main(int argc, char** argv) {
                 if (shpora) {
                     engine.lastShporaAdjustTime = millis() - 60000;
                     data.tsar.value = ref + .1f;
-                    engine.handleTelo();
+                    freshTsar();engine.handleTelo();assert(!engine.shporaReductionCount);
+                    freshTsar();engine.handleTelo();
                     engine.updateRectWebInfo();
                     verify(500,400);
                 }
@@ -2998,10 +3069,11 @@ int main(int argc, char** argv) {
                 const int delayMs = ms ? ms : 60000;
                 const float divisor = factor ? factor / 100.f : 1.13f;
                 data.tsar.value = 78.10f;
+                freshTsar();
                 engine.lastShporaAdjustTime = millis() - (delayMs - 1);
                 engine.handleTelo();
                 assert(!engine.shporaReductionCount);
-                ++clockms;
+                freshTsar();
                 engine.handleTelo();
                 assert(engine.shporaReductionCount == 1);
                 engine.handleTelo();
@@ -3025,6 +3097,11 @@ int main(int argc, char** argv) {
             }
             data.tsar.value = reduce || floor ? 78.06f : mode == "pressure" ? 78.55f :
                 mode.find("Above") != string::npos ? 78.40f : 78.24f;
+            if (reduce || floor) {
+                freshTsar();engine.handleTelo();
+                assert(!engine.shporaReductionCount && engine.currentStage==Stage::TELO);
+                freshTsar();
+            }
             engine.handleTelo();
             if (reduce) {
                 assert(engine.currentStage == Stage::TELO && taking());

@@ -286,7 +286,8 @@ CASES = [
     *[("A17", "after.shpora.switch.valve." + mode, RECT, "1", None)
       for mode in ("lcd", "settings", "profile")],
     ("A17", "after.shpora.minimum", RECT, "1/0", None),
-    ("A26", "after.shpora.first", RECT, "0/0", "1/1"),
+    ("A26", "after.shpora.first", RECT, "0/0", None),
+    *[("A26",f"after.shpora.delta26{n}",RECT,"1",None) for n in range(13)],
     *[("A06", f"ref.{valve}.{mode}", RECT, "1", None)
       for valve in ("nc", "no", "shpora")
       for mode in ("brief", "deadline", "stale", "stopAt", "alarmAt", "wait", "continue", "repeat", "pair", "finish", "stop", "alarm")],

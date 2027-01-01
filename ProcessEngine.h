@@ -123,6 +123,11 @@ private:
     // логирование и побочные эффекты сохраняются 1:1, дублирования логики нет.
     bool skipStageRequested = false;
     unsigned long lastShporaAdjustTime = 0; // Время последней корректировки Шпоры
+    // А26. Доля оставшейся скорости действует только внутри текущего запуска.
+    float shporaFraction=1.0f;
+    uint32_t lastDeltaRead=0;
+    bool deltaReadSeen=false;
+    uint8_t deltaSamples=0;
     int shporaReductionCount = 0; // Количество снижений скорости в Шпоре
     unsigned long processStartTime = 0;
     unsigned long stageStartTime = 0;

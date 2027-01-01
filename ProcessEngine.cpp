@@ -1040,6 +1040,11 @@ bool ProcessEngine::startProcess(ProcessType type) {
     activeProcess = type;
     runId = bootId + "-" + String(++runNumber);
     rectVolumes = type == PROCESS_RECT;
+    // Обнуляем историю только при успешном старте, не при повторном входе в тело.
+    shporaReductionCount=0;
+    shporaFraction=1.0f;
+    deltaReadSeen=false;
+    deltaSamples=0;
     currentStatus.primaryHeadsTarget=-1;
     currentStatus.extraHeadsActive=false;
     bodyVolDone = headsVolSub = 0;
@@ -2051,7 +2056,8 @@ void ProcessEngine::handleTelo() {
         bodyOpenCor = cfg.bodyOpenSec * koff;
         // В импульсном режиме оба метода начинают с одной базы. НО остаётся ручным.
         speedTelo = cfg.speedTeloBase * koff;
-        speedShpora = cfg.bodyValveNC ? speedTelo : 500.0f * koff;
+        speedShpora = cfg.bodyValveNC ? speedTelo*shporaFraction : 500.0f*koff;
+        deltaSamples=0;
         lastShporaAdjustTime = millis();  // Этап 2.1: сим-время
         // Пункт 2 аудита (С48, «да» автора): объём тела сбрасываем ТОЛЬКО при
         // первичном входе в ТЕЛО — когда пришли из GOLOVY_OK (подтверждение
@@ -2064,7 +2070,7 @@ void ProcessEngine::handleTelo() {
         if (previousStage == Stage::GOLOVY_OK) {
             bodyVolDone = 0.0f;  // Сброс накопленного объёма тела (первичный вход)
         }
-        shporaReductionCount = 0; // Сброс счётчика снижений скорости 
+        // После стабилизации сохраняем число и долю уже выполненных снижений.
 
         // === ЛОГИРОВАНИЕ СТАРТА ТЕЛО ===
         bool isShpora = (cfg.cycleLim == 1 && cfg.bodyValveNC);
@@ -2075,7 +2081,7 @@ void ProcessEngine::handleTelo() {
         if (!teloRefCaptured) logger.log("  rtsarM: pending (capture in " + String(activeRefDelayMin) + " min)"
                  + "  BME: " + String(currentStatus.bmeAvailable ? "OK" : "NOT AVAILABLE"));
         logger.log("  bodyOpenCor: " + String(bodyOpenCor, 1) + "s"
-                 + "  Initial Speed: " + String(speedShpora * (cfg.bodyValveNC ? cfg.speedBodyCorr / 100.0f : 1.0f), 1) + "ml/h");
+                 + "  Initial Speed: " + String((isShpora || !cfg.bodyValveNC ? speedShpora : speedTelo) * (cfg.bodyValveNC ? cfg.speedBodyCorr / 100.0f : 1.0f), 1) + "ml/h");
         // ==============================
 
         // ФИКС C1: помечаем, что вход в этап ТЕЛО обработан.
@@ -2095,7 +2101,7 @@ void ProcessEngine::handleTelo() {
     if (cfg.bodyValveNC) {
         const float base = cfg.speedTeloBase * (cfg.power / 1000.0f);
         if (base != speedTelo) {
-            speedShpora = speedTelo > 0 ? base * (speedShpora / speedTelo) : base;
+            speedShpora = base*shporaFraction;
             speedTelo = base;
         }
     }
@@ -2194,7 +2200,17 @@ void ProcessEngine::handleTelo() {
         // Сессия 16: до захвата опорной температуры (первые teloRefDelayMin мин)
         // порог не имеет смысла — не от чего считать отклонение. Пока
         // teloRefCaptured == false, скорость остаётся начальной.
-        if (teloRefCaptured && data.isTsarValid() && data.tsar.value >= (rtsarM + cfg.delta + pressureCorrection)) {
+        // Метка TSAR обновляется только при новом измерении. Повтор loop не является замером.
+        const bool valid=teloRefCaptured && data.isTsarValid();
+        const bool above=valid && data.tsar.value >= (rtsarM + cfg.delta + pressureCorrection);
+        if (!above) deltaSamples=0;
+        if (!deltaReadSeen || lastDeltaRead!=data.tsar.readAt) {
+            lastDeltaRead=data.tsar.readAt;
+            deltaReadSeen=true;
+            if (above && deltaSamples<2) ++deltaSamples;
+        }
+        // После паузы можно применить уже подтверждённое и ещё достоверное превышение.
+        if (above && deltaSamples==2) {
             
             // ПРОВЕРКА ТАЙМЕРА: Прошло ли достаточно времени с прошлого снижения?
             if (millis() - lastShporaAdjustTime >= (unsigned long)SettingRanges::safePause(cfg.shporaStabMs)) {
@@ -2219,6 +2235,8 @@ void ProcessEngine::handleTelo() {
                 
                 bodyOpenCor /= reductionFactor;
                 speedShpora /= reductionFactor;
+                shporaFraction /= reductionFactor;
+                deltaSamples=0; // Следующее снижение требует двух новых показаний.
                 shporaReductionCount++;
                 
                 lastShporaAdjustTime = millis(); // Запоминаем время корректировки (сим-время)
@@ -2265,6 +2283,10 @@ void ProcessEngine::handleTelo() {
         applyBodyPulse(actualBodySpeed,cfg);
     } else {
         // === МЕТОД 1: OVERHIST ===
+        // Нельзя продолжать прерванную серию DELTA через другой метод.
+        deltaSamples=0;
+        lastDeltaRead=data.tsar.readAt;
+        deltaReadSeen=true;
         
         if (cfg.bodyValveNC) {
             applyBodyPulse(speedTelo*(cfg.speedBodyCorr/100.0f),cfg);
