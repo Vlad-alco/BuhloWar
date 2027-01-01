@@ -4286,6 +4286,8 @@
             document.getElementById('calib-summary').textContent=
                 ['Головы ','Тело НЗ','Тело НО'].map((name,i)=>name+'   '+w.original[i]+' → '+
                     (w.pending[i] || w.original[i])+(w.pending[i]?' *':'')).join('\n')+
+                (w.measuredMs && w.openedMs ? '\nПоследний замер: '+w.capacity.toFixed(1)+' мл/мин · '+w.averageMlHour.toFixed(1)+' мл/ч'+
+                    '\nОткрыто '+(w.openedMs/1000).toFixed(3)+' с из '+(w.measuredMs/1000).toFixed(3)+' с' : '')+
                 (w.writeError?'\nОшибка записи. Повторите.':changed?'\n* Новый замер. Пока не записан.':'\nНовых замеров нет.');
         }
 
@@ -4379,7 +4381,8 @@
                     if (el) el.textContent = '--';
                 }
                 const error = document.getElementById('calib-input-error');
-                if (error) error.textContent = cw.invalidMeasure ? 'Запись отклонена. Проверьте объём или повторите замер. Допустимо до 1000 мл/мин.' : '';
+                if (error) error.textContent = cw.step===4 && (!cw.openedMs || !cw.measuredMs)
+                    ? 'Нет времени открытия. Повторите замер.' : cw.invalidMeasure ? 'Запись отклонена. Проверьте объём или повторите замер. Допустимо до 1000 мл/мин.' : '';
                 if(cw.step!==4){calibWizard._lastInputStep=0;}
             }
         }

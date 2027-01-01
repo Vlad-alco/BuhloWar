@@ -92,6 +92,9 @@ async function probe(file, landscape) {
         w.step=5;
         ctx.renderTable(w);
         assert.match(nodes['calib-summary'].textContent,/120 → 135.*\n.*350 → 350.*\n.*480 → 475/);
+        Object.assign(w,{capacity:300,averageMlHour:1800,openedMs:6000,measuredMs:60000});
+        ctx.renderTable(w);
+        assert.match(nodes['calib-summary'].textContent,/300\.0 мл\/мин · 1800\.0 мл\/ч\nОткрыто 6\.000 с из 60\.000 с/);
         ctx.confirm=()=>false;
         await ctx.finishTable(false); await ctx.finishTable(true);
         assert.equal(actions.length,0);

@@ -56,6 +56,8 @@ struct CalibWizardState {
   bool isTestRunning = false;
   unsigned long testStartTime = 0;
   int testDurationSec = 0;                  // 10 или 60
+  uint32_t openedMs=0, measuredMs=0;
+  float averageMlHour=0;
   int pending[3] = {}; // Только принятые замеры. Ноль означает «не измеряли».
   int original[3] = {};
   bool active = false;
@@ -99,6 +101,8 @@ private:
   
   void startWizard(CalibValve valve) {
     wizard.invalidMeasure = false;
+    wizard.measuredMs=wizard.openedMs=0;
+    wizard.averageMlHour=0;
     wizard.valve = valve;
     wizard.step = CalibStep::DRY_RUN;
     wizard.launchedByProcess = true;
@@ -162,21 +166,14 @@ private:
     }
   }
   
-  // Расчёт capacity по измеренному объёму
-  // Для cycling: capacity = volume * 60 / (duty * duration)
-  // При duty=0.5, duration=60: capacity = volume * 2
-  float calculateCapacity(float volumeMl, int durationSec) {
-    if (durationSec <= 0 || volumeMl <= 0) return 0.0f;
-    
-    if (wizard.testIsCycling && wizard.testOpenMs > 0 && wizard.testCloseMs > 0) {
-      float dutyCycle = (float)wizard.testOpenMs / (float)(wizard.testOpenMs + wizard.testCloseMs);
-      return volumeMl * 60.0f / (dutyCycle * (float)durationSec);
-    } else {
-      // 100% open (не используется при калибровке, но оставлен для совместимости)
-      return volumeMl / ((float)durationSec / 60.0f);
-    }
+  // А21. Один объём, две разные длительности. Ноль не даёт разрешения на запись.
+  float calculateCapacity(float volumeMl) {
+    wizard.averageMlHour=0;
+    if (!wizard.openedMs || !wizard.measuredMs || wizard.openedMs>wizard.measuredMs || volumeMl<=0) return 0;
+    wizard.averageMlHour=volumeMl*3600000.0f/wizard.measuredMs;
+    return volumeMl*60000.0f/wizard.openedMs;
   }
-  
+
   // === Этап 2.2: единая точка приёма объёма (LCD и Web) ===
   // Считает capacity, проверяет достоверность (sanity) и либо сохраняет
   // результат, либо при первом недостоверном замере показывает предупреждение
@@ -186,7 +183,7 @@ private:
     if (wizard.isTestRunning || wizard.step != CalibStep::INPUT_VOLUME ||
         currentState != (forceSave ? CalibState::WIZARD_SANITY : CalibState::WIZARD_INPUT) ||
         forceSave != wizard.sanityWarn) return;
-    wizard.calculatedCapacity = calculateCapacity(volume, wizard.testDurationSec);
+    wizard.calculatedCapacity = calculateCapacity(volume);
     // Ноль допустим только при ручном сбросе. Проверяем до округления.
     wizard.invalidMeasure = !std::isfinite(wizard.calculatedCapacity) ||
         wizard.calculatedCapacity <= 0 || wizard.calculatedCapacity > SettingRanges::capacity.high;
@@ -423,7 +420,8 @@ public:
     lcd->print(" ml");
     
     lcd->setCursor(0, 2);
-    lcd->print(wizard.invalidMeasure ? "INVALID! BACK=table" : "UP/DOWN +/-1");
+    lcd->print(!wizard.openedMs || !wizard.measuredMs ? "NO OPEN TIME" :
+               wizard.invalidMeasure ? "INVALID! BACK=table" : "UP/DOWN +/-1");
     
     lcd->setCursor(0, 3);
     lcd->print("SET-confirm");
@@ -563,10 +561,13 @@ public:
       case CalibState::WIZARD_CAPACITY: {
         // Начинаем замер — цикл 1с/1с
         SystemConfig& cfgCap = config->getConfig();
+        wizard.openedMs=wizard.measuredMs=0;
+        wizard.averageMlHour=0;
         wizard.testDurationSec = cfgCap.calibCapacitySec > 0 ? cfgCap.calibCapacitySec : 60;
         wizard.isTestRunning = true;
         wizard.testStartTime = millis();
         startCyclingForTest();
+        output->beginValveTiming(wizard.valve==CalibValve::HEADS);
         display();
         break;
       }
@@ -624,6 +625,9 @@ public:
       unsigned long elapsed = (millis() - wizard.testStartTime) / 1000;
       
       if (elapsed >= (unsigned long)wizard.testDurationSec) {
+        // Заканчиваем учёт до закрытия и записи журнала, включая последний неполный импульс.
+        if (wizard.step==CalibStep::CAPACITY)
+          output->endValveTiming(wizard.openedMs,wizard.measuredMs);
         // Тест завершён
         closeValveForTest();
         wizard.isTestRunning = false;
@@ -731,6 +735,7 @@ public:
 
   // Выход без повторного открытия клапанов после общей команды СТОП.
   void abortForStop() {
+    output->cancelValveTiming();
     if (wizard.active) {
       SettingsLock ram(configMutex);
       if (ram) config->getConfig().calibrationActive=false;
@@ -744,6 +749,9 @@ public:
 
   void cancelCalibFromWeb() {
     if (!wizard.active) return;
+    output->cancelValveTiming();
+    wizard.measuredMs=wizard.openedMs=0;
+    wizard.averageMlHour=0;
     if (wizard.isTestRunning) closeValveForTest();
     wizard.isTestRunning=false;
     wizard.sanityWarn=wizard.invalidMeasure=false;

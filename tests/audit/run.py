@@ -220,6 +220,7 @@ CASES = [
       for mode in ("early", "skip", "force", "wait", "high", "finish", "stop", "alarm")],
     *[("A17", f"endTime.{delay}.{cool}", ("DIST",), "1", None)
       for delay in (0,5,30) for cool in (60,300,600)],
+    *[("A21",f"timing21.{v}.{mode}",RECT,"1",None) for v in (1,2,3) for mode in range(7)],
     *[("A20",f"owner.{v}.{stage}.{finish}",RECT,"1",None)
       for v in (1,2,3) for stage in range(6) for finish in range(2)],
     *[("A19",f"table.{v}.{mode}",RECT,"1",None) for v in (1,2,3) for mode in

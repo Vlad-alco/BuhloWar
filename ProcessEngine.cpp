@@ -203,6 +203,9 @@ void ProcessEngine::update() {
         currentStatus.calibWizard.valve = (int)ws.valve + 1;  // 0-based to 1-based
         currentStatus.calibWizard.measurementId = ws.measurementId;
         auto& table = currentStatus.calibWizard;
+        table.openedMs=ws.openedMs;
+        table.measuredMs=ws.measuredMs;
+        table.averageMlHour=ws.averageMlHour;
         table.active=ws.active;
         table.writeError=ws.writeError;
         for(int i=0;i<3;i++) {
@@ -812,7 +815,8 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
             valveCalMenu->setVolumeFromWeb((float)param);
             valveCalMenu->display();
             if (valveCalMenu->getWizardState().invalidMeasure) {
-                currentStatus.calibWizard.rejection="Неверный объём или производительность";
+                currentStatus.calibWizard.rejection=valveCalMenu->getWizardState().openedMs ?
+                    "Неверный объём или производительность" : "Нет времени открытия, повторите замер";
             logger.log("CALIB: неверный объём или производительность вне пределов");
                 return EngineResponse::ERROR_INVALID_STATE;
             }

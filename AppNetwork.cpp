@@ -859,6 +859,9 @@ void AppNetwork::handleApiStatus() {
     json += "\"active\":" + String(reviewTable.active?"true":"false") + ",";
     json += "\"writeError\":" + String(reviewTable.writeError?"true":"false") + ",";
     if (reviewTable.active) {
+        json += "\"openedMs\":" + String(reviewTable.openedMs) + ",";
+        json += "\"measuredMs\":" + String(reviewTable.measuredMs) + ",";
+        json += "\"averageMlHour\":" + String(reviewTable.averageMlHour,1) + ",";
         for(int k=0;k<2;k++) {
             const int* values=k?reviewTable.pending:reviewTable.original;
             json += k?"\"pending\":[":"\"original\":[";

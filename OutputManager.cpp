@@ -305,6 +305,29 @@ void OutputManager::stopBodyValveTest() {
 }
 
 // === ОБНОВЛЕННАЯ ГЛАВНАЯ ФУНКЦИЯ ===
+// Первое открытие выполнено start...Cycling. Отсчёт от его метки, без слива.
+void OutputManager::beginValveTiming(bool heads) {
+    cancelValveTiming();
+    if (heads ? !headValveCycling : !bodyValveCycling) return;
+    timing.opened=0;
+    timing.last=timing.start=heads?headValveCycleStart:bodyValveCycleStart;
+    (heads?valveHead:valveBody).measure=&timing;
+}
+
+void OutputManager::endValveTiming(uint32_t& opened, uint32_t& total) {
+    opened=total=0;
+    if (!valveHead.measure && !valveBody.measure) return;
+    const uint32_t now=millis();
+    timing.account(valveHead.measure?valveHead.read():valveBody.read(),now);
+    total=now-timing.start;
+    opened=timing.opened;
+    cancelValveTiming();
+}
+
+void OutputManager::cancelValveTiming() {
+    valveHead.measure=valveBody.measure=nullptr;
+}
+
 void OutputManager::stopValveCycling() {
     stopHeadValveTest();
     stopBodyValveTest();

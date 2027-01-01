@@ -46,6 +46,10 @@ void setHeaterPowerOff();
     void startHeadValveCycling(int openMs, int closeMs);
     void startBodyValveCycling(int openMs, int closeMs);
     void stopValveCycling();
+    // А21. Считаем только команды выбранного клапана в пределах одного замера.
+    void beginValveTiming(bool heads);
+    void endValveTiming(uint32_t& opened, uint32_t& total);
+    void cancelValveTiming();
     void stopHeadValveTest();
     void stopBodyValveTest();
     void startMixerCycling(int onTimeSec, int offTimeSec);
@@ -68,7 +72,15 @@ void setHeaterPowerOff();
     void update();
 
 private:
+    struct ValveTiming {
+        uint32_t start=0, last=0, opened=0;
+        void account(bool wasOpen, uint32_t now) {
+            if (wasOpen) opened+=now-last;
+            last=now;
+        }
+    } timing;
     struct OutputChannel {
+        ValveTiming* measure=nullptr; // Ненулевой только у измеряемого канала.
         uint8_t pin;
         bool isNC;           
         bool isActiveHigh;   
@@ -77,6 +89,8 @@ private:
         OutputChannel() : pin(0), isNC(true), isActiveHigh(true), currentState(false) {}
 
         void write(bool state) {
+            // Учитываем прежнюю логическую команду до инверсии уровня НО.
+            if (measure && state!=currentState) measure->account(currentState,millis());
             currentState = state;
             if (pin == 0) return;
             bool physicalState;

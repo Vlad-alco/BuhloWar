@@ -4321,6 +4321,65 @@ int main(int argc, char** argv) {
         out << 1; return 0;
     }
     // Ввод с корпуса. Ноль и превышение диапазона сохраняют прежнюю калибровку.
+    // Часы стенда сами не переключают клапан. Имитируем реальные команды на границах импульсов.
+    auto runValvePulses=[&](const CalibWizardState& w) {
+        for(int s=1;s<w.testDurationSec;s++){
+            clockms=w.testStartTime+s*1000;
+            outputs.update();
+        }
+        clockms=w.testStartTime+w.testDurationSec*1000;
+    };
+    if (test.rfind("timing21.",0)==0) {
+        int valve,mode;
+        assert(sscanf(test.c_str(),"timing21.%d.%d",&valve,&mode)==2);
+        engine.changeStage(Stage::VALVE_CAL);
+        auto& menu=*engine.valveCalMenu;
+        auto& w=menu.getWizardState();
+        outputs.setBodyValveType(valve!=3);
+        cfg.calibCapacitySec=60;
+        const auto old=EEPROM.persisted;
+        for(Cmd action:{Cmd::CALIB_START_DRY,Cmd::CALIB_START_FLUSH}){
+            assert(engine.handleCommand(action,valve)==EngineResponse::OK);
+            runValvePulses(w); menu.update();
+            assert(!w.measuredMs && !w.openedMs);
+        }
+        assert(engine.handleCommand(Cmd::CALIB_START_CAPACITY,valve)==EngineResponse::OK);
+        cfg.calibCapacitySec=30;
+        unsigned opened=30000, total=60000;
+        if(mode==0) runValvePulses(w);
+        if(mode==1 || mode==2){
+            // Задержка первого закрытия и неполный последний импульс.
+            clockms=w.testStartTime+1250; outputs.update();
+            for(int i=2;i<=60;i++){clockms=w.testStartTime+i*1000; outputs.update();}
+            total=mode==1?60000:60400;
+            opened=total-29750;
+        }
+        if(mode==3) opened=60000; // Между стартом и концом не было команды закрытия.
+        if(mode==4){
+            // 30 мл за минуту при 6 с открытия.
+            for(int i=1;i<=11;i++){clockms=w.testStartTime+i*1000; outputs.update();}
+            opened=6000;
+        }
+        if(mode==5){outputs.cancelValveTiming(); opened=total=0;}
+        if(mode==6){
+            menu.handleBackButton();
+            assert(!w.measuredMs && !w.openedMs && !menu.hasResults() && EEPROM.persisted==old);
+            out<<1;return 0;
+        }
+        clockms=w.testStartTime+(total?total:60000);
+        menu.update();
+        assert(w.measuredMs==total && w.openedMs==opened);
+        const auto result=engine.handleCommand(Cmd::CALIB_SET_VOLUME,30,valve,w.measurementId);
+        if(!total) assert(result==EngineResponse::ERROR_INVALID_STATE && !menu.hasResults());
+        else {
+            assert(result==EngineResponse::OK);
+            assert(fabs(w.calculatedCapacity-1800000.0/opened)<0.001);
+            assert(fabs(w.averageMlHour-108000000.0/total)<0.001);
+            assert(w.pending[valve-1]==int(1800000.0/opened+0.5));
+        }
+        assert(EEPROM.persisted==old);
+        out<<1;return 0;
+    }
     // А20. Оба выхода при каждом активном шаге. Проверяем журнал и запоздалый ввод.
     if(test.rfind("owner.",0)==0) {
         int v,stage,finish;
@@ -4334,7 +4393,7 @@ int main(int argc, char** argv) {
         for(int i=0;i<3;i++){
             assert(engine.handleCommand(starts[i],v)==EngineResponse::OK);
             if(i==stage) break;
-            clockms=w.testStartTime+w.testDurationSec*1000;
+            runValvePulses(w);
             menu.update();
         }
         if(stage>=4) assert(engine.handleCommand(Cmd::CALIB_SET_VOLUME,stage==4?1:77,v,w.measurementId)==EngineResponse::OK);
@@ -4371,7 +4430,7 @@ int main(int argc, char** argv) {
         auto press=[&](Cmd c,int param=0){return engine.handleCommand(c,param,int(w.valve)+1,w.measurementId);};
         auto complete=[&](){
             assert(w.isTestRunning);
-            clockms=w.testStartTime+w.testDurationSec*1000;
+            runValvePulses(w);
             menu.update();
             assert(!w.isTestRunning);
         };
@@ -4484,7 +4543,7 @@ int main(int argc, char** argv) {
         for (int step=0; step<3; ++step) {
             menu.handleSetButton();
             assert(w.isTestRunning);
-            clockms = w.testStartTime + w.testDurationSec*1000;
+            runValvePulses(w);
             menu.update();
         }
         assert(w.step == CalibStep::INPUT_VOLUME && !w.enteredVolume && !w.sanityWarn);
@@ -4499,7 +4558,7 @@ int main(int argc, char** argv) {
             assert(first>0);
             assert(engine.handleCommand(Cmd::CALIB_REDOMEASURE,0,valve,first)==EngineResponse::OK);
             menu.handleSetButton();
-            clockms = w.testStartTime + w.testDurationSec*1000;
+            runValvePulses(w);
             menu.update();
             assert(w.step==CalibStep::INPUT_VOLUME && w.measurementId>0 && w.measurementId!=first);
             for (auto cmd : {Cmd::CALIB_SET_VOLUME,Cmd::CALIB_REDOMEASURE,Cmd::CALIB_SAVE_ANYWAY})

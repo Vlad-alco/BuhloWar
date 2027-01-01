@@ -200,6 +200,8 @@ struct SystemStatus {
         float capacity = 0.0f;   // Рассчитанный capacity (мл/мин)
         const char* rejection=""; // Только постоянные подписи отказа мастера.
         bool active=false, writeError=false;
+        uint32_t openedMs=0, measuredMs=0;
+        float averageMlHour=0;
         int original[3]={}, pending[3]={};
         bool invalidMeasure = false;
         bool sanityWarn = false; // Этап 2.2: замер не прошёл sanity, ждём решения оператора
