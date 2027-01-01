@@ -581,6 +581,42 @@ static void migrationProbe(const string& scenario) {
             why="";
             return configManager.saveChanges(SettingsUpdate(body,profile),&why);
         };
+        // С56-74. Не меняем получателя сохранённого ключа по маске или пустой строке.
+        if(n>=18) {
+            assert(save(both));
+            const char* reset=R"({"resetCloudBinding":true})";
+            if(n!=18 && n!=19 && n!=20 && n!=21 && n!=22) assert(save(R"({"cloudEnabled":0})"));
+            const auto prior=EEPROM.bytes;
+            if(n==18) assert(!save(reset));
+            if(n==19) assert(!save(R"({"cloudUrl":"other","cloudApiKey":"****"})"));
+            if(n==20) assert(!save(R"({"cloudUrl":"other","cloudApiKey":""})"));
+            if(n==21) assert(!save(R"({"cloudUrl":"other","power":1800})"));
+            if(n==22) {
+                assert(save(R"({"cloudUrl":"other","cloudApiKey":"fresh"})"));
+                configManager.loadConfig();
+                assert(cfg.cloudEnabled && String(cfg.cloudUrl)=="other" && String(cfg.cloudApiKey)=="fresh");
+                out<<1;return;
+            }
+            if(n==23) assert(!save(R"({"cloudUrl":"other"})"));
+            if(n==24) {cfg.processRunning=true; assert(!save(reset));}
+            if(n==25) {cfg.calibrationActive=true; assert(!save(reset));}
+            if(n==26) assert(!save(R"({"resetCloudBinding":true,"cloudUrl":"other"})"));
+            if(n==27) {EEPROM.failCommit=true;assert(!save(reset));}
+            if(n==28) {
+                assert(save(reset));
+                configManager.loadConfig();
+                assert(!cfg.cloudEnabled && !cfg.cloudUrl[0] && !cfg.cloudApiKey[0]);
+                assert(save(R"({"cloudUrl":"other"})") && !save(R"({"cloudEnabled":true})"));
+                assert(save(R"({"cloudApiKey":"fresh","cloudEnabled":1})"));
+                out<<1;return;
+            }
+            if(n==29) assert(!save((string("{\"cloudUrl\":\"")+string(128,'a')+"\",\"cloudApiKey\":\"fresh\"}").c_str()));
+            if(n==30) assert(!save((string("{\"cloudApiKey\":\"")+string(64,'a')+"\"}").c_str()));
+            if(n==31) assert(save(reset,true));
+            if(n!=31) assert(EEPROM.bytes==prior && EEPROM.persisted==prior);
+            assert(String(cfg.cloudUrl)=="https://example.invalid" && String(cfg.cloudApiKey)=="fixture");
+            out<<1;return;
+        }
         if(n<4) {
             assert(save(n==0?"{}":n==1?R"({"cloudUrl":"https://example.invalid"})":
                         n==2?R"({"cloudApiKey":"fixture"})":R"({"cloudUrl":"   ","cloudApiKey":"fixture"})"));
@@ -600,7 +636,9 @@ static void migrationProbe(const string& scenario) {
         } else if(n==6) {
             assert(save(both));
             assert(!save(R"({"cloudUrl":""})") && cfg.cloudUrl[0]);
-            assert(save(R"({"cloudEnabled":false,"cloudUrl":""})") && !cfg.cloudUrl[0]);
+            assert(!save(R"({"cloudEnabled":false,"cloudUrl":""})") && cfg.cloudUrl[0]);
+            assert(save(R"({"cloudEnabled":false})") && save(R"({"resetCloudBinding":true})"));
+            assert(!cfg.cloudUrl[0] && !cfg.cloudApiKey[0]);
         } else if(n==7 || n>=14) {
             assert(save(R"({"cloudEnabled":false})") && EEPROM.persisted[228]==0);
             if(n>=14) assert(save(both));
@@ -608,7 +646,7 @@ static void migrationProbe(const string& scenario) {
             const auto old=EEPROM.persisted;
             // Отдельно фиксируем реальный HTTP-отказ и оба несохранённых значения.
             // Ошибка включения, выключения, замены адреса, ключа или всей тройки.
-            const char* edits[]={R"({"cloudEnabled":false})",R"({"cloudUrl":"https://new.invalid"})",
+            const char* edits[]={R"({"cloudEnabled":false})",R"({"cloudUrl":"https://new.invalid","cloudApiKey":"fixture"})",
                 R"({"cloudApiKey":"replacement"})",R"({"cloudEnabled":0,"cloudUrl":"new","cloudApiKey":"new"})"};
             http.body=n==7?both:edits[n-14];
             settingsRequest(&http, [](){});

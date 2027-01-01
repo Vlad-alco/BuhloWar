@@ -777,12 +777,24 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                               </div>
                               <div class="space-y-2">
                                   <div class="setting-row">
-                                      <label>РЕЖИМ</label>
+                                      <label>БРАУЗЕР</label>
                                       <button id="btn-cloudMode" onclick="toggleCloudMode()" class="bool-btn off">ВЫКЛ</button>
                                   </div>
-                                  <div class="setting-row"><label>CLOUD URL</label><input id="cfg-cloudUrl" oninput="editCloudField('cloudUrl',this.value)" type="text" class="bg-gray-700 text-white text-xs px-2 py-1 rounded w-48" placeholder="https://control.alcodist.ru/api/api.php" /></div>
-                                  <div class="setting-row"><label>CLOUD KEY</label><input id="cfg-cloudApiKey" oninput="editCloudField('cloudApiKey',this.value)" type="text" class="bg-gray-700 text-white text-xs px-2 py-1 rounded w-48" placeholder="BUHLO_SECRET_KEY_2026" /></div>
-                                  <p class="local-only-note">Изменение настроек доступно при локальном подключении</p>
+                                  <details>
+                                <summary>Подключение браузера</summary>
+                                <div class="setting-row"><label>Адрес</label><input id="browser-cloudUrl" oninput="document.getElementById('browser-cloudApiKey').value=''" placeholder="Адрес сервера" type="text" class="bg-gray-700 text-white text-xs px-2 py-1 rounded w-48" /></div>
+                                <div class="setting-row"><label>Ключ</label><input id="browser-cloudApiKey" placeholder="Ключ браузера" type="password" autocomplete="off" class="bg-gray-700 text-white text-xs px-2 py-1 rounded w-48" /></div>
+                            </details>
+                            <details>
+                                <summary>Настройки облака ESP32</summary>
+                                <div class="setting-row"><label>Разрешение</label><button class="btn-cyan-outline px-2 py-1 rounded text-xs" id="btn-cloudEnabled" onclick="toggleCfg('cloudEnabled')">—</button></div>
+                                <div class="setting-row"><label>Адрес</label><input id="cfg-cloudUrl" oninput="editCloudField('cloudUrl',this.value)" type="text" class="bg-gray-700 text-white text-xs px-2 py-1 rounded w-48" /></div>
+                                <div class="setting-row"><label>Ключ</label><input id="cfg-cloudApiKey" onfocus="this.select()" oninput="editCloudField('cloudApiKey',this.value)" type="password" autocomplete="off" class="bg-gray-700 text-white text-xs px-2 py-1 rounded w-48" /></div>
+                                <p style="font-size:12px">При смене адреса введите ключ заново. Пока разрешение сохраняется без переключения связи.</p>
+                                <div class="setting-row"><button class="btn-cyan-outline px-2 py-1 rounded text-xs" onclick="saveSettings('general')">Сохранить</button>
+                                <button class="btn-cyan-outline px-2 py-1 rounded text-xs" id="reset-cloud-binding" onclick="resetCloudBinding()" disabled>Сбросить привязку</button></div>
+                            </details>
+                            <p class="local-only-note">Изменение настроек доступно при локальном подключении</p>
                             <p id="cloud-status" class="text-xs text-gray-500 mt-1"></p>
                               </div>
                           </div>
@@ -1116,13 +1128,10 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
         }
         
         loadCloudSettings();
+        document.getElementById('browser-cloudUrl').value = cloudApiUrl;
         // =========================
         
         function updateCloudModeUI() {
-            for (const id of ['cfg-cloudUrl','cfg-cloudApiKey']) {
-                const input = document.getElementById(id);
-                if (input) input.readOnly = cloudMode;
-            }
             // А33. Оставляем доступными команды и переключатель подключения.
             if (document.body?.classList) document.body.classList.toggle('cloud-readonly', cloudMode);
             const btn = document.getElementById('btn-cloudMode');
@@ -1131,7 +1140,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             const bannerText = document.getElementById('cloud-banner-text');
             
             if (btn) {
-                btn.textContent = cloudMode ? 'ВКЛ' : 'ВЫКЛ';
+                btn.textContent = cloudMode ? 'ОБЛАКО' : 'ЛОКАЛЬНО';
                 btn.className = 'bool-btn ' + (cloudMode ? 'on' : 'off');
             }
             
@@ -1161,20 +1170,40 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             }
         }
         
+        // Адрес браузера и его ключ не попадают в черновик ESP32.
         function toggleCloudMode() {
-            const urlInput = document.getElementById('cfg-cloudUrl');
-            const keyInput = document.getElementById('cfg-cloudApiKey');
-            const url = urlInput ? urlInput.value.trim() : '';
-            const key = keyInput ? keyInput.value.trim() : '';
-            
-            if (!cloudMode && (!url || !key)) {
-                const statusEl = document.getElementById('cloud-status');
-                if (statusEl) statusEl.textContent = 'Введите URL и KEY';
-                return;
+            if (cloudMode) {
+                setCloudMode(false, cloudApiUrl, cloudApiKey);
+            } else {
+                const addr = document.getElementById('browser-cloudUrl');
+                const secret = document.getElementById('browser-cloudApiKey');
+                const url = addr.value.trim();
+                const key = secret.value.trim() || (url === cloudApiUrl ? cloudApiKey : '');
+                if (!url || !key || key.includes('*')) {
+                    addr.closest('details').open = true;
+                    return alert('Для браузера укажите адрес и ключ. При смене адреса введите ключ заново.');
+                }
+                setCloudMode(true, url, key);
+                secret.value = '';
             }
-            
-            setCloudMode(!cloudMode, url, key);
+            if (currentData.cfg) updateConfigDisplay();
             updateCloudModeUI();
+        }
+
+        // Сброс отправляем отдельно, не захватывая черновики других настроек.
+        async function resetCloudBinding() {
+            if (cloudMode || currentData.cfg?.cloudEnabled !== false || currentData.process || currentData.calibWizard?.active) return;
+            if (['cloudEnabled','cloudUrl','cloudApiKey'].some(k => k in savingCfg || (pendingCfg && k in pendingCfg)))
+                return alert('Сначала сохраните или отмените правки облака.');
+            if (!confirm('Удалить адрес и ключ из настроек ESP32? Их потребуется ввести заново. Данные браузера сохранятся.')) return;
+            try {
+                const r = await fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({resetCloudBinding:true})});
+                const reply = (await r.text()).trim();
+                if (!r.ok || reply !== 'Settings Saved') throw new Error(r.ok ? 'Нет подтверждения от ESP32' : reply);
+                alert('Привязка ESP32 сброшена');
+                syncData();
+            } catch (e) { alert('Сброс не подтверждён. ' + e.message); }
         }
         
         let currentData = {};
@@ -1188,8 +1217,14 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
         // А16. В черновике только изменённые поля. Остальные всегда берём с платы.
         function editCloudField(key, value) {
             if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
-            if (!currentData.cfg) return;
+            if (!currentData.cfg || currentData.process) return;
             const draft = getEditCfg();
+            // При новом адресе ранее набранный ключ не переносим автоматически.
+            if (key === 'cloudUrl' && currentData.cfg.cloudUrl && currentData.cfg.cloudApiKey) {
+                delete draft.cloudApiKey;
+                const input = document.getElementById('cfg-cloudApiKey');
+                if (input) input.value = '';
+            }
             if ((!(key in savingCfg) && value === currentData.cfg[key]) || (key === 'cloudApiKey' && (!value.trim() || value.includes('*')))) {
                 delete draft[key];
             } else draft[key] = value;
@@ -1936,12 +1971,24 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             
             // Cloud settings
             // Сессия 19: не затираем значение, пока поле в фокусе — пользователь печатает
-            const cloudUrlInput = document.getElementById('cfg-cloudUrl');
-            const cloudKeyInput = document.getElementById('cfg-cloudApiKey');
-            if (cloudUrlInput && document.activeElement !== cloudUrlInput) cloudUrlInput.value = cfg.cloudUrl || '';
-            if (cloudKeyInput && document.activeElement !== cloudKeyInput) cloudKeyInput.value = cfg.cloudApiKey || '';
-            
-            // Обновляем UI облака
+            // Блокировка формы дублирует проверку на самой плате.
+            const locked = cloudMode || !!currentData.process || !!currentData.calibWizard?.active;
+            const permit = document.getElementById('btn-cloudEnabled');
+            if (permit) {
+                permit.disabled = locked;
+                permit.textContent = cfg.cloudEnabled == null ? '—' : cfg.cloudEnabled ? 'ВКЛ' : 'ВЫКЛ';
+            }
+            const reset = document.getElementById('reset-cloud-binding');
+            if (reset) reset.disabled = locked || currentData.cfg.cloudEnabled !== false;
+            for (const name of ['cloudUrl','cloudApiKey']) {
+                const input = document.getElementById('cfg-'+name);
+                if (!input) continue;
+                input.readOnly = locked;
+                if (document.activeElement !== input || locked) {
+                    const changed = name === 'cloudApiKey' && cfg.cloudUrl !== currentData.cfg.cloudUrl;
+                    input.value = changed ? pendingCfg?.cloudApiKey || '' : cfg[name] || '';
+                }
+            }
             updateCloudModeUI();
         }
 
@@ -2435,6 +2482,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
 
         function toggleCfg(key) {
             if (cloudMode) return alert('Изменение настроек доступно при локальном подключении');
+            if (key==='cloudEnabled' && currentData.process) return;
             if (key==='bodyValveNC' && (currentData.process==1 || currentData.process==2)) return;
             if(!currentData.cfg) return;
             const draft = getEditCfg();

@@ -216,7 +216,7 @@ CASES = [
     *[("A30","card30."+case,ONCE,"1",None) for case in
       ("limits","occupied","pages","load","shortRead","bad","path","active","update","busy","shortWrite","rename","cancel")],
     *[("A33", f"mig.cloud33.{n}", ONCE, "1", None) for n in range(20)],
-    *[("A33", f"mig.gate33.{n}", ONCE, "1", None) for n in range(18)],
+    *[("A33", f"mig.gate33.{n}", ONCE, "1", None) for n in range(32)],
     ("A18", "blank18", ONCE, "1", None),
     *[("A18", f"slot18.{n}", BOTH, "1", None) for n in range(8)],
     *[("A22",f"cap22.{v}.{mode}",RECT,"1",None)

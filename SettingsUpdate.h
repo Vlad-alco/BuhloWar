@@ -19,6 +19,7 @@ struct SettingsUpdate {
   std::optional<bool> bodyValveNC, headsTypeKSS, calibration;
   std::optional<float> midterm, midterm_abv;
   std::optional<bool> cloudEnabled;
+  bool resetCloudBinding = false;
   std::optional<String> cloudUrl, cloudApiKey;
   bool profile;
   String error;
@@ -87,6 +88,16 @@ struct SettingsUpdate {
     // Маска, которую видит браузер, не заменяет настоящий ключ.
     if (cloudApiKey && (!cloudApiKey->length() || cloudApiKey->indexOf('*') != -1))
       cloudApiKey.reset();
+    // А33.4. Только явное подтверждение снимает привязку. Пустое поле не является сбросом.
+    resetCloudBinding = json.getBool("resetCloudBinding").value_or(false);
+    if (resetCloudBinding && !error.length()) {
+      if (cloudEnabled || cloudUrl || cloudApiKey) {
+        error = "Сброс привязки выполняется отдельно от правки облака";
+        return;
+      }
+      cloudUrl = String("");
+      cloudApiKey = String("");
+    }
   }
 
   // Вызывается под защитой текущих настроек. Сравниваем значения, а не наличие ключа.
@@ -106,6 +117,17 @@ struct SettingsUpdate {
                            strcmp(url, cfg.cloudUrl) || strcmp(key, cfg.cloudApiKey);
       if (changed && (cfg.processRunning || cfg.calibrationActive))
         return "Изменение облака доступно только в режиме ожидания";
+      // Не обрезаем введённый адрес до другого адреса или ключ до неверного значения.
+      if ((cloudUrl && cloudUrl->length() >= sizeof(cfg.cloudUrl)) ||
+          (cloudApiKey && cloudApiKey->length() >= sizeof(cfg.cloudApiKey)))
+        return "Слишком длинные данные облака: адрес до 127 байт, ключ до 63 байт";
+      // Не отправляем старый ключ другому серверу. Проверка действует и при ВЫКЛ.
+      if (resetCloudBinding && (cfg.cloudEnabled || cfg.processRunning || cfg.calibrationActive))
+        return "Сброс привязки доступен в ожидании при выключенном облаке";
+      if (!resetCloudBinding && cfg.cloudUrl[0] && cfg.cloudApiKey[0] && strcmp(url, cfg.cloudUrl)) {
+        if (!url[0]) return "Для удаления адреса выключите облако и сбросьте привязку";
+        if (!cloudApiKey) return "При смене адреса сервера введите ключ заново";
+      }
       // При ВЫКЛ разрешён ввод по частям. Одни пробелы не являются реквизитами.
       if (enabled) {
         const bool noUrl = !url[strspn(url, " \t\r\n")];

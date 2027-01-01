@@ -78,6 +78,35 @@ async function probe(file, landscape) {
     }
 
     if (process.argv[2] === 'settings33') {
+        // Отдельные поля подключения браузера и сброса привязки аппарата.
+        const requests=[], notices=[];
+        const addr={value:'new',closest:()=>({})},secret={value:''};
+        const model={currentData:{cfg:{cloudEnabled:false,cloudUrl:'old',cloudApiKey:'****'}},
+            cloudMode:false,cloudApiUrl:'old',cloudApiKey:'previous',pendingCfg:{power:1800},savingCfg:{},
+            document:{getElementById:id=>id==='browser-cloudUrl'?addr:secret},
+            localStorage:{setItem:noop},console:{log:noop},alert:t=>notices.push(t),confirm:()=>false,
+            syncData:noop,updateCloudModeUI:noop,updateConfigDisplay:noop,fetch:async(url,opt)=>{
+                requests.push([url,JSON.parse(opt.body)]);return {ok:true,text:async()=>'Settings Saved'};
+            }};
+        vm.runInNewContext(['toggleCloudMode','setCloudMode','getEditCfg','editCloudField','resetCloudBinding']
+            .map(n=>source(html,n)).join('\n'),model);
+        model.toggleCloudMode();
+        assert(!model.cloudMode && notices.pop().includes('заново'));
+        secret.value='fresh';model.toggleCloudMode();
+        assert(model.cloudMode && model.cloudApiKey==='fresh' && model.cloudApiUrl==='new');
+        model.confirm=()=>true;await model.resetCloudBinding();
+        model.toggleCloudMode();
+        model.confirm=()=>false;await model.resetCloudBinding();
+        assert.equal(requests.length,0);
+        model.confirm=()=>true;await model.resetCloudBinding();
+        assert.deepEqual(requests,[['/api/settings',{resetCloudBinding:true}]]);
+        assert.equal(model.pendingCfg.power,1800);
+        model.editCloudField('cloudApiKey','first');
+        model.editCloudField('cloudUrl','other');
+        assert.equal(model.pendingCfg.cloudApiKey,undefined);
+        model.editCloudField('cloudApiKey','second');
+        assert.equal(model.pendingCfg.cloudApiKey,'second');
+        await model.resetCloudBinding();assert.equal(requests.length,1);
         const names=['adjCfg','toggleCfg','autoSaveSetting','saveSettings','saveProfile','loadProfile','showLoadProfilePanel','showSaveProfilePanel'];
         if (!landscape) names.push('editCloudField');
         vm.runInContext(names.map(n=>source(html,n)).join('\n'),ctx);
