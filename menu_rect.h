@@ -41,6 +41,11 @@ public:
   }
   
   void display() {
+    // Собственный экран мастера и меню мощности нельзя очищать обычным кадром.
+    if (rectState == RECT_PROCESS_SCREEN) {
+      const auto& stage = processEngine.getStatus().stageName;
+      if (stage == "VALVE_CAL" || stage == "SET_PW_AS") return;
+    }
     if (rectState == RECT_SETUP_MENU && rectSetupMenu) { rectSetupMenu->display(); return; }
     lcd->clear();
     switch(rectState) {
@@ -193,7 +198,7 @@ public:
 
     const SystemStatus& status = processEngine.getStatus();
     if (rectState == RECT_PROCESS_SCREEN && 
-       (status.stageName == "VALVE_CAL" || status.stageName == "SET_PW_AS" || status.stageName == "GOLOVY_OK")) {
+       (status.stageName == "VALVE_CAL" || status.stageName == "SET_PW_AS")) {
         processEngine.handleUiBack(); 
         return;
     }

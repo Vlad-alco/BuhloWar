@@ -60,6 +60,20 @@ def build(tmp):
         handlers+=extract(network,r"^void AppNetwork::"+name+r"\(\) \{.*?^\}").replace("AppNetwork::","")+"\n"
     (tmp/"web_handlers.inc").write_text(handlers,encoding="utf-8")
     shutil.copy(HERE/"sd_web.inc",tmp)
+    # А27. Подключаем настоящие диспетчеры кнопок и главное меню без сетевой библиотеки.
+    main = (ROOT / "menu_main.h").read_text(encoding="utf-8")
+    keys = [extract(ino, r"^void handle"+key+r"Button\(\)\s*\{.*?^\}") for key in ("Set","Back")]
+    (tmp / "lcd27.inc").write_text(main[main.index("class MainMenu {"):main.rindex("#endif")] +
+        '\n#include "menu_rect.h"\nnamespace screen27 {\n' + """
+struct Other { int getState(){return 0;} void handleSetButton(){} void handleBackButton(){} };
+Other *distMenu=nullptr,*sensorsMenu=nullptr;
+constexpr int DIST_PROCESS_SCREEN=99;
+AppState currentState=STATE_MAIN_MENU;
+MainMenu* mainMenu;
+RectMenu* rectMenu;
+SettingsMenu* settingsMenu;
+""" + "\n".join(keys),encoding="utf-8")
+    assert (ROOT/"ProcessEngine.cpp").read_text(encoding="utf-8").count("valveCalMenu->update();")==1
     buttons = extract(ino, r"^void checkButtons\(\)\s*\{.*?^\}")
     buttons += "\n" + extract(network, r"^static void appendSensorLoss\(.*?^\}")
     endpoint = extract(network, r"^void AppNetwork::handleApiCommand\(\)\s*\{.*?^\}")
@@ -305,6 +319,7 @@ CASES = [
     *[("A17", "after.shpora.switch.valve." + mode, RECT, "1", None)
       for mode in ("lcd", "settings", "profile")],
     ("A17", "after.shpora.minimum", RECT, "1/0", None),
+    *[("A27",f"screen27.{n}",RECT,"1",None) for n in range(19)],
     ("A26", "after.shpora.first", RECT, "0/0", None),
     *[("A26",f"after.shpora.delta26{n}",RECT,"1",None) for n in range(13)],
     *[("A06", f"ref.{valve}.{mode}", RECT, "1", None)

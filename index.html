@@ -792,13 +792,16 @@
     <!-- === DIALOG PANELS (вместо модалок) === -->
     
     <!-- Dialog Panel - универсальный диалог -->
+    <!-- Сворачивание не подтверждает переход к телу. -->
+    <button id="heads-pending" hidden type="button" onclick="this.hidden=true;checkModals()"
+        style="position:fixed;top:12%;left:50%;transform:translateX(-50%);z-index:90;background:#fbbf24;color:#161616;padding:8px 14px;border-radius:8px;font-weight:bold;cursor:pointer">Головы ОК? Нужен ответ</button>
     <div id="dialog-panel" class="dialog-panel">
         <div class="dialog-backdrop" onclick="closeDialogPanel()"></div>
         <div class="dialog-content">
             <h3 id="dialog-title" class="text-xl font-bold text-white mb-2"></h3>
             <button hidden class="dialog-stop" style="background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-weight:bold" onclick="sendCommand('STOP')">СТОП</button><div class="command-notice" role="status" style="color:#ff997a;font-size:12px;line-height:15px"></div>
             <p id="dialog-text" class="text-gray-300 mb-6 text-sm"></p>
-            <div id="dialog-buttons" class="flex justify-center gap-4"></div>
+            <div id="dialog-buttons" class="flex justify-center gap-4" style="flex-wrap:wrap"></div>
         </div>
     </div>
     
@@ -1932,6 +1935,11 @@
             const dPanel = document.getElementById('dialog-panel');
             const aPanel = document.getElementById('alert-panel');
             if (!dPanel || !aPanel) return;
+            // Скрытие действует лишь для этого вопроса и прогона.
+            const pendingHeads = document.getElementById('heads-pending');
+            if (pendingHeads && (stage !== 'GOLOVY_OK' || lastStage !== stage ||
+                pendingHeads.run !== currentData.runId)) pendingHeads.hidden = true;
+            if (pendingHeads) pendingHeads.run = currentData.runId;
             aPanel.style.display = 'none';
 
             if (currentData.process == 0 || stage === 'IDLE') {
@@ -1985,6 +1993,10 @@
                 document.getElementById('dialog-text').textContent = 'Замените тару и продолжите?';
                 document.getElementById('dialog-buttons').innerHTML = '<button onclick="sendDialog(\'DIALOG_YES\')" class="bg-green-600 hover:bg-green-700 text-white px-8 py-3 rounded-lg font-bold">ДА</button><button onclick="sendDialog(\'DIALOG_NO\')" class="bg-red-600 hover:bg-red-700 text-white px-8 py-3 rounded-lg font-bold">НЕТ</button>';
             } else if (stage === 'GOLOVY_OK') { 
+                if (pendingHeads && !pendingHeads.hidden) {
+                    dPanel.style.display = 'none';
+                    return;
+                }
                 dPanel.style.display = 'flex';
                 document.getElementById('dialog-title').textContent = 'ГОЛОВЫ';
                 // Бит TSAR остаётся активным и после ответа «Продолжить».
@@ -1994,6 +2006,10 @@
                     'Доотбор голов продолжается. Расчётно ' + volume + ' мл. ' +
                     (blocked ? 'Нет достоверного TSAR. Переход к телу заблокирован.' : 'Перейти к телу?');
                 document.getElementById('dialog-buttons').innerHTML = blocked ? '' : '<button onclick="sendDialog(\'DIALOG_YES\')" class="bg-green-600 hover:bg-green-700 text-white px-8 py-3 rounded-lg font-bold">ДА</button>';
+                // Даже при потере TSAR можно свернуть вопрос или остановить процесс.
+                document.getElementById('dialog-buttons').innerHTML +=
+                    '<button type="button" style="padding:10px;color:white;background:#475569;border-radius:8px" onclick="document.getElementById(\'heads-pending\').hidden=false;checkModals()">Свернуть</button>' +
+                    '<button type="button" style="padding:10px;color:white;background:#b91c1c;border-radius:8px" onclick="sendCommand(\'STOP\')">СТОП</button>';
             } 
              else if (stage === 'SET_PW_AS' && !userClosedSetPwAs) { 
                 dPanel.style.display = 'flex';

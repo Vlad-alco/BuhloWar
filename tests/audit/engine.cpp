@@ -143,6 +143,11 @@ struct Endpoint {
 #include "sd_web.inc"
 #include <sstream>
 #include "csv25.inc"
+struct Network { char getNetworkSymbol(){return 'W';} } appNetwork;
+struct Wdt { const char* load(){return "OK";} } wdtState;
+#include "lcd27.inc"
+}
+
 // Транспорт сохраняет сырые байты для сравнения, размер соответствует Base64.
 namespace cloud31 {
 LogCard logger;
@@ -1916,6 +1921,49 @@ int main(int argc, char** argv) {
     }
     if(test.rfind("report29.",0)==0){report29::check(std::stoi(test.substr(9)));out<<1;return 0;}
     if(test.rfind("archive29.",0)==0){model29::check(std::stoi(test.substr(10)));out<<1;return 0;}
+    if (test.rfind("screen27.",0)==0) {
+        namespace ui=screen27;
+        int n=std::stoi(test.substr(9));
+        if (n<13 || n>=15) assert(cmd(n==15||n==16?Cmd::START_DIST:Cmd::START_RECT)==EngineResponse::SHOW_WATER_TEST);
+        MainMenu home(&lcd,&configManager,&ui::currentState);
+        RectMenu rectScreen(&lcd,&configManager,&ui::currentState,&home);
+        SettingsMenu settings(&lcd,&configManager,&ui::currentState);
+        ui::mainMenu=&home;ui::rectMenu=&rectScreen;ui::settingsMenu=&settings;
+        if(n<13) {
+            ui::currentState=STATE_RECT_MENU;
+            rectScreen.setState(RECT_PROCESS_SCREEN);
+            engine.changeStage(n<7?Stage::VALVE_CAL:n==7?Stage::SET_PW_AS:n==8?Stage::TELO:Stage::GOLOVY_OK);
+            if(n<7) {
+                auto& menu=*engine.valveCalMenu;
+                menu.currentState=CalibState(n);
+                menu.display();
+            }
+            engine.updateDisplayData();
+            int before=lcd.clears;
+            rectScreen.update();
+            assert(lcd.clears==before+(n>=8));
+            if(n>=8) {
+                if(n==10) rectScreen.handleBackButton(); else ui::handleBackButton();
+                assert(rectScreen.getState()==RECT_MAIN_MENU && engine.processRunning);
+                assert(engine.currentStage==(n==8?Stage::TELO:Stage::GOLOVY_OK));
+                if(n==11) {
+                    ui::handleSetButton();
+                    assert(lcd.screen[0].find("GOLOVY OK?")!=string::npos && engine.currentStage==Stage::GOLOVY_OK);
+                } else {
+                    rectScreen.handleDownButton();rectScreen.handleDownButton();ui::handleSetButton();
+                    assert(engine.currentStage==Stage::FINISHING_WORK);
+                }
+            }
+        } else {
+            home.handleDownButton();home.handleDownButton();ui::handleSetButton();
+            assert(ui::currentState==STATE_SETTINGS_MENU && lcd.screen[0].find(">VREAC:")==0);
+            assert(lcd.screen[0].find("[")==string::npos);
+            if(n%2) {ui::handleSetButton();assert(lcd.screen[0].find("[")!=string::npos);ui::handleBackButton();}
+            else {settings.handleDownButton();assert(lcd.screen[1].find(">NASEB")==0);}
+            ui::handleBackButton();assert(ui::currentState==STATE_MAIN_MENU);
+        }
+        out<<1;return 0;
+    }
     // Настройки и профиль при работе, на паузе, после СТОП и после завершения.
     if (test.rfind("live.",0) == 0) {
         const int n = std::stoi(test.substr(5));

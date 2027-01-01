@@ -464,7 +464,27 @@ async function probe(file, landscape) {
             nodes[id] = {style:{}};
         vm.runInNewContext(source(html,'checkModals') + '\ncheckModals()', ui);
         assert.match(nodes['dialog-text'].textContent, /13 мл.*TSAR/);
-        assert.equal(nodes['dialog-buttons'].innerHTML, '');
+        const buttons = () => nodes['dialog-buttons'].innerHTML;
+        assert.doesNotMatch(buttons(), /DIALOG_YES/);
+        assert.match(buttons(), /Свернуть/);
+        assert.match(buttons(), /sendCommand\('STOP'\)/);
+        const pending = nodes['heads-pending'] = {hidden:true};
+        ui.currentData.runId=51;
+        ui.checkModals();
+        const fold = () => vm.runInNewContext(buttons().match(/onclick="([^"]+)">Свернуть/)[1],ui);
+        fold();ui.checkModals();
+        assert.equal(nodes['dialog-panel'].style.display,'none');
+        assert.equal(pending.hidden,false);
+        const reopen=html.match(/id="heads-pending" hidden type="button" onclick="([^"]+)"/)[1];
+        vm.runInNewContext('(function(){'+reopen+'}).call(pending)',{...ui,pending});
+        assert.equal(nodes['dialog-panel'].style.display,'flex');
+        fold();ui.currentData.runId++;ui.checkModals();
+        assert.equal(pending.hidden,true);
+        assert.equal(nodes['dialog-panel'].style.display,'flex');
+        fold();ui.currentData.stage='TELO';ui.checkModals();
+        assert.equal(pending.hidden,true);
+        assert.equal(nodes['dialog-panel'].style.display,'none');
+        ui.currentData.stage='GOLOVY_OK';
         ui.currentData.sensorLoss.active = 2; // Только AQUA, TSAR уже доступен.
         ui.checkModals();
         assert.match(nodes['dialog-buttons'].innerHTML, /DIALOG_YES/);

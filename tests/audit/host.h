@@ -100,8 +100,12 @@ struct LiquidCrystal_I2C {
     template<class... T> void print(T...) {}
     template<class... T> void println(T...) {}
     template<class... T> void printf(T...) {}
-    void clear() {}
-    void setCursor(int, int) {}
+    int clears=0, row=0;
+    string screen[4];
+    void print(const char* s) { screen[row]+=s; }
+    void print(const String& s) { screen[row]+=s; }
+    void clear() { ++clears; for(auto& line:screen) line.clear(); }
+    void setCursor(int x, int y) { row=y; if(!x) screen[row].clear(); }
     void write(int) {}
 } Serial;
 // А12/А31. Реальные файлы только во временной папке стенда.

@@ -226,6 +226,7 @@ void ProcessEngine::update() {
     // ====================================================
         
     if (emergencyState) return;
+    const auto drawnStage = currentStage;
     updateDisplayData();
 
     switch (currentStage) {
@@ -247,6 +248,8 @@ void ProcessEngine::update() {
     }
     
     if (activeProcess == PROCESS_RECT) {
+        // При смене этапа внутри этого такта сразу отдаём строки нового экрана.
+        if (drawnStage != currentStage) updateDisplayData();
         updateRectWebInfo();
     }
     if (processRunning) {
@@ -2358,7 +2361,7 @@ void ProcessEngine::finishTelo(SystemConfig& cfg) {
 void ProcessEngine::handleRectProcess() {
     if (currentStage == Stage::VALVE_CAL) {
        // currentStatus.stageName = "VALVE CAL";
-        valveCalMenu->update();
+        // Таймер уже обновлён перед копированием шага мастера для веба.
         if (valveCalMenu->isReadyToExit()) {
              changeStage(Stage::SET_PW_AS);
              setPwAsMenu->display();

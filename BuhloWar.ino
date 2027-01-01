@@ -539,6 +539,7 @@ void loop() {
 
   static bool wasRunning = false; // Запоминаем, работал ли процесс
   static String lastStageName = "";
+  bool refreshRect = false;
   
   if (processEngine.isProcessRunning()) {
      processEngine.updateNetworkStatus(appNetwork.getNetworkSymbol());  // 'W' / 'A' / 'X'
@@ -573,15 +574,18 @@ void loop() {
          }
      }
      // === ЛОГИКА ПЕРЕХОДА НА VALVE_CAL / SET_PW_AS ===
-     else if (currentState == STATE_RECT_MENU && rectMenu) {
-         // Обновляем состояние rectMenu при переходе на VALVE_CAL или SET_PW_AS
-         if ((status.stageName == "VALVE_CAL" || status.stageName == "SET_PW_AS") && 
-             lastStageName != status.stageName) {
+     if (processEngine.getActiveProcessType() == PROCESS_RECT && rectMenu &&
+         lastStageName != status.stageName) {
+         // Кнопки принадлежат специальному экрану и после перехода с веба.
+         if (status.stageName == "VALVE_CAL" || status.stageName == "SET_PW_AS") {
+             currentState = STATE_RECT_MENU;
              rectMenu->setState(RECT_PROCESS_SCREEN);
-             lastStageName = status.stageName;
+         } else if (currentState == STATE_RECT_MENU) {
+             refreshRect = rectMenu->getState() == RECT_PROCESS_SCREEN ||
+                           rectMenu->getState() == RECT_WATER_TEST;
          }
      }
-     
+
      // Запоминаем текущий этап для следующего цикла
      lastStageName = status.stageName;
   } else {
@@ -620,7 +624,7 @@ void loop() {
   static unsigned long lastUpdate = 0;
   // После ответа сразу возвращаем актуальный экран. Мастер клапанов и меню
   // мощности восстанавливаются отдельно и не должны затираться обычным меню.
-  if (!sensorLossLcd.visible() && (sensorWasVisible || millis() - lastUpdate > 500)) {
+  if (!sensorLossLcd.visible() && (refreshRect || sensorWasVisible || millis() - lastUpdate > 500)) {
     lastUpdate = millis();
     
     // === ВАЖНО: Блокируем обновление RectMenu на этапе SET_PW_AS ===
@@ -629,7 +633,7 @@ void loop() {
     if (currentState == STATE_RECT_MENU && rectMenu) {
         const SystemStatus& status = processEngine.getStatus();
         // Проверяем оба варианта написания (на всякий случай)
-        if (status.stageName == "SET PW & AS" || status.stageName == "SET_PW_AS" || (sensorWasVisible && status.stageName == "VALVE_CAL")) {
+        if (status.stageName == "SET PW & AS" || status.stageName == "SET_PW_AS" || status.stageName == "VALVE_CAL") {
             skipRectUpdate = true;
         }
     }
@@ -786,6 +790,8 @@ void handleSetButton() {
   switch(currentState) {
     case STATE_MAIN_MENU:
       if (mainMenu) mainMenu->handleSetButton();
+      // Первый кадр настроек без входа в редактирование.
+      if (currentState == STATE_SETTINGS_MENU && settingsMenu) settingsMenu->display();
       break;
     case STATE_DIST_MENU: 
       if (distMenu) distMenu->handleSetButton(); 
@@ -821,7 +827,7 @@ void handleBackButton() {
   if (processEngine.isProcessRunning() && isProcessScreen) {
       // Если это этап с диалогом -> передаем движку
       if (status.stageName == "WATER_TEST" || status.stageName == "REPLACEMENT" || 
-          status.stageName == "VALVE_CAL" || status.stageName == "SET_PW_AS" || status.stageName == "GOLOVY_OK") {
+          status.stageName == "VALVE_CAL" || status.stageName == "SET_PW_AS") {
           processEngine.handleUiBack();
           return;
       }
