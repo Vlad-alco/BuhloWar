@@ -1982,7 +1982,7 @@
             } 
              else if (stage === 'SET_PW_AS' && !userClosedSetPwAs) { 
                 dPanel.style.display = 'flex';
-                document.getElementById('dialog-title').textContent = 'НАСТРОЙКА ПАРАМЕТРОВ';
+                document.getElementById('dialog-title').textContent = currentData.capacityWarning || 'НАСТРОЙКА ПАРАМЕТРОВ';
                 
                 let p = currentData.cfg ? currentData.cfg.power : '??';
                 let v = currentData.cfg ? currentData.cfg.asVolume : '??';
@@ -2162,6 +2162,8 @@
             currentData.bootId = data.bootId;
             currentData.snapshot = data.snapshot;
             currentData.configReview = data.configReview;
+            // А22. На обеих страницах показываем причину, полученную от ESP32.
+            currentData.capacityWarning = data.capacityRequired ? data.sensorErrorMsg : '';
             currentData.initialReview = data.initialReview;
             const first = document.getElementById('initial-review');
             if (first) {

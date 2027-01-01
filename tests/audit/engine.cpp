@@ -1644,6 +1644,91 @@ int main(int argc, char** argv) {
         }
         out << 1; return 0;
     }
+    if (test.rfind("cap22.",0)==0) {
+        const int v=test[6]-'0', mode=test[8]-'0';
+        cfg.headsTypeKSS=v!=3 && mode!=5;
+        cfg.useHeadValve=v==1;
+        cfg.bodyValveNC=v!=3;
+        cfg.calibration=mode>1;
+        int& cap=v==1?cfg.valve_head_capacity:v==2?cfg.valve_body_capacity:cfg.valve0_body_capacity;
+        cap=mode==1?100:0;
+        const auto result=cmd(Cmd::START_RECT);
+        if (!mode) {
+            assert(result==EngineResponse::ERROR_INVALID_STATE && !powered());
+        } else if (mode==1) {
+            engine.update();
+            cap=0;
+            assert(result==EngineResponse::SHOW_WATER_TEST);
+            assert(cmd(Cmd::DIALOG_YES)==EngineResponse::ERROR_INVALID_STATE && !powered());
+        } else {
+            assert(result==EngineResponse::SHOW_WATER_TEST);
+            engine.changeStage(Stage::VALVE_CAL);
+            cmd(Cmd::NEXT_STAGE);
+            assert(engine.currentStage==Stage::SET_PW_AS);
+            // НО открыт без питания. У отказа не должно быть команды на клапан.
+            const bool beforeBody=outputs.isBodyValveOpen();
+            const auto writes=pinWrites.at(VALVE_BODY_PIN);
+            if (mode==3) {
+                engine.handleUiDown(); engine.handleUiDown(); engine.handleUiSet();
+                engine.handleRectProcess();
+            } else assert(cmd(Cmd::NEXT_STAGE)==EngineResponse::ERROR_INVALID_STATE);
+            assert(engine.currentStage==Stage::SET_PW_AS && !engine.setPwAsMenu->isReadyToRun());
+            assert(!outputs.isHeadValveOpen() && outputs.isBodyValveOpen()==beforeBody);
+            assert(pinWrites.at(VALVE_BODY_PIN)==writes && (v==3 || !beforeBody));
+            assert(!engine.valveCalMenu->isTestRunning());
+            assert(logger.count("Отбор запрещён")==1);
+            if (mode==4) {
+                // На горизонтальной странице меняется только выбранное число.
+                http.body=v==1?R"({"valve_head_capacity":117})":v==2?R"({"valve_body_capacity":117})":R"({"valve0_body_capacity":117})";
+                settingsRequest(&http,[](){});
+                assert(http.code==200 && cap==117);
+                engine.handleRectProcess();
+                assert(engine.currentStage==Stage::SET_PW_AS && !cfg.spitActive);
+                assert(cmd(Cmd::NEXT_STAGE)==EngineResponse::SHOW_PROCESS_SCREEN);
+                assert(engine.currentStage==Stage::GOLOVY);
+            } else if (mode==3) {
+                engine.handleUiSet();
+                engine.handleRectProcess();
+                assert(engine.currentStage==Stage::VALVE_CAL && !engine.valveCalMenu->isTestRunning());
+            } else {
+                engine.handleUiDown(); engine.handleUiSet();
+                assert(engine.setPwAsMenu->editingCapacity());
+                assert(cmd(Cmd::NEXT_STAGE)==EngineResponse::ERROR_INVALID_STATE);
+                engine.handleUiSet(); assert(cap==0);
+                engine.handleUiUp(); engine.handleUiBack(); assert(cap==0);
+                engine.handleUiSet();
+                for(int i=0;i<20;i++) engine.handleUiUp();
+                engine.handleUiSet();
+                engine.handleRectProcess();
+                assert(cap==100 && engine.currentStage==Stage::SET_PW_AS);
+                engine.handleRectProcess();
+                assert(engine.currentStage==Stage::SET_PW_AS);
+                cmd(Cmd::NEXT_STAGE);
+                assert(engine.currentStage==Stage::GOLOVY);
+                engine.handleRectProcess();
+                if (cfg.headsTypeKSS) {
+                    assert(cfg.spitActive);
+                    http.body=v==1?R"({"valve_head_capacity":0,"power":3200})":R"({"valve_body_capacity":0,"power":3200})";
+                    settingsRequest(&http,[](){});
+                    assert(http.code==409 && cap==100 && cfg.power==1000);
+                    RectSetupMenu rect(&lcd,&configManager);
+                    for(int i=0;i<9+v;i++) rect.handleDownButton();
+                    rect.handleSetButton();
+                    for(int i=0;i<20;i++) rect.handleDownButton();
+                    rect.handleSetButton();
+                    assert(cap==100);
+                    http.body=v==1?R"({"valve_body_capacity":0})":R"({"valve_head_capacity":0})";
+                    settingsRequest(&http,[](){});
+                    assert(http.code==200 && cap==100);
+                    engine.startKssStandard(cfg);
+                    assert(!cfg.spitActive);
+                }
+            }
+            cmd(Cmd::STOP_PROCESS);
+            assert(!cfg.spitActive);
+        }
+        out<<1; return 0;
+    }
     if (test=="kssLock") {
         cfg.headsTypeKSS = true;
         cfg.useHeadValve = cfg.bodyValveNC = false;

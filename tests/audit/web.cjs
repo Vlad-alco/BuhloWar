@@ -77,6 +77,32 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if (process.argv[2] === 'capacities') {
+        for (const [i,key] of ['HCAP','BCAP','B0CAP',null].entries()) {
+            assert.ok(ctx.acceptFrame({bootId:'b',runId:'r',snapshot:i+1,stage:'SET_PW_AS',process:2,capacityRequired:key,sensorErrorMsg:'отбор запрещён'}));
+            assert.equal(ctx.currentData.capacityWarning,key?'отбор запрещён':'');
+        }
+        if (landscape) {
+            for (const label of ['HCAP','BCAP','B0CAP']) assert.ok(html.includes('>'+label+':</span>'));
+            for (const key of ['valve_head_capacity','valve_body_capacity','valve0_body_capacity']) {
+                const line=html.split('\n').find(row=>row.includes('id="cfg-'+key+'"'));
+                assert.ok(line.includes('data-local-capacity') && line.includes('editLocalCapacity('));
+            }
+            const saved=[];
+            Object.assign(ctx,{capacitySaving:false,alert:noop,confirm:()=>true,prompt:()=> '117',showSaveToast:noop,syncData:noop,
+                fetch:async(url,opt)=>{assert.equal(url,'/api/settings');saved.push(JSON.parse(opt.body));return {ok:true};}});
+            ctx.currentData.cfg={};
+            vm.runInContext(source(html,'editLocalCapacity'),ctx);
+            for (const v of ['heads','body_nc','body_no']) await ctx.editLocalCapacity(v);
+            assert.deepEqual(saved,[{valve_head_capacity:117},{valve_body_capacity:117},{valve0_body_capacity:117}]);
+            for(const x of [null,'','1.5','-1','1001','0','1000']) {ctx.prompt=()=>x;await ctx.editLocalCapacity('heads');}
+            assert.deepEqual(saved.slice(3),[{valve_head_capacity:0},{valve_head_capacity:1000}]);
+            ctx.cloudMode=true;await ctx.editLocalCapacity('heads');
+            ctx.cloudMode=false;ctx.currentData.calibWizard={active:true};await ctx.editLocalCapacity('heads');
+            assert.equal(saved.length,5);
+        } else assert.ok(!html.includes('editLocalCapacity'));
+        return 'ok';
+    }
     if (process.argv[2] === 'wizardTable') {
         for(const fn of ['closeCalibWizard','renderTable','finishTable','nextValve'])
             vm.runInContext(source(html,fn),ctx);

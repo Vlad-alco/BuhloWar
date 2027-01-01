@@ -813,6 +813,9 @@ bool ConfigManager::startProcess(ProcessType process) {
     // №9 FreeBuff. Повторяем проверку под той же блокировкой, что регистрация пуска.
     if (process == PROCESS_RECT && currentConfig.headsTypeKSS &&
         !currentConfig.useHeadValve && !currentConfig.bodyValveNC) return false;
+    // Под тем же замком, что и регистрация старта, учитываем правку с другого ядра.
+    if (process==PROCESS_RECT && !currentConfig.calibration && currentConfig.missingSpitCapacity()) return false;
+    currentConfig.spitActive=false;
     currentConfig.rectBodyStarted = false;
     currentConfig.activeProcess = process;
     currentConfig.processRunning = true;

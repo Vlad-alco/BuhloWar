@@ -284,6 +284,16 @@ struct SystemConfig {
   ProcessType activeProcess = PROCESS_NONE;
   // Служебный признак, в профили и память не записывается.
   bool calibrationActive = false; // Только на время мастера, не хранится в профиле.
+  bool spitActive = false; // Только до конца полного открытия. Не входит в профиль.
+  // В КСС без отдельного клапана голов работает НЗ тела. Остальные нули допустимы.
+  const char* missingSpitCapacity() const {
+    return headsTypeKSS ? missingHeadsCapacity() : nullptr;
+  }
+  const char* missingHeadsCapacity() const {
+    if (!useHeadValve && !bodyValveNC) return valve0_body_capacity>0 ? nullptr : "B0CAP";
+    if (useHeadValve) return valve_head_capacity>0 ? nullptr : "HCAP";
+    return valve_body_capacity>0 ? nullptr : "BCAP";
+  }
   bool rectBodyStarted = false;
   bool processRunning = false;
   unsigned long processStartTime = 0;

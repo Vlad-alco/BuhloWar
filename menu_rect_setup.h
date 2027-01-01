@@ -83,6 +83,7 @@ private:
     SettingsLock ram(configMutex);
     if (!ram) return false;
     SystemConfig& cfg = config->getConfig();
+    if (cfg.spitActive && itemIndex==(cfg.useHeadValve?10:11) && value<=0) return false;
     // Мастер владеет всеми тремя значениями до подтверждения или отмены.
     if (cfg.calibrationActive && itemIndex>=10 && itemIndex<=12 && value!=getCurrentValueInt(itemIndex)) return false;
     // Те же ограничения для клавиш, что и для веба.
@@ -249,7 +250,7 @@ public:
       else if (!setCurrentValue(selectedItem, tempEditValue)) {
         // Сообщаем об отказе уже после освобождения настроек.
         lcd->clear();
-        lcd->print("Change blocked");
+        lcd->print(selectedItem==10?"HCAP blocked":selectedItem==11?"BCAP blocked":"Change blocked");
         logger.log(String("[LCD] Правка отклонена: RECT ") + String(selectedItem));
         return;
       }

@@ -95,6 +95,13 @@ struct SettingsUpdate {
          (valve0_body_capacity && *valve0_body_capacity!=cfg.valve0_body_capacity)))
       return "Сначала сохраните или отмените калибровку клапанов";
     if (!cfg.processRunning) return "";
+    // Во время полного открытия запрещён сброс только рабочего клапана.
+    if (cfg.spitActive) {
+      if (cfg.useHeadValve && valve_head_capacity && *valve_head_capacity<=0)
+        return "HCAP нельзя обнулить во время Спита";
+      if (!cfg.useHeadValve && valve_body_capacity && *valve_body_capacity<=0)
+        return "BCAP нельзя обнулить во время Спита";
+    }
     if (profile) return "Загрузка профиля доступна после завершения процесса";
     // При КСС без клапана голов до первого входа в тело нужен НЗ.
     if (cfg.activeProcess == PROCESS_RECT && !cfg.rectBodyStarted && cfg.headsTypeKSS &&

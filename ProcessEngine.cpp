@@ -846,6 +846,8 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
             return EngineResponse::SHOW_PROCESS_SCREEN;
         }
         else if (currentStage == Stage::SET_PW_AS) {
+            if (setPwAsMenu && setPwAsMenu->editingCapacity()) return EngineResponse::ERROR_INVALID_STATE;
+            if (!checkSpitCapacity(false)) return EngineResponse::ERROR_INVALID_STATE;
             Serial.println("[Web] SET PW & AS -> GOLOVY");
             // === ЛОГИРОВАНИЕ ===
         logger.log("CMD:  SET PW & AS -> GOLOVY");
@@ -943,6 +945,11 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
                 stopCurrentProcess();
                 return EngineResponse::ERROR_INVALID_STATE;
             }
+            // Повторная проверка перед нагревом, если после старта изменили настройку.
+            if (activeProcess==PROCESS_RECT && !checkSpitCapacity(true)) {
+                stopCurrentProcess();
+                return EngineResponse::ERROR_INVALID_STATE;
+            }
             logger.log("WATER TEST: confirmed by operator");
             changeStage(Stage::RAZGON);
             currentStatus.stageName = "RAZGON"; 
@@ -1012,6 +1019,7 @@ EngineResponse ProcessEngine::handleCommand(UiCommand command, int param, int me
             logger.log("RECT: КСС требует клапан голов или НЗ тела");
             return EngineResponse::ERROR_INVALID_STATE;
         }
+        if (!checkSpitCapacity(true)) return EngineResponse::ERROR_INVALID_STATE;
         if (!startProcess(PROCESS_RECT)) return EngineResponse::ERROR_BUSY;
         return EngineResponse::SHOW_WATER_TEST;
     }
@@ -1683,6 +1691,8 @@ void ProcessEngine::handleGolovy() {
         logger.log("GOLOVY: init. TSAR: " + String(data.tsar.value, 1) + "C"
                  + "  koff: " + String(koff, 2) + "  speed: " + String(speedGolovy, 1) + " ml/h");
 
+        // Если настройка изменилась после «Далее», отбор ещё не начат.
+        if (!checkSpitCapacity(false)) return;
         if (cfg.headsTypeKSS) startKssSpit(cfg);
         else startStandardGolovy(cfg);
     }
@@ -1815,29 +1825,37 @@ void ProcessEngine::startStandardGolovy(SystemConfig& cfg) {
 }
 
 // --- KSS Spit ---
-void ProcessEngine::startKssSpit(SystemConfig& cfg) {
-    float headVol = cfg.asVolume * cfg.headsShareKssSpit;
-float vHeadMin = 0;
-
-// Определяем актуальную пропускную способность в зависимости от конфига клапана
-// Сессия 18: клапан открыт НАСТОЯЩУЮ (не импульсит) — течёт его полная
-// пропускная способность: HCAP для клапана голов, BCAP для НЗ клапана тела,
-// B0CAP для НО клапана. Значение должно совпадать со счётчиком объёма в
-// handleGolovy (строка ~1152), иначе длительность этапа и накопленный объём
-// расходятся.
-float cap = cfg.useHeadValve    ? (float)cfg.valve_head_capacity :
-            cfg.bodyValveNC     ? (float)cfg.valve_body_capacity :
-                                  (float)cfg.valve0_body_capacity;
-
-// Защита от деления на ноль: если capacity не откалиброван или = 0,
-// подставляем минимум 1 мл/мин и пишем предупреждение в лог
-if (cap < 1.0f) {
-    cap = 1.0f;
-    logger.log("WARNING: KSS Spit capacity = 0! Using 1 ml/min. Check VALVE CAL settings.");
-    Serial.println("[GOLOVY] WARNING: valve capacity = 0, using fallback 1 ml/min");
+// Калибровка разрешает отложить проверку только до команды начала отбора.
+bool ProcessEngine::checkSpitCapacity(bool beforeHeat) {
+    const char* missing=nullptr;
+    {
+        SettingsLock ram(configMutex);
+        if (!ram) return false;
+        auto& cfg=configManager->getConfig();
+        if (beforeHeat && cfg.calibration) return true;
+        missing=beforeHeat ? cfg.missingSpitCapacity() : cfg.missingHeadsCapacity();
+        if (!beforeHeat && !missing && cfg.headsTypeKSS) cfg.spitActive=true;
+    }
+    if (!missing) {
+        if (currentStatus.sensorErrorMsg.indexOf("CALIBRATE ")==0) currentStatus.sensorErrorMsg="";
+        return true;
+    }
+    currentStatus.sensorErrorMsg=String("CALIBRATE ")+missing;
+    logger.log(String("GOLOVY: ")+missing+" = 0, откалибруйте клапан. Отбор запрещён");
+    // Показываем выбор без пролива и без продолжения старой команды.
+    if (!beforeHeat && setPwAsMenu) {
+        if (currentStage!=Stage::SET_PW_AS) changeStage(Stage::SET_PW_AS);
+        setPwAsMenu->offerCapacity(missing);
+    }
+    return false;
 }
 
-vHeadMin = headVol / cap;
+void ProcessEngine::startKssSpit(SystemConfig& cfg) {
+    float headVol = cfg.asVolume * cfg.headsShareKssSpit;
+    // Проверено при входе в отбор, сброс рабочего поля заблокирован до конца Спита.
+    const float cap=cfg.useHeadValve?cfg.valve_head_capacity:cfg.valve_body_capacity;
+    if (cap<=0) { checkSpitCapacity(false); return; }
+    const float vHeadMin=headVol/cap;
 
     golovyTargetTime = (unsigned long)(vHeadMin * 60.0f); 
     currentGolovyStage = GolovyStage::KSS_SPIT;
@@ -1868,6 +1886,8 @@ vHeadMin = headVol / cap;
 
 // --- KSS Standard ---
 void ProcessEngine::startKssStandard(SystemConfig& cfg) {
+    // Полное открытие завершено, снимаем ограничение на обнуление.
+    { SettingsLock ram(configMutex); if (ram) cfg.spitActive=false; }
     float headVol = cfg.asVolume * cfg.headsShareKssStd;
     float vHeadMin = (headVol / speedGolovy) * 60.0f;
     golovyTargetTime = (unsigned long)(vHeadMin * 60.0f); 
@@ -2314,7 +2334,13 @@ void ProcessEngine::handleRectProcess() {
     } 
     else if (currentStage == Stage::SET_PW_AS) {
         currentStatus.stageName = "SET_PW_AS";  // Добавлено для корректного отображения в web
+        setPwAsMenu->refreshChoice();
+        if (setPwAsMenu->wantsWizard()) {
+            changeStage(Stage::VALVE_CAL);
+            return;
+        }
         if (setPwAsMenu->isReadyToRun()) {
+            if (!checkSpitCapacity(false)) return;
             currentGolovyStage = GolovyStage::IDLE; 
             changeStage(Stage::GOLOVY);
         }
@@ -2494,6 +2520,11 @@ void ProcessEngine::changeStage(Stage newStage) {
     if (finishing || newStage == Stage::IDLE)
         currentStatus.sensorLoss = SensorLossState{};
     returnBlocked = false;
+    if (currentStage==Stage::GOLOVY && newStage!=Stage::GOLOVY) {
+        SettingsLock ram(configMutex);
+        if (ram) configManager->getConfig().spitActive=false;
+    }
+    if (currentStage==Stage::SET_PW_AS && setPwAsMenu) setPwAsMenu->resetChoice();
     previousStage = currentStage;
     currentStage = newStage;
     // Ограничение КСС действует только до первого входа в тело.
@@ -2562,7 +2593,7 @@ void ProcessEngine::changeStage(Stage newStage) {
     
     // === ИНИЦИАЛИЗАЦИЯ МЕНЮ ПРИ ПЕРЕХОДЕ НА НОВЫЕ ЭТАПЫ ===
     if (newStage == Stage::VALVE_CAL && valveCalMenu) {
-        valveCalMenu->display();  // Показать мастер калибровки на LCD
+        valveCalMenu->display();
         Serial.println("[Engine] Valve calibration menu displayed");
     }
     else if (newStage == Stage::SET_PW_AS && setPwAsMenu) {

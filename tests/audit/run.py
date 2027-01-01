@@ -177,6 +177,8 @@ CASES = [
       ("limits","occupied","pages","load","shortRead","bad","path","active","update","busy","shortWrite","rename","cancel")],
     ("A18", "blank18", ONCE, "1", None),
     *[("A18", f"slot18.{n}", BOTH, "1", None) for n in range(8)],
+    *[("A22",f"cap22.{v}.{mode}",RECT,"1",None)
+      for v in (1,2,3) for mode in range(6) if (v!=3 or mode in (2,3,4))],
     ("A17", "kssLock", RECT, "1", None),
     ("A28", "legacyValve", ONCE, "1", None),
     ("A28", "wizardGuard", BOTH, "1", None),
@@ -1232,6 +1234,11 @@ def main():
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "sensor"], ROOT))
             for page in ("index.html", "index_landscape_knob.html"):
                 checks.append(("A06", page + ".sensor", pages[page], "ok", None))
+        if "A22" in groups:
+            import json
+            pages = json.loads(execute(["node", str(HERE / "web.cjs"), "capacities"], ROOT))
+            for page in ("index.html", "index_landscape_knob.html"):
+                checks.append(("A22", page + ".capacities", pages[page], "ok", None))
         if "A19" in groups:
             import json
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "wizardTable"], ROOT))

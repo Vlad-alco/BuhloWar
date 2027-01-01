@@ -249,6 +249,7 @@ private:
     void handleDistBakstop();
     
     void handleNasebya();
+    bool checkSpitCapacity(bool beforeHeat);
     void handleRectProcess(); 
     void handleGolovyOk();
     void countHeads(); // Только расчёт, без запуска следующего подэтапа.

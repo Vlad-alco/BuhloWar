@@ -15,6 +15,19 @@ private:
   int selectedItem = 0;
   EditMode editMode = EDIT_NONE;
   int tempEditValue = 0;
+  // Выбор до входа в мастер. Отдельное подтверждение требуется для отбора.
+  enum class Choice { NONE, WIZARD, MANUAL, EDIT, OPEN };
+  Choice choice=Choice::NONE;
+  const char* field=nullptr;
+  bool saveError=false;
+  bool moveChoice(int direction) {
+    if (!field) return false;
+    if (choice==Choice::EDIT)
+      tempEditValue=SettingRanges::capacity.bounded(tempEditValue+direction*SettingRanges::capacity.step);
+    else choice=choice==Choice::WIZARD ? Choice::MANUAL : Choice::WIZARD;
+    display();
+    return true;
+  }
   bool runConfirmed = false; // Флаг подтверждения запуска
 
   // Пункты меню: 0=POWER, 1=AS_VOL, 2=GOLOVYRUN
@@ -36,6 +49,19 @@ public:
     if (lcdCovered) return;
     lcd->clear();
     
+    if (field) {
+      lcd->setCursor(0,0); lcd->print(field); lcd->print(" HEADS BLOCKED");
+      if (choice==Choice::EDIT) {
+        lcd->setCursor(0,1); lcd->print(tempEditValue); lcd->print(" ml/min");
+        lcd->setCursor(0,2); lcd->print(saveError?"SAVE ERROR":"5-1000 ml/min");
+        lcd->setCursor(0,3); lcd->print("SET-save BACK-cancel");
+      } else {
+        lcd->setCursor(0,1); lcd->print(choice==Choice::WIZARD?">CALIBRATE":" CALIBRATE");
+        lcd->setCursor(0,2); lcd->print(choice==Choice::MANUAL?">ENTER ml/min":" ENTER ml/min");
+        lcd->setCursor(0,3); lcd->print("SET-select BACK-exit");
+      }
+      return;
+    }
     const char* title = "SET PW & AS";
     lcd->setCursor((20 - strlen(title))/2, 0);
     lcd->print(title);
@@ -75,6 +101,7 @@ public:
   }
 
   void handleUpButton() {
+    if (moveChoice(1)) return;
     if (editMode == EDIT_NONE) {
       selectedItem--;
       if (selectedItem < 0) selectedItem = 2;
@@ -95,6 +122,7 @@ public:
   }
   
   void handleDownButton() {
+    if (moveChoice(-1)) return;
     if (editMode == EDIT_NONE) {
       selectedItem++;
       if (selectedItem > 2) selectedItem = 0;
@@ -113,6 +141,20 @@ public:
   }
   
    void handleSetButton() {
+    if (field) {
+      if (choice==Choice::WIZARD) { choice=Choice::OPEN; return; }
+      if (choice==Choice::MANUAL) { tempEditValue=0; choice=Choice::EDIT; display(); return; }
+      if (!editingCapacity() || tempEditValue<=0) return;
+      // По А19 записываем только выбранное поле, соседние не перезаписываем.
+      const auto& cfg=config->getConfig();
+      const char* missing=cfg.missingHeadsCapacity();
+      if (!missing || strcmp(field,missing)) { resetChoice(); display(); return; }
+      if (cfg.calibrationActive) return;
+      int values[3]={};
+      values[cfg.useHeadValve?0:cfg.bodyValveNC?1:2]=tempEditValue;
+      if (!config->saveCalibration(values)) { saveError=true; display(); return; }
+      resetChoice(); display(); return;
+    }
     if (editMode == EDIT_NONE) {
       if (selectedItem == 2) {
         // Нажали SET на GOLOVYRUN
@@ -144,6 +186,11 @@ public:
   }
   
   void handleBackButton() {
+    if (field) {
+      if (editingCapacity()) { choice=Choice::MANUAL; saveError=false; }
+      else resetChoice();
+      display(); return;
+    }
     if (editMode != EDIT_NONE) {
       editMode = EDIT_NONE;
       display();
@@ -151,6 +198,20 @@ public:
   }
   
   // Сигнал готовности к переходу (выбран GOLOVYRUN и нажат SET)
+  // Отказ снимает старое подтверждение. После исправления нужен новый SET.
+  void resetChoice() { field=nullptr; choice=Choice::NONE; runConfirmed=saveError=false; }
+  bool wantsWizard() const { return choice==Choice::OPEN; }
+  bool editingCapacity() const { return choice==Choice::EDIT; }
+  void offerCapacity(const char* missing) {
+    resetChoice(); editMode=EDIT_NONE; field=missing; choice=Choice::WIZARD; display();
+  }
+  // Значение могли исправить с локальной страницы.
+  void refreshChoice() {
+    if (!field) return;
+    const char* missing=config->getConfig().missingHeadsCapacity();
+    if (!missing || strcmp(field,missing)) { resetChoice(); display(); }
+  }
+
   bool isReadyToRun() {
     return runConfirmed;
   }

@@ -1898,10 +1898,11 @@
                             </div>
                             <div style="display:flex;justify-content:space-between;align-items:center;">
                                 <div>
-                                    <span style="font-size:10px;color:#4a5568;">Capacity:</span>
-                                    <span id="cfg-valve_head_capacity" style="color:#fff;font-weight:700;margin-left:4px;">--</span>
+                                    <span style="font-size:10px;color:#4a5568;">HCAP:</span>
+                                    <button type="button" disabled data-local-capacity onclick="editLocalCapacity('heads')" title="Изменить HCAP, мл/мин" style="margin-left:4px;padding:5px 9px;font-weight:700;color:white;border:1px solid #456076;border-radius:4px;background:#142335"><span id="cfg-valve_head_capacity">--</span><span data-edit-mark hidden> ✎</span></button>
                                     <span style="font-size:10px;color:#4a5568;margin-left:4px;">мл/мин</span>
                                 </div>
+
                                 <button disabled data-valve-wizard onclick="startCalibration('heads')" style="padding:4px 12px;border-radius:3px;font-size:10px;font-weight:700;cursor:pointer;background:rgba(0,240,255,0.1);border:1px solid rgba(0,240,255,0.3);color:var(--neon-blue);font-family:inherit;">Калибровать</button>
                             </div>
                         </div>
@@ -1914,10 +1915,11 @@
                             </div>
                             <div style="display:flex;justify-content:space-between;align-items:center;">
                                 <div>
-                                    <span style="font-size:10px;color:#4a5568;">Capacity:</span>
-                                    <span id="cfg-valve_body_capacity" style="color:#fff;font-weight:700;margin-left:4px;">--</span>
+                                    <span style="font-size:10px;color:#4a5568;">BCAP:</span>
+                                    <button type="button" disabled data-local-capacity onclick="editLocalCapacity('body_nc')" title="Изменить BCAP, мл/мин" style="margin-left:4px;padding:5px 9px;font-weight:700;color:white;border:1px solid #456076;border-radius:4px;background:#142335"><span id="cfg-valve_body_capacity">--</span><span data-edit-mark hidden> ✎</span></button>
                                     <span style="font-size:10px;color:#4a5568;margin-left:4px;">мл/мин</span>
                                 </div>
+
                                 <button disabled data-valve-wizard onclick="startCalibration('body_nc')" style="padding:4px 12px;border-radius:3px;font-size:10px;font-weight:700;cursor:pointer;background:rgba(0,255,136,0.1);border:1px solid rgba(0,255,136,0.3);color:var(--neon-green);font-family:inherit;">Калибровать</button>
                             </div>
                         </div>
@@ -1930,10 +1932,11 @@
                             </div>
                             <div style="display:flex;justify-content:space-between;align-items:center;">
                                 <div>
-                                    <span style="font-size:10px;color:#4a5568;">Capacity:</span>
-                                    <span id="cfg-valve0_body_capacity" style="color:#fff;font-weight:700;margin-left:4px;">--</span>
+                                    <span style="font-size:10px;color:#4a5568;">B0CAP:</span>
+                                    <button type="button" disabled data-local-capacity onclick="editLocalCapacity('body_no')" title="Изменить B0CAP, мл/мин" style="margin-left:4px;padding:5px 9px;font-weight:700;color:white;border:1px solid #456076;border-radius:4px;background:#142335"><span id="cfg-valve0_body_capacity">--</span><span data-edit-mark hidden> ✎</span></button>
                                     <span style="font-size:10px;color:#4a5568;margin-left:4px;">мл/мин</span>
                                 </div>
+
                                 <button disabled data-valve-wizard onclick="startCalibration('body_no')" style="padding:4px 12px;border-radius:3px;font-size:10px;font-weight:700;cursor:pointer;background:rgba(168,85,247,0.1);border:1px solid rgba(168,85,247,0.3);color:var(--neon-purple);font-family:inherit;">Калибровать</button>
                             </div>
                         </div>
@@ -3739,6 +3742,8 @@
             currentData.bootId = data.bootId;
             currentData.snapshot = data.snapshot;
             currentData.configReview = data.configReview;
+            // А22. На обеих страницах показываем причину, полученную от ESP32.
+            currentData.capacityWarning = data.capacityRequired ? (cloudMode ? data.sensorErrorMsg : data.sensorErrorMsg.replace('на аппарате.', 'на аппарате или в разделе «Ректификация» → «Калибровка клапанов».')) : '';
             currentData.initialReview = data.initialReview;
             const first = document.getElementById('initial-review');
             if (first) {
@@ -4064,7 +4069,7 @@
                 document.getElementById('dialog-buttons').innerHTML=blocked ? '' : '<button onclick="sendDialog(\'DIALOG_YES\')" class="dialog-btn dialog-btn-green">ДА</button>';
             }else if(stage==='SET_PW_AS'&&!userClosedSetPwAs){
                 dPanel.style.display='flex';
-                document.getElementById('dialog-title').textContent='НАСТРОЙКА ПАРАМЕТРОВ';
+                document.getElementById('dialog-title').textContent=currentData.capacityWarning || 'НАСТРОЙКА ПАРАМЕТРОВ';
                 let p=currentData.cfg?currentData.cfg.power:'??';let v=currentData.cfg?currentData.cfg.asVolume:'??';
                 // Сессия 14: редактируемый объём голов прямо в диалоге старта.
                 // Шаг 50, диапазон 0..3000, 0 = авто по инженерной доле. В методе KSS значение не используется.
@@ -4323,7 +4328,34 @@
             try{await _calibSend('CALIB_SET_VOLUME',{volume:calibWizard.volume});}catch(e){alert('Ошибка передачи объёма: '+e);}
         }
 
+        // Отправляем на ESP32 только одно подтверждённое поле. Ноль означает сброс.
+        let capacitySaving=false;
+        async function editLocalCapacity(valve) {
+            if (cloudMode || capacitySaving || currentData.calibWizard?.active) return;
+            const entry=({heads:['valve_head_capacity','Головы (HCAP)'],body_nc:['valve_body_capacity','Тело НЗ (BCAP)'],body_no:['valve0_body_capacity','Тело НО (B0CAP)']})[valve];
+            if (!entry || !currentData.cfg) return;
+            const [key,label]=entry;
+            const raw=prompt(label+' • мл/мин. Целое число от 0 до 1000. Ноль сбрасывает значение.',String(currentData.cfg[key] ?? ''));
+            if (raw===null) return;
+            if (!/^[0-9]+$/.test(raw.trim()) || Number(raw)>1000) return alert('Введите целое число от 0 до 1000 мл/мин.');
+            const value=Number(raw);
+            if (!value && !confirm('Сбросить '+label+' до нуля?')) return;
+            capacitySaving=true;
+            try {
+                const response=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({[key]:value})});
+                if (!response.ok) throw new Error(await response.text() || 'HTTP '+response.status);
+                showSaveToast();
+            } catch(error) { alert('Не удалось сохранить. '+error.message); }
+            finally { capacitySaving=false; syncData(); }
+        }
+
         function updateValveCalibrationStatus(){
+            const locked=cloudMode || !!currentData.calibWizard?.active || capacitySaving;
+            document.querySelectorAll('[data-local-capacity]').forEach(button=>{
+                button.disabled=locked;
+                button.querySelector('[data-edit-mark]').hidden=locked;
+                button.style.cursor=locked?'default':'pointer';
+            });
             const cfg=currentData.cfg;if(!cfg)return;
             const setVD=(id,cap)=>{const el=document.getElementById(id);if(el){if(cap>0){el.textContent='\u2713 '+cap+' мл/мин';el.style.color='var(--neon-green)';}else{el.textContent='не калибровался';el.style.color='#4a5568';}}};
             setVD('valve-head-date',cfg.valve_head_capacity);
