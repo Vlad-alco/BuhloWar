@@ -19,6 +19,7 @@ struct ProcessFrame {
     uint32_t atMs = 0;
     String bootId, runId;
     bool rectVolumes = false;
+    uint32_t stageVisit = 0; // А33. Номер входа в этап в пределах загрузки.
     bool headCycling = false, bodyCycling = false;
     bool heat = false, mixer = false, water = false, head = false, body = false;
     float referenceTemp = 0, referencePressure = 0;
@@ -100,6 +101,7 @@ private:
     // готовый статус целиком копируется в один из двух буферов-снимков,
     // и указатель front переключается под мьютексом (микросекунды).
     // Читатель (ядро 0) всегда забирает ЦЕЛИКОМ готовый снимок.
+    uint32_t stageVisit = 1; // Начальное ожидание тоже имеет номер.
     ProcessFrame publishA, publishB;
     const ProcessFrame* publishFront = &publishB;
     String bootId, runId;

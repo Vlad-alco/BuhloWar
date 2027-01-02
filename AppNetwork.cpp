@@ -715,6 +715,7 @@ static void appendFrameInfo(String& json, const ProcessFrame& f) {
         json += "\"sensorErrorMsg\":\"Нет достоверных данных: " + f.status.sensorErrorMsg + "\",";
     // Данные старше двух периодов облачной отправки не выдаём за свежие.
     json += "\"snapshotStale\":" + String(age > 4000 ? "true" : "false") + ",";
+    json += "\"stageVisit\":" + String(f.stageVisit) + ",";
     json += "\"bootId\":\"" + f.bootId + "\",\"runId\":\"" + f.runId + "\",";
     json += "\"snapshot\":" + String((unsigned long long)f.number) + ",";
     json += "\"snapshotMs\":" + String(f.atMs) + ",\"snapshotAgeMs\":" + String(age) + ",";

@@ -228,6 +228,7 @@ CASES = [
     *[("A33", f"mig.gate33.{n}", ONCE, "1", None) for n in range(32)],
     *[("A33", f"mig.tls75.{n}", ONCE, "1", None) for n in range(12)],
     *[("A33", f"mig.session76.{n}", ONCE, "1", None) for n in range(21)],
+    ("A33","mig.visit78",ONCE,"1",None),
     ("A33","mig.dialog77",ONCE,"1",None),
     ("A18", "blank18", ONCE, "1", None),
     *[("A18", f"slot18.{n}", BOTH, "1", None) for n in range(8)],
@@ -1291,6 +1292,46 @@ def main():
             php=os.getenv("PHP_CLI") or shutil.which("php")
             if php:
                 # А33.4. Исполняем обработчики без файла конфигурации сервера и рабочих ключей.
+                # Работаем с временным файлом, без реквизитов и файлов хостинга.
+                import json
+                ledger=api[api.index("function bw33Prune("):api.index("function bw33Session(")]
+                script=r"""
+// Время отсчитываем от ответа, а не от создания запроса.
+$s='2222222222222222';
+$id=str_repeat('a',32);
+$stop=str_repeat('b',32);
+$row=['session'=>$s];
+$q=['pending'=>[$id=>$row,$stop=>$row],'done'=>[]];
+$tests=[];
+$tests[]=bw33Result($q,$s,$id,0)['state']==='pending';
+$tests[]=!bw33Finish($q,'other',$id,0,500);
+$tests[]=bw33Finish($q,$s,$id,0,1000);
+$tests[]=bw33Result($q,$s,$id,121000)===['state'=>'done','result'=>0];
+$tests[]=bw33Finish($q,$s,$id,0,500000);
+$tests[]=!bw33Finish($q,$s,$id,1,599000);
+$tests[]=bw33Result($q,$s,$id,600999)['state']==='done';
+$tests[]=bw33Result($q,$s,$id,601000)['state']==='unknown';
+$tests[]=bw33Result($q,'other',$id,1000)['state']==='unknown';
+$tests[]=bw33Result($q,$s,$id,999)['state']==='unknown';
+bw33Prune($q,601000);
+$tests[]=!bw33Finish($q,$s,$id,0,601001) && !$q['done'];
+$tests[]=bw33Result($q,$s,$stop,601001)['state']==='pending';
+$file=getenv('BW_TEST_FILE');
+bw33Transaction($file,function(&$q,$now)use($id,$row){$q['pending'][$id]=$row;});
+$tests[]=bw33Transaction($file,function(&$q,$now)use($id,$s){return bw33Finish($q,$s,$id,7,$now);});
+$tests[]=bw33Transaction($file,function(&$q,$now)use($id,$s){return bw33Result($q,$s,$id,$now);})===['state'=>'done','result'=>7];
+file_put_contents($file,'{');
+try {bw33Transaction($file,function(){});$tests[]=false;}
+catch(RuntimeException $e){$tests[]=file_get_contents($file)==='{';}
+echo json_encode($tests);
+"""
+                with tempfile.TemporaryDirectory() as queue_dir:
+                    target=json.dumps(str(Path(queue_dir)/"queue.json").replace(chr(92),"/"),ensure_ascii=False)
+                    result=execute([php,"-n","-r",ledger+script.replace("getenv('BW_TEST_FILE')",target)],ROOT)
+                    rows=json.loads(result)
+                    assert len(rows)==15
+                    for i,value in enumerate(rows):
+                        checks.append(("A33","ledger."+str(i),str(value),"True",None))
                 server=api[api.index("function bw33Session("):api.index("function normalizeSafety(")]
                 for i,(query,expect) in enumerate([
                     ("commands33=1111111111111111","409"),

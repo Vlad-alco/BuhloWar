@@ -692,6 +692,20 @@ static void migrationProbe(const string& scenario) {
     auto& cfg = configManager.getConfig();
     auto& out = std::cout;
     // Облачное «Да/Нет» не должно передаваться мастеру калибровки.
+    if (scenario=="visit78") {
+        const auto initial=engine.stageVisit;
+        engine.changeStage(Stage::REPLACEMENT);
+        engine.publishStatus();
+        const auto first=engine.publishFront->stageVisit;
+        assert(first!=initial);
+        engine.publishStatus();
+        assert(engine.publishFront->stageVisit==first);
+        engine.changeStage(Stage::OTBOR);
+        engine.changeStage(Stage::REPLACEMENT);
+        engine.publishStatus();
+        assert(engine.publishFront->stageVisit==first+2);
+        out<<1;return;
+    }
     if (scenario=="dialog77") {
         engine.currentStage=Stage::VALVE_CAL;
         for(auto cmd:{Cmd::DIALOG_YES,Cmd::DIALOG_NO}){

@@ -399,6 +399,68 @@ if (isset($_GET['register_device']) && $method === 'POST') {
 }
 
 // ========== GET COMMANDS ==========
+// А04/А33. Состояние очереди нового протокола. Время в миллисекундах задаёт сервер.
+// Ответ доступен десять минут от первого итога. Чтение и повтор его не продлевают.
+function bw33Prune(&$q, $now) {
+    foreach ($q['done'] ?? [] as $id=>$row) {
+        if ($now >= $row['at'] + 600000) unset($q['done'][$id]);
+    }
+}
+
+// Переносим только существующее ожидание. Поздний ответ не создаёт команду заново.
+function bw33Finish(&$q, $session, $id, $result, $now) {
+    $row = $q['pending'][$id] ?? $q['done'][$id] ?? null;
+    if (!$row || $row['session'] !== $session) return false;
+    if (isset($q['done'][$id])) return $row['result'] === $result;
+    unset($q['pending'][$id]);
+    $q['done'][$id] = ['session'=>$session, 'at'=>$now, 'result'=>$result];
+    return true;
+}
+
+// Неизвестный номер и чужой сеанс не подтверждают ни успех, ни отказ.
+function bw33Result($q, $session, $id, $now) {
+    $row = $q['done'][$id] ?? null;
+    if ($row && $row['session'] === $session && $now >= $row['at'] && $now < $row['at'] + 600000)
+        return ['state'=>'done', 'result'=>$row['result']];
+    if (($q['pending'][$id]['session'] ?? null) === $session)
+        return ['state'=>'pending'];
+    return ['state'=>'unknown'];
+}
+
+// Один писатель от чтения до замены файла. При сбое сохраняем прежний файл.
+// Каталог закрытый, на одном диске. Повреждение не выдаём за пустую очередь.
+function bw33Transaction($file, $change) {
+    $lock = @fopen($file.'.lock', 'c');
+    if (!$lock) throw new RuntimeException('queue unavailable');
+    $tmp = $file.'.new';
+    try {
+        if (!flock($lock, LOCK_EX)) throw new RuntimeException('queue busy');
+        clearstatcache(true, $file);
+        $q = ['pending'=>[], 'done'=>[]];
+        if (file_exists($file)) {
+            $raw = @file_get_contents($file);
+            $q = $raw === false ? null : json_decode($raw, true);
+            if (!is_array($q['pending'] ?? null) || !is_array($q['done'] ?? null))
+                throw new RuntimeException('queue damaged');
+        }
+        $before = $q;
+        $now = (int)floor(microtime(true)*1000);
+        bw33Prune($q, $now);
+        $reply = $change($q, $now);
+        if ($q !== $before) {
+            $data = json_encode($q);
+            if ($data === false || @file_put_contents($tmp, $data) !== strlen($data) ||
+                !@rename($tmp, $file)) {
+                @unlink($tmp);
+                throw new RuntimeException('queue write failed');
+            }
+        }
+        return $reply;
+    } finally {
+        fclose($lock);
+    }
+}
+
 function bw33Session($value) {
     return is_string($value) && preg_match('/^[0-9a-f]{16}$/D', $value) ? $value : '';
 }

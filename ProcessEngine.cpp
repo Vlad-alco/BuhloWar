@@ -329,6 +329,7 @@ void ProcessEngine::publishStatus() {
     back.referencePressure = teloBmeReferenceCaptured ? adPressM : 0.0f;
     back.bootId = bootId;
     back.runId = runId;
+    back.stageVisit = stageVisit;
     back.rectVolumes = rectVolumes;
     SensorManager* manager = SensorManager::getInstance();
     for (int i = 0; i < SENSOR_COUNT; ++i) {
@@ -2585,6 +2586,8 @@ void ProcessEngine::changeStage(Stage newStage) {
         currentStatus.headsLimit=0;
     previousStage = currentStage;
     currentStage = newStage;
+    // А33. При возврате на тот же этап прежний ответ уже не подходит.
+    ++stageVisit;
     // Снимок делаем при переходе, до следующего прохода обработчика.
     if (newStage == Stage::BAKSTOP) activeBakstopSec = configManager->getConfig().bakstopDelaySec;
     if (newStage == Stage::TELO && !teloRefCaptured)
