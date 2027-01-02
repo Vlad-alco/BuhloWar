@@ -22,7 +22,7 @@ async function probe(file, landscape) {
     const html = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
     // Синтаксис проверяем для целых встроенных скриптов, затем исполняем выбранные функции.
     for (const script of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)) new vm.Script(script[1]);
-    const functions = ['cloudAnswer82','readCloud82','sendCloud82','cloudLog79','openLog79','sharedStart79','updateSensorSearch','startSensorCalib','sensorPanel','acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'applySafety', 'checkSafetyAlarm', 'formatTime'];
+    const functions = ['runDiagnostics83','cloudAnswer82','readCloud82','sendCloud82','cloudLog79','openLog79','sharedStart79','updateSensorSearch','startSensorCalib','sensorPanel','acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'applySafety', 'checkSafetyAlarm', 'formatTime'];
     if (landscape) functions.push('rectOutlets','drawRectOutlets');
     const monitor = source(html, landscape ? 'updateMonitoringHUD' : 'updateMonitoringPage');
     const controls = landscape
@@ -56,7 +56,7 @@ async function probe(file, landscape) {
             }
             if(opts.method==='POST') return {ok:true,json:async()=>({id:JSON.parse(opts.body).id,state:'pending'})};
             return {ok: true, json: async () => url.startsWith('remote') ?
-                {connected:true,ticket:'b'.repeat(24),data:{cloudSession:'2'.repeat(16),stageVisit:1,...frame}} : frame};
+                {connected:true,age:0,ticket:'b'.repeat(24),data:{cloudSession:'2'.repeat(16),stageVisit:1,...frame}} : frame};
         }
     });
     vm.runInContext(timeline + '\n' + functions.map(n => source(html, n)).join('\n') +
@@ -79,6 +79,31 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if(process.argv[2]==='diag83') {
+        ctx.console.warn=noop;
+        const box=nodes['run-diagnostics']={};
+        let expire,delay;
+        ctx.setTimeout=(fn,ms)=>{if(ms<=4001){expire=fn;delay=ms;}};
+        const d={uptimeSec:90061,maxLoopMs:12.345,heapKiB:123,snapshotAgeMs:1};
+        ctx.runDiagnostics83(d,2);
+        assert.equal(delay,2000);
+        assert.match(box.textContent,/25:01:01.*\n.*12,345 мс\n.*123 КиБ/);
+        expire();assert.match(box.textContent,/устарели/);
+        ctx.runDiagnostics83({...d,snapshotStale:true});assert.match(box.textContent,/устарели/);
+        ctx.runDiagnostics83(d,4);assert.match(box.textContent,/устарели/);
+        ctx.runDiagnostics83({...d,heapKiB:null});assert.match(box.textContent,/нет данных/);
+        await read(false,0,20,20,0,{...d,snapshot:1,bootId:'boot1'});
+        assert.match(box.textContent,/12,345 мс/);
+        await read(false,0,20,20,0,{...d,snapshot:2,bootId:'boot1',process:0});
+        assert.match(box.textContent,/25:01:01/);
+        await read(true,0,20,20,0,{...d,snapshot:1,bootId:'boot2',uptimeSec:0,maxLoopMs:0});
+        assert.match(box.textContent,/0:00:00.*\n.*0,000 мс/);
+        const before=expire;
+        await ctx.syncData();assert.equal(before,expire);
+        ctx.fetch=async()=>{throw new Error('offline');};
+        await ctx.syncData();assert.match(box.textContent,/устарели/);
+        return 'ok';
+    }
     if(process.argv[2]==='flow82'){
         // Временный PHP читает тело из stdin. Сети, ключей хостинга и платы здесь нет.
         const [dir,php,exe]=process.argv.slice(3);

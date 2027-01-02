@@ -1278,6 +1278,11 @@ def main():
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "sensor"], ROOT))
             for page in ("index.html", "index_landscape_knob.html"):
                 checks.append(("A06", page + ".sensor", pages[page], "ok", None))
+        if "A32" in groups:
+            import json
+            pages=json.loads(execute(["node",str(HERE/"web.cjs"),"diag83"],ROOT))
+            for page in ("index.html","index_landscape_knob.html"):
+                checks.append(("A32",page+".diagnostics",pages[page],"ok",None))
         if "A33" in groups:
             import json
             pages = json.loads(execute(["node", str(HERE / "web.cjs"), "settings33"], ROOT))

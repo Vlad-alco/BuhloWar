@@ -2098,6 +2098,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             <button class="logs-full-btn" onclick="downloadSystemLog()">СКАЧАТЬ ЛОГ</button>
             <button class="logs-overlay-close" onclick="toggleLogsPanel(false)">&#x2715;</button>
         </div>
+        <div id="run-diagnostics" style="flex:none;white-space:pre-line;font-size:12px;line-height:1.45;font-variant-numeric:tabular-nums;padding:6px 10px;color:#cbd5e1">Диагностика платы · нет данных</div>
         <div id="log-console" class="log-console logs-console-full">
             <div class="log-empty">Ожидание логов...</div>
         </div>
@@ -2955,6 +2956,8 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                 else if (pendingStart79 !== undefined && !newData.process && !newData.running)
                     sharedStart79(newData.cloudSession, pendingStart79);
                 if ((cloudMode && currentData.online === false) || !acceptFrame(newData)) {
+                    if (!newData || newData.snapshotStale || newData.available===false ||
+                        (cloudMode && currentData.online===false)) runDiagnostics83(null);
                     if(!newData||newData.snapshotStale||newData.available===false||(cloudMode&&currentData.online===false)){
                         currentData.outlets=null;
                         drawRectOutlets(null);
@@ -2963,6 +2966,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                     return;
                 }
                 // Только принятый снимок определяет сеанс для следующей облачной команды.
+                runDiagnostics83(newData,cloudMode ? (reply82?.age ?? NaN) : 0);
                 if (currentData.sharedStart && (!cloudMode || newData.cloudSession !== currentData.cloudSession ||
                     newData.process || newData.running)) {
                     currentData.sharedStart = null;
@@ -3013,6 +3017,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                 updateValveCalibrationStatus();
                 syncInProgress=false;
             }catch(e){
+                runDiagnostics83(null);
                 currentData.outlets=null;
                 drawRectOutlets(null);
                 if(e.name!=='AbortError'){syncInProgress=false;const el=document.getElementById('esp32-status');if(el){el.style.background='var(--neon-red)';el.style.boxShadow='0 0 6px var(--neon-red)';}}
@@ -4031,6 +4036,29 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                 currentData.cloudWarning = '';
                 commandNotice('');
             }
+        }
+
+        // А32/А33. Только уже принятый снимок. Повтор не продлевает свежесть.
+        function runDiagnostics83(data, ageSec=0) {
+            const box = document.getElementById('run-diagnostics');
+            if (!box) return;
+            clearTimeout(box.expire);
+            const stale = () => { box.textContent = 'Диагностика платы · данные устарели'; };
+            if (!data || data.snapshotStale || data.available === false ||
+                !Number.isFinite(ageSec) || ageSec < 0) return stale();
+            const age = ageSec*1000 + (data.snapshotAgeMs ?? 0);
+            if (!Number.isFinite(age) || age < 0 || age > 4000) return stale();
+            const {uptimeSec:s, maxLoopMs:peak, heapKiB:heap} = data;
+            if (!Number.isSafeInteger(s) || s<0 || !Number.isFinite(peak) || peak<0 ||
+                !Number.isSafeInteger(heap) || heap<0) {
+                box.textContent = 'Диагностика платы · нет данных';
+                return;
+            }
+            const pad = n => String(n).padStart(2,'0');
+            const uptime = Math.floor(s/3600)+':'+pad(Math.floor(s/60)%60)+':'+pad(s%60);
+            box.textContent = 'С включения · '+uptime+'\nСамый долгий цикл с включения · '+
+                peak.toFixed(3).replace('.',',')+' мс\nСвободно · '+heap+' КиБ';
+            box.expire = setTimeout(stale,4001-age);
         }
 
         function readCloud82(reply) {
