@@ -1322,7 +1322,7 @@ http_response_code(200);
                     # Два независимых чтения настоящего обработчика с одним каталогом.
                     (root/"www/api.php").write_text(api,encoding="utf8")
                     session="2"*16
-                    (root/"www/buhlo_data.json").write_text(json.dumps({"data":{"cloudSession":session}}))
+                    (root/"private/buhlo_data.json").write_text(json.dumps({"data":{"cloudSession":session}}))
                     (root/"private/queue33.json").write_text(json.dumps({"pending":{"a"*24:{"session":session,"command":"START_DIST"}},"done":[]}))
                     for i,(query,key,code) in enumerate([("status=1","","401"),("","","401"),("logs=1","wrong","401"),
                             ("status=1&shared33=1","bad","401"),("logs=1","fresh","200"),
@@ -1333,6 +1333,47 @@ http_response_code(200);
                         if i>=5:
                             assert json.loads(body)["pendingStart79"]=={"id":"a"*24,"command":"START_DIST"}
                         checks.append(("A33","access."+str(i),status,code,None))
+                    # С56-80. Открытые одноимённые файлы не должны попадать в ответы.
+                    public=root/"www"
+                    private_dir=root/"private"
+                    for name in ("buhlo_data.json","buhlo_commands.json","buhlo_cloud.log","bw31_state.php"):
+                        (public/name).write_text("PUBLIC",encoding="utf8")
+                    (private_dir/"buhlo_cloud.log").write_text("PRIVATE",encoding="utf8")
+                    (private_dir/"buhlo_commands.json").write_text(json.dumps({"pending":[{"command":"STOP","session":session}]}))
+                    for i,(query,needle) in enumerate([("logs=1","PRIVATE"),("status=1",session),("",session),
+                            ("commands33="+session,"STOP"),("logs=1","HISTORY")]):
+                        if i==4:
+                            (private_dir/"bw31_state.php").write_bytes(b'<?php exit; ?>\n{"text":"HISTORY"}')
+                        script=setup+"$_SERVER['REQUEST_METHOD']='GET';$_SERVER['HTTP_AUTHORIZATION']='Bearer fresh';parse_str('"+query+"',$_GET);require 'www/api.php';"
+                        result=execute([php,"-n","-r",script],root).strip()
+                        checks.append(("A33","files."+str(i),str(needle in result and "PUBLIC" not in result and result.endswith(" 200")),"True",None))
+                    (private_dir/"bw31_state.php").write_bytes(b"damaged")
+                    broken=execute([php,"-n","-r",script],root).strip()
+                    checks.append(("A33","files.damaged",str(broken.endswith(" 503") and "PUBLIC" not in broken and "PRIVATE" not in broken),"True",None))
+                    (private_dir/"bw31_state.php").write_bytes(b'<?php exit; ?>\n{"text":"HISTORY"}')
+                    checks.append(("A33","files.untouched",str((public/"buhlo_commands.json").read_text()=="PUBLIC" and
+                        json.loads((private_dir/"buhlo_commands.json").read_text())["pending"]==[]),"True",None))
+                    # Перенос выполняется только на вымышленных файлах.
+                    dest=root/"transfer"
+                    dest.mkdir()
+                    old={"buhlo_data.json":b'{"data":{}}',"buhlo_commands.json":b'{"pending":[]}',
+                         "buhlo_cloud.log":b'line\r\n',"bw31_state.php":(private_dir/"bw31_state.php").read_bytes(),
+                         "bw31_before.php":b'<?php exit; ?>\n{"bytes":"YQ=="}'}
+                    for name,data in old.items():
+                        (public/name).write_bytes(data)
+                    def migrate80(where):
+                        return subprocess.run([php,"-n",str(ROOT/"tools/migrate80.php"),str(public),str(public)],
+                            cwd=root,env=dict(os.environ,BUHLOWAR_PRIVATE_DIR=str(where)),capture_output=True).returncode
+                    def migration80(label,ok):
+                        checks.append(("A33","migration."+label,str(ok),"True",None))
+                    migration80("public",migrate80(public)==1)
+                    (public/"buhlo_commands.json").write_bytes(b'{"pending":[{"command":"START_DIST"}]}')
+                    migration80("pending",migrate80(dest)==1 and not list(dest.iterdir()))
+                    (public/"buhlo_commands.json").write_bytes(old["buhlo_commands.json"])
+                    migration80("copy",migrate80(dest)==0 and all((dest/k).read_bytes()==v for k,v in old.items()))
+                    migration80("repeat",migrate80(dest)==0 and all((public/k).read_bytes()==v for k,v in old.items()))
+                    (dest/"bw31_before.php").write_bytes(b'other')
+                    migration80("conflict",migrate80(dest)==1 and (dest/"bw31_before.php").read_bytes()==b'other')
                 ledger=api[api.index("function bw33Prune("):api.index("function bw33Session(")]
                 script=r"""
 // Время отсчитываем от ответа, а не от создания запроса.

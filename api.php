@@ -31,10 +31,13 @@ function bw33PrivateKey() {
     return $key === false ? '' : trim($key);
 }
 
+// А33. Пути берём из того же закрытого каталога, что и ключ.
+// Без каталога ключ пуст, checkApiKey отклонит запрос до чтения файлов.
+$privateDir = bw33PrivateDir();
 // Config
 $config = [
-    'db_file' => dirname(__FILE__) . '/buhlo_data.json',
-    'commands_file' => dirname(__FILE__) . '/buhlo_commands.json',
+    'db_file' => $privateDir . '/buhlo_data.json',
+    'commands_file' => $privateDir . '/buhlo_commands.json',
     'devices_file' => dirname(__FILE__) . '/buhlo_devices.json',
     'api_key' => bw33PrivateKey(),
     'service_account_file' => dirname(__FILE__) . '/buhlowar-a93cd-firebase-adminsdk-fbsvc-f8247fff19.json'
@@ -368,7 +371,7 @@ if (isset($_GET['telemetry']) && $method === 'POST') {
         // Подтверждение журнала отдельно от статуса самой телеметрии.
         $answer=['success'=>true,'timestamp'=>time()];
         if ($block !== null || $legacy !== '') {
-            $ack=bw31Receive(__DIR__, $block, $legacy);
+            $ack=bw31Receive($privateDir, $block, $legacy);
             if ($ack!==null) {
                 $answer['log31']=$ack;
                 if (isset($block['available'])) $answer['available31']=true;
@@ -570,7 +573,7 @@ function bw33Matches($telemetry, $session) {
 if (isset($_GET['stopStart33']) || isset($_GET['shared33'])) {
     checkApiKey($config);
     header('Cache-Control: no-store');
-    $dir = bw33PrivateDir();
+    $dir = $privateDir;
     if (!$dir) {
         http_response_code(503);
         echo json_encode(['error'=>'Private storage unavailable']);
@@ -739,9 +742,9 @@ if (isset($_GET['settings']) && $method === 'POST') {
 if (isset($_GET['logs']) && $method === 'GET') {
     checkApiKey($config);
     header('Cache-Control: no-store');
-    $logFile = dirname(__FILE__) . '/buhlo_cloud.log';
-    if (file_exists(__DIR__.'/bw31_state.php')) {
-        $state=bw31Read(__DIR__.'/bw31_state.php');
+    $logFile = $privateDir . '/buhlo_cloud.log';
+    if (file_exists($privateDir.'/bw31_state.php')) {
+        $state=bw31Read($privateDir.'/bw31_state.php');
         header('Content-Type: text/plain; charset=utf-8');
         if (!isset($state['text'])) { http_response_code(503); echo 'Журнал недоступен'; }
         else echo $state['text'] . (!empty($state['offline']) ? "[SD] Карта недоступна, журнал может быть неполным\n" : "");
