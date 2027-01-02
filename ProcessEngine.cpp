@@ -329,6 +329,14 @@ void ProcessEngine::publishStatus() {
     back.referencePressure = teloBmeReferenceCaptured ? adPressM : 0.0f;
     back.bootId = bootId;
     back.runId = runId;
+    // После завершения мастера остаёмся на VALVE_CAL. Для перехода к мощности
+    // требуется новое нажатие, а не команда, задержавшаяся во время замера.
+    const bool wizard = currentStage == Stage::VALVE_CAL && valveCalMenu &&
+        valveCalMenu->getWizardState().active;
+    if (wizard != publishedWizardActive) {
+        publishedWizardActive = wizard;
+        ++stageVisit;
+    }
     back.stageVisit = stageVisit;
     back.rectVolumes = rectVolumes;
     SensorManager* manager = SensorManager::getInstance();
@@ -584,7 +592,50 @@ bool ProcessEngine::checkSensorsReady(String& errorMsg) {
 
 // Обычный результат возвращается после обработки. СТОП подтверждается
 // внутри changeStage после переключения выходов, до работы с SD.
+// А33. Сверяем состояние в момент исполнения. Срок отсчитываем от начала
+// опроса, поэтому сеть и обе очереди только уменьшают оставшееся время.
+int ProcessEngine::checkCloudOrder(UiCommand cmd, const CloudOrder& order) const {
+    if (!order.boot[0] || bootId != order.boot) return CloudOrder::STALE;
+    if (cmd == UiCommand::STOP_PROCESS) {
+        if (!processRunning) return int(EngineResponse::ERROR_NO_PROCESS);
+        // Когда ещё не было номера прогона, сравниваем номер именно его запуска.
+        if (order.startId[0])
+            return !strcmp(order.startId, cloudStartId) ? 0 : CloudOrder::STALE;
+        return order.run[0] && runId == order.run ? 0 : CloudOrder::STALE;
+    }
+    if (!order.remainingMs || order.remainingMs > 15000 ||
+        uint32_t(millis() - order.requestMs) >= order.remainingMs) return CloudOrder::EXPIRED;
+    if (!order.visit || stageVisit != order.visit || runId != order.run)
+        return CloudOrder::STALE;
+    if (cmd == UiCommand::START_DIST || cmd == UiCommand::START_RECT)
+        return !processRunning && currentStage == Stage::IDLE ? 0 : int(EngineResponse::ERROR_BUSY);
+    if (!processRunning) return int(EngineResponse::ERROR_NO_PROCESS);
+    if (cmd == UiCommand::SENSOR_CONTINUE || cmd == UiCommand::SENSOR_FINISH)
+        return 0; // Проверка номера конкретного вопроса в answerSensorLoss.
+    if (cmd == UiCommand::NEXT_STAGE && currentStage == Stage::VALVE_CAL) {
+        // Сам действующий мастер также проверяется обработчиком А20.
+        if (publishedWizardActive || !valveCalMenu || valveCalMenu->getWizardState().active)
+            return int(EngineResponse::ERROR_INVALID_STATE);
+        return 0;
+    }
+    if (cmd == UiCommand::NEXT_STAGE &&
+        currentStage != Stage::WATER_TEST && currentStage != Stage::REPLACEMENT) return 0;
+    if (cmd == UiCommand::DIALOG_YES || cmd == UiCommand::DIALOG_NO) {
+        if ((currentStage == Stage::WATER_TEST && dialogPending) ||
+            currentStage == Stage::REPLACEMENT ||
+            (currentStage == Stage::GOLOVY_OK && cmd == UiCommand::DIALOG_YES)) return 0;
+    }
+    return int(EngineResponse::ERROR_INVALID_STATE);
+}
+
 void ProcessEngine::executeQueued(const CommandMessage& msg) {
+    if (msg.cloudOrder) {
+        const int reason = checkCloudOrder(msg.command, *msg.cloudOrder);
+        if (reason) {
+            msg.cloudOrder->reply.result.store(reason);
+            return;
+        }
+    }
     // А33. Облачные ответы на вопросы процесса не могут имитировать кнопки мастера.
     if (msg.cloudVersion && currentStage == Stage::VALVE_CAL &&
         (msg.command == UiCommand::DIALOG_YES || msg.command == UiCommand::DIALOG_NO)) {
@@ -602,6 +653,12 @@ void ProcessEngine::executeQueued(const CommandMessage& msg) {
     const bool finishRequest = stop || msg.command == UiCommand::SENSOR_FINISH;
     if (finishRequest) stopReceipt = msg.receipt;
     const EngineResponse result = handleCommand(msg.command, msg.param, msg.measuredValve, msg.measurementId);
+    // До публикации ответа сохраняем источник только успешного нового пуска.
+    if (msg.cloudOrder && processRunning &&
+        (msg.command == UiCommand::START_DIST || msg.command == UiCommand::START_RECT)) {
+        memcpy(cloudStartId, msg.cloudOrder->reply.id, sizeof(cloudStartId)-1);
+        cloudStartId[sizeof(cloudStartId)-1] = 0;
+    }
     if (msg.receipt && (!finishRequest || stopReceipt)) {
         msg.receipt->result.store(cooling ? 100 : int(result));
     }
@@ -1048,6 +1105,7 @@ bool ProcessEngine::startProcess(ProcessType type) {
     currentStatus.webCalibStatus = 0;
     currentStatus.webCalibSensorName = "";
     activeProcess = type;
+    cloudStartId[0] = 0; // Новый пуск не наследует связь с прежним СТОП.
     runId = bootId + "-" + String(++runNumber);
     rectVolumes = type == PROCESS_RECT;
     // Обнуляем историю только при успешном старте, не при повторном входе в тело.

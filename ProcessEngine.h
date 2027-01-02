@@ -93,6 +93,8 @@ private:
     std::atomic<unsigned> eventWrite{0}, eventRead{0}, missedEvents{0};
     void postSensorEvent(const String& line);
     CommandReceipt* stopReceipt = nullptr;
+    char cloudStartId[25]{}; // Только текущий прогон, пусто при местном запуске.
+    int checkCloudOrder(UiCommand cmd, const CloudOrder& order) const;
     
     // === Этап 4 (C2): двойной буфер статуса ===
     // Как это работает (для новичка): ядро 1 непрерывно пишет в currentStatus.
@@ -101,6 +103,7 @@ private:
     // готовый статус целиком копируется в один из двух буферов-снимков,
     // и указатель front переключается под мьютексом (микросекунды).
     // Читатель (ядро 0) всегда забирает ЦЕЛИКОМ готовый снимок.
+    bool publishedWizardActive = false; // Последний показанный контекст «Далее».
     uint32_t stageVisit = 1; // Начальное ожидание тоже имеет номер.
     ProcessFrame publishA, publishB;
     const ProcessFrame* publishFront = &publishB;

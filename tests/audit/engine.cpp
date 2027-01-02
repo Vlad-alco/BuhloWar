@@ -4906,6 +4906,97 @@ int main(int argc, char** argv) {
         assert(queue.size() == 32 && queue.back().command == Cmd::STOP_PROCESS);
         out << 1; return 0;
     }
+    // А33. Настоящая очередь движка, номера запуска и смена контекста.
+    if (test.rfind("proof81.",0)==0) {
+        const int n=std::stoi(test.substr(8));
+        CloudOrder start, next;
+        auto fill=[&](CloudOrder& o,const char* id) {
+            strcpy(o.reply.id,id);
+            strcpy(o.boot,engine.bootId.c_str());
+            strcpy(o.run,engine.runId.c_str());
+            o.visit=engine.stageVisit;
+            o.requestMs=millis();
+            o.remainingMs=15000;
+        };
+        auto execute=[&](CloudOrder& o,Cmd c) {
+            CommandMessage m(c,0);
+            m.cloudVersion=1;m.cloudOrder=&o;m.receipt=&o.reply;
+            assert(enqueueCommand(m));
+            auto copied=queue.back();
+            commandDequeued(copied);
+            engine.executeQueued(copied);
+            return o.reply.result.load();
+        };
+        fill(start,"aaaaaaaaaaaaaaaaaaaaaaaa");
+        if(n==0) start.requestMs-=14999; // Возраст запроса без потери свежести датчиков.
+        if(n==1) clockms+=15000;
+        if(n==2) start.remainingMs=0;
+        if(n==3) start.remainingMs=15001;
+        if(n==4) start.boot[0]='x';
+        if(n==5) ++start.visit;
+        if(n==6) {start.requestMs=UINT32_MAX-9;clockms=10;start.remainingMs=20;}
+        const auto first=execute(start,Cmd::START_DIST);
+        if(n>=1 && n<=6) {
+            assert(first==((n==4||n==5)?CloudOrder::STALE:CloudOrder::EXPIRED));
+            assert(!engine.processRunning && !powered());
+            out<<1;return 0;
+        }
+        assert(first==int(EngineResponse::SHOW_WATER_TEST));
+        assert(string(engine.cloudStartId)==start.reply.id);
+        engine.update();
+        fill(next,"bbbbbbbbbbbbbbbbbbbbbbbb");
+        if(n>=7 && n<=12) {
+            clockms+=(n==7?20000:70000);
+            if(n==9 || n==10) strcpy(next.startId,start.reply.id);
+            if(n==10) next.startId[0]='d';
+            if(n==11) strcat(next.run,"0");
+            if(n==12) next.boot[0]='x';
+            const auto code=execute(next,Cmd::STOP_PROCESS);
+            if(n>=10) assert(code==CloudOrder::STALE && engine.currentStage==Stage::WATER_TEST);
+            else assert(code==int(EngineResponse::SHOW_PROCESS_SCREEN) && engine.currentStage==Stage::FINISHING_WORK);
+        }
+        if(n==13) {
+            engine.changeStage(Stage::RAZGON);
+            engine.changeStage(Stage::WATER_TEST);
+            assert(execute(next,Cmd::DIALOG_YES)==CloudOrder::STALE);
+        }
+        if(n==14 || n==15 || n==18 || n==19) {
+            engine.activeProcess=PROCESS_RECT;
+            engine.changeStage(Stage::VALVE_CAL);
+            auto& w=engine.valveCalMenu->getWizardState();
+            w.active=true;
+            engine.publishStatus();
+            next.visit=engine.stageVisit;
+            if(n>=18) {
+                w.active=false;
+                assert(engine.checkCloudOrder(Cmd::NEXT_STAGE,next)==int(EngineResponse::ERROR_INVALID_STATE));
+                engine.publishStatus();
+                if(n==18) {
+                    assert(execute(next,Cmd::NEXT_STAGE)==CloudOrder::STALE);
+                    assert(engine.currentStage==Stage::VALVE_CAL);
+                } else {
+                    next.visit=engine.stageVisit;
+                    assert(execute(next,Cmd::NEXT_STAGE)==int(EngineResponse::SHOW_PROCESS_SCREEN));
+                    assert(engine.currentStage==Stage::SET_PW_AS);
+                }
+                out<<1;return 0;
+            }
+            assert(execute(next,n==14?Cmd::NEXT_STAGE:Cmd::DIALOG_YES)==int(EngineResponse::ERROR_INVALID_STATE));
+            assert(engine.currentStage==Stage::VALVE_CAL);
+        }
+        if(n==16) {
+            next.remainingMs=500;
+            clockms+=500;
+            assert(execute(next,Cmd::DIALOG_YES)==CloudOrder::EXPIRED);
+        }
+        if(n==17) {
+            strcpy(next.startId,start.reply.id);
+            cmd(Cmd::DIALOG_NO);
+            assert(cmd(Cmd::START_DIST)==EngineResponse::SHOW_WATER_TEST);
+            assert(!engine.cloudStartId[0] && execute(next,Cmd::STOP_PROCESS)==CloudOrder::STALE);
+        }
+        out<<1;return 0;
+    }
     if (test == "receipt") {
         http.body = R"({"cmd":"STOP","requestId":"b2a1"})";
         CommandEndpoint{}.handleApiCommand();

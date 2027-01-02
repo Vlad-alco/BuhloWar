@@ -228,6 +228,7 @@ CASES = [
     *[("A33", f"mig.gate33.{n}", ONCE, "1", None) for n in range(32)],
     *[("A33", f"mig.tls75.{n}", ONCE, "1", None) for n in range(12)],
     *[("A33", f"mig.session76.{n}", ONCE, "1", None) for n in range(21)],
+    *[("A33",f"proof81.{n}",ONCE,"1",None) for n in range(20)],
     ("A33","mig.visit78",ONCE,"1",None),
     ("A33","mig.dialog77",ONCE,"1",None),
     ("A18", "blank18", ONCE, "1", None),

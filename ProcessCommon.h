@@ -353,7 +353,19 @@ struct CommandReceipt {
     std::atomic<int> result{-1};
 };
 
+// А33. Данные не копируются как String через FreeRTOS. Запись принадлежит
+// облачной задаче до публикации результата движком, местные команды её не используют.
+struct CloudOrder {
+    CommandReceipt reply;
+    char boot[17]{}, run[28]{}, startId[25]{};
+    uint32_t visit = 0;
+    uint32_t requestMs = 0; // До запроса к серверу, включая время обратного пути.
+    uint32_t remainingMs = 0;
+    static constexpr int EXPIRED = 101, STALE = 102, FULL = 103;
+};
+
 struct CommandMessage {
+    CloudOrder* cloudOrder = nullptr;
     CommandReceipt* receipt = nullptr;
     uint32_t cloudVersion = 0; // 0 — местная команда, не зависит от обмена с сервером.
     uint32_t queuedMs = 0;
