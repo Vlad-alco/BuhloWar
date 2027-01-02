@@ -1294,6 +1294,45 @@ def main():
                 # А33.4. Исполняем обработчики без файла конфигурации сервера и рабочих ключей.
                 # Работаем с временным файлом, без реквизитов и файлов хостинга.
                 import json
+                # Закрытый каталог и старый адрес статуса проверяем с временными ключами.
+                private=api[api.index("function bw33PrivateDir("):api.index("// Config")]
+                auth=api[api.index("function checkApiKey("):api.index("function getAccessToken(")]
+                with tempfile.TemporaryDirectory() as test_dir:
+                    root=Path(test_dir)
+                    (root/"www").mkdir()
+                    (root/"private").mkdir()
+                    setup="""$_SERVER['DOCUMENT_ROOT']=getcwd().'/www';
+putenv('BUHLOWAR_PRIVATE_DIR='.getcwd().'/private');
+register_shutdown_function(function(){echo ' '.http_response_code();});
+http_response_code(200);
+"""
+                    for i,(key,sent,code) in enumerate([(None,"old",503),("","old",503),("old","old",200),
+                            ("fresh","old",401),("fresh","",401),("fresh","bad",401),("fresh","fresh",200)]):
+                        if key is not None:
+                            (root/"private/operator.key").write_text(key,encoding="utf8")
+                        script=setup+private+auth+"$_SERVER['HTTP_AUTHORIZATION']='Bearer "+sent+"';checkApiKey(['api_key'=>bw33PrivateKey()]);"
+                        # __DIR__ тестового сервера находится внутри каталога сайта.
+                        probe=root/"www/auth.php"
+                        probe.write_text("<?php\n"+script,encoding="utf8")
+                        result=execute([php,"-n",str(probe)],root)
+                        checks.append(("A33","key."+str(i),result.strip().split()[-1],str(code),None))
+                    (root/"www/operator.key").write_text("fresh",encoding="utf8")
+                    probe.write_text("<?php\n"+script.replace("getcwd().'/private'","getcwd().'/www'"),encoding="utf8")
+                    checks.append(("A33","key.public",execute([php,"-n",str(probe)],root).strip().split()[-1],"503",None))
+                    # Два независимых чтения настоящего обработчика с одним каталогом.
+                    (root/"www/api.php").write_text(api,encoding="utf8")
+                    session="2"*16
+                    (root/"www/buhlo_data.json").write_text(json.dumps({"data":{"cloudSession":session}}))
+                    (root/"private/queue33.json").write_text(json.dumps({"pending":{"a"*24:{"session":session,"command":"START_DIST"}},"done":[]}))
+                    for i,(query,key,code) in enumerate([("status=1","","401"),("","","401"),("logs=1","wrong","401"),
+                            ("status=1&shared33=1","bad","401"),("logs=1","fresh","200"),
+                            ("status=1&shared33=1","fresh","200"),("status=1&shared33=1","fresh","200")]):
+                        script=setup+"$_SERVER['REQUEST_METHOD']='GET';$_SERVER['HTTP_AUTHORIZATION']='Bearer "+key+"';parse_str('"+query+"',$_GET);require 'www/api.php';"
+                        result=execute([php,"-n","-r",script],root).strip()
+                        body,status=result.rsplit(" ",1)
+                        if i>=5:
+                            assert json.loads(body)["pendingStart79"]=={"id":"a"*24,"command":"START_DIST"}
+                        checks.append(("A33","access."+str(i),status,code,None))
                 ledger=api[api.index("function bw33Prune("):api.index("function bw33Session(")]
                 script=r"""
 // Время отсчитываем от ответа, а не от создания запроса.
@@ -1323,13 +1362,37 @@ $tests[]=bw33Transaction($file,function(&$q,$now)use($id,$s){return bw33Result($
 file_put_contents($file,'{');
 try {bw33Transaction($file,function(){});$tests[]=false;}
 catch(RuntimeException $e){$tests[]=file_get_contents($file)==='{';}
+// Два браузера с одним доступом видят один и тот же номер.
+$q=['pending'=>[],'done'=>[]];
+$a=str_repeat('a',24); $b=str_repeat('b',24); $c=str_repeat('c',24);
+$ctx=['visit'=>7,'boot'=>'boot1'];
+$tests[]=bw33StartRequest($q,$s,$a,'START_DIST',$ctx,15000,0)==='pending';
+$tests[]=bw33WaitingStart($q,$s)===['id'=>$a,'command'=>'START_DIST'];
+$tests[]=bw33WaitingStart($q,'other')===null;
+$tests[]=bw33StartRequest($q,$s,$b,'START_RECT',$ctx,15000,1)==='busy';
+$tests[]=bw33StartRequest($q,$s,$a,'START_DIST',$ctx,16000,1000)==='pending' && $q['pending'][$a]['until']===15000;
+$tests[]=bw33StopStart($q,'other',$a,$c,1)==='check-result';
+$tests[]=bw33StopStart($q,$s,$a,$c,2)==='start-cancelled' && !$q['pending'];
+$tests[]=bw33StartRequest($q,$s,$a,'START_DIST',$ctx,15000,3)==='closed';
+$tests[]=bw33StartRequest($q,$s,$b,'START_RECT',$ctx,15000,4)==='pending';
+$d=str_repeat('d',24);
+$tests[]=bw33StopStart($q,$s,$a,$d,5)==='check-result' && count($q['pending'])===1;
+$tests[]=bw33OfferStart($q,$s,14999)['remaining']===1;
+$tests[]=bw33OfferStart($q,$s,15000)===null && bw33WaitingStart($q,$s)['id']===$b;
+$tests[]=bw33StopStart($q,$s,$b,$d,20000)==='pending';
+$tests[]=bw33StopStart($q,$s,$b,$d,70000)==='pending' && $q['pending'][$d]['startId']===$b;
+$tests[]=bw33StopStart($q,$s,$b,str_repeat('e',24),70001)==='already-stopping';
+$tests[]=bw33OfferStart($q,$s,70002)===null && count($q['pending'])===2;
+$q=['pending'=>[],'done'=>[]];
+bw33StartRequest($q,$s,$a,'START_DIST',$ctx,15000,0);
+$tests[]=bw33OfferStart($q,$s,15000)===null && bw33Result($q,$s,$a,15000)['result']==='expired';
 echo json_encode($tests);
 """
                 with tempfile.TemporaryDirectory() as queue_dir:
                     target=json.dumps(str(Path(queue_dir)/"queue.json").replace(chr(92),"/"),ensure_ascii=False)
                     result=execute([php,"-n","-r",ledger+script.replace("getenv('BW_TEST_FILE')",target)],ROOT)
                     rows=json.loads(result)
-                    assert len(rows)==15
+                    assert len(rows)==32
                     for i,value in enumerate(rows):
                         checks.append(("A33","ledger."+str(i),str(value),"True",None))
                 server=api[api.index("function bw33Session("):api.index("function normalizeSafety(")]

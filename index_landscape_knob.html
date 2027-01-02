@@ -2060,7 +2060,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                         <!-- ИНСТРУКЦИЯ + ЛОГИ -->
                         <div class="action-btn-grid" style="margin-top:6px;">
                             <a href="/help.html" target="_blank" class="action-btn blue">ИНСТРУКЦИЯ</a>
-                            <button class="action-btn purple" onclick="cloudMode ? window.open(cloudApiUrl + '/?logs=1') : window.open('/api/logs')">ЛОГИ</button>
+                            <button class="action-btn purple" onclick="openLog79()">ЛОГИ</button>
                         </div>
                     </div>
                 </div>
@@ -2093,7 +2093,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             <span style="flex:1;"></span>
             <!-- С45-2 (Этап 6 шаг 6.3): отчёты о перегонках — список в этой же панели -->
             <button class="logs-full-btn" onclick="openReportsView()">ОТЧЁТ</button>
-            <button class="logs-full-btn" onclick="cloudMode ? window.open(cloudApiUrl + '/?logs=1') : window.open('/api/logs')">ПОЛНЫЙ ЛОГ</button>
+            <button class="logs-full-btn" onclick="openLog79()">ПОЛНЫЙ ЛОГ</button>
             <!-- С49-2 (Л-3а): полный экспорт журнала файлом (весь /system.log, не окно 16 КБ) -->
             <button class="logs-full-btn" onclick="downloadSystemLog()">СКАЧАТЬ ЛОГ</button>
             <button class="logs-overlay-close" onclick="toggleLogsPanel(false)">&#x2715;</button>
@@ -2838,10 +2838,8 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
         // журнал облака (?logs=1, buhlo_cloud.log) через fetch как файл.
         function downloadSystemLog(){
             if(cloudMode && cloudApiUrl){
-                fetch(cloudApiUrl + '?logs=1').then(function(r){
-                    if(!r.ok) throw new Error('HTTP ' + r.status);
-                    return r.blob();
-                }).then(function(b){
+                cloudLog79().then(function(text){
+                    const b = new Blob([text],{type:'text/plain;charset=utf-8'});
                     const a = document.createElement('a');
                     a.href = URL.createObjectURL(b);
                     a.download = 'buhlo_cloud.log';
@@ -2927,12 +2925,21 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             if(syncInProgress)return;
             syncInProgress=true;
             try{
-                let newData;
+                let newData, pendingStart79;
+                const origin79 = cloudApiUrl;
+                const access79 = cloudMode && /^https:\/\//i.test(origin79) && typeof cloudApiKey !== 'undefined' && cloudApiKey;
                 if(cloudMode&&cloudApiUrl){
                     const c=new AbortController();const t=setTimeout(()=>c.abort(),10000);
-                    const r=await fetch(getCloudStatusUrl(),{signal:c.signal});clearTimeout(t);
-                    if(!r.ok)throw new Error('Cloud error');
-                    const cr=await r.json();newData=cr.data||{};cloudLastUpdate=cr.last_update;
+                    const r=await fetch(getCloudStatusUrl()+(access79?'&shared33=1':''), {signal:c.signal, ...(access79 ? {redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+access79}} : {})});clearTimeout(t);
+                    if(!r.ok){
+                        currentData.online = false;
+                        commandNotice('Облако недоступно. Проверьте подключение и ключ. Показания устарели.');
+                        throw new Error('Cloud error');
+                    }
+                    const cr=await r.json();
+                    if (access79 && (!cloudMode || cloudApiUrl !== origin79 || cloudApiKey !== access79)) { syncInProgress = false; return; }
+                    if (access79) pendingStart79 = cr.pendingStart79;
+                    newData=cr.data||{};cloudLastUpdate=cr.last_update;
                     currentData.online=cr.connected;currentData.network_mode=cr.connected?'C':'X';
                 }else{
                     const c=new AbortController();const t=setTimeout(()=>c.abort(),5000);
@@ -2941,6 +2948,8 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                 }
                 // Проверяем результат независимо от повторов снимка.
                 if (!cloudMode) checkReceipts(newData);
+                else if (pendingStart79 !== undefined && !newData.process && !newData.running)
+                    sharedStart79(newData.cloudSession, pendingStart79);
                 if ((cloudMode && currentData.online === false) || !acceptFrame(newData)) {
                     if(!newData||newData.snapshotStale||newData.available===false||(cloudMode&&currentData.online===false)){
                         currentData.outlets=null;
@@ -2950,7 +2959,15 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                     return;
                 }
                 // Только принятый снимок определяет сеанс для следующей облачной команды.
+                if (currentData.sharedStart && (!cloudMode || newData.cloudSession !== currentData.cloudSession ||
+                    newData.process || newData.running)) {
+                    currentData.sharedStart = null;
+                    currentData.startPending = false;
+                    for (const el of document.querySelectorAll('.pending-stop')) el.textContent = 'СТОП';
+                }
                 currentData.cloudSession = cloudMode ? newData.cloudSession : '';
+                if (cloudMode && !newData.process && !newData.running && pendingStart79 !== undefined)
+                    sharedStart79(newData.cloudSession, pendingStart79);
                 updateSensorSearch(newData);
                 if (newData.process || newData.running) currentData.startPending = false;
                 currentData.outlets=rectOutlets(newData);
@@ -3905,6 +3922,43 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             return true;
         }
 
+        // А33. Ожидание общее для двух браузеров. Обновляется даже при том же снимке.
+        // Журнал читаем с ключом в заголовке. Локальный адрес остаётся прежним.
+        async function cloudLog79() {
+            if (!cloudMode || !cloudApiKey || !/^https:\/\//i.test(cloudApiUrl))
+                throw new Error('Проверьте адрес HTTPS и ключ');
+            const r = await fetch(cloudApiUrl+'?logs=1', {redirect:'error',cache:'no-store',
+                headers:{Authorization:'Bearer '+cloudApiKey}});
+            if (!r.ok) throw new Error('HTTP '+r.status);
+            return r.text();
+        }
+
+        async function openLog79() {
+            if (!cloudMode) return window.open('/api/logs');
+            const tab = window.open('about:blank','_blank');
+            if (!tab) return commandNotice('Разрешите открытие окна журнала');
+            tab.opener = null;
+            const pre = tab.document.createElement('pre');
+            tab.document.body.appendChild(pre);
+            pre.textContent = 'Загрузка журнала…';
+            try { pre.textContent = await cloudLog79(); }
+            catch { pre.textContent = 'Журнал облака недоступен. Проверьте подключение и ключ.'; }
+        }
+
+        function sharedStart79(session, start) {
+            if (!cloudMode || !session || session !== currentData.cloudSession) return;
+            if (start && (!/^[0-9a-f]{24}$/.test(start.id) ||
+                !['START_RECT','START_DIST'].includes(start.command))) return;
+            if (!start && !currentData.sharedStart) return;
+            currentData.sharedStart = start ? {id:start.id, session, url:cloudApiUrl} : null;
+            currentData.startPending = !!start;
+            for (const el of document.querySelectorAll('.pending-stop')) {
+                el.hidden = !start;
+                el.textContent = !start ? 'СТОП' : 'Ожидается запуск ' +
+                    (start.command === 'START_RECT' ? 'RECT' : 'DIST') + ' · СТОП';
+            }
+        }
+
         function commandNotice(text) {
             for (const el of document.querySelectorAll('.command-notice')) el.textContent = text;
             const panel = document.getElementById('loss-panel');
@@ -3950,6 +4004,24 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             if (cmd !== 'STOP' && !sensor && now - lastCommandTime < 800) return;
             lastCommandTime = now;
             const start = cmd === 'START_RECT' || cmd === 'START_DIST';
+            const shared = cloudMode && currentData.sharedStart;
+            if (shared && start) return commandNotice('Уже ожидается запуск');
+            // Отмена по номеру не должна попадать в прежнюю очередь как общий СТОП.
+            if (shared && cmd === 'STOP') {
+                if (shared.url !== cloudApiUrl || shared.session !== currentData.cloudSession || !cloudApiKey || !/^https:\/\//i.test(cloudApiUrl))
+                    return commandNotice('Остановка не подтверждена');
+                try {
+                    const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), n=>n.toString(16).padStart(2,'0')).join('');
+                    const r = await fetch(cloudApiUrl+'?stopStart33=1', {method:'POST',redirect:'error',
+                        headers:{'Content-Type':'application/json',Authorization:'Bearer '+cloudApiKey},
+                        body:JSON.stringify({cmd:'STOP',session:shared.session,startId:shared.id,id})});
+                    const reply = r.ok ? await r.json() : null;
+                    if (cloudMode && currentData.sharedStart?.id === shared.id)
+                        commandNotice(reply?.startId === shared.id && reply?.id === id && reply?.state === 'start-cancelled'
+                            ? 'Запуск отменён до выдачи аппарату' : 'Остановка не подтверждена');
+                } catch { commandNotice('Остановка не подтверждена'); }
+                return;
+            }
             // Первое нажатие только открывает сверку. Команда пуска не ставится в очередь.
             if (start && currentData.initialReview) return reviewInitialSettings(currentData.initialReview);
             const local = !(cloudMode && cloudApiUrl);

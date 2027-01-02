@@ -22,7 +22,7 @@ async function probe(file, landscape) {
     const html = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
     // Синтаксис проверяем для целых встроенных скриптов, затем исполняем выбранные функции.
     for (const script of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)) new vm.Script(script[1]);
-    const functions = ['updateSensorSearch','startSensorCalib','sensorPanel','acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'applySafety', 'checkSafetyAlarm', 'formatTime'];
+    const functions = ['cloudLog79','openLog79','sharedStart79','updateSensorSearch','startSensorCalib','sensorPanel','acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'applySafety', 'checkSafetyAlarm', 'formatTime'];
     if (landscape) functions.push('rectOutlets','drawRectOutlets');
     const monitor = source(html, landscape ? 'updateMonitoringHUD' : 'updateMonitoringPage');
     const controls = landscape
@@ -117,6 +117,45 @@ async function probe(file, landscape) {
         ctx.fetch=capture;
         await read(false,0,20,25,0);
         assert.equal(ctx.currentData.cloudSession,'');
+        // Второй браузер видит номер на прежнем снимке и отменяет только этот пуск.
+        const button79={}, alerts79={}, savedQuery=ctx.document.querySelectorAll;
+        ctx.document.querySelectorAll=s=>s==='.pending-stop'?[button79]:s==='.command-notice'?[alerts79]:[];
+        ctx.cloudApiKey='test-only';ctx.cloudApiUrl='https://test.invalid/api.php';
+        ctx.cloudMode=true;ctx.currentData={cloudSession:token,process:0};
+        const start79={id:'a'.repeat(24),command:'START_RECT'};
+        let req79;
+        ctx.fetch=async (url,opt)=>{
+            assert.equal(opt.headers.Authorization,'Bearer test-only');
+            assert(!url.includes('test-only'));
+            if(opt.method==='POST'){
+                req79=JSON.parse(opt.body);
+                return {ok:true,json:async()=>({...req79,state:'pending'})};
+            }
+            return {ok:true,json:async()=>({connected:true,data:{...frame,process:0,cloudSession:token},pendingStart79:start79})};
+        };
+        await ctx.syncData();
+        assert.equal(ctx.currentData.sharedStart.id,start79.id);
+        assert(!button79.hidden && button79.textContent.includes('RECT'));
+        ctx.lastCommandTime=0;
+        await ctx.sendCommand('START_DIST');assert(!req79);
+        await ctx.sendCommand('STOP');
+        assert.equal(req79.startId,start79.id);assert.equal(req79.session,token);
+        assert.equal(req79.cmd,'STOP');assert.equal(req79.id.length,24);
+        assert.equal(alerts79.textContent,'Остановка не подтверждена');
+        ctx.sharedStart79('other',null);assert(!button79.hidden);
+        ctx.sharedStart79(token,null);assert(button79.hidden);
+        ctx.fetch=async (url,opt)=>{
+            assert.equal(url,'https://test.invalid/api.php?logs=1');
+            assert.equal(opt.headers.Authorization,'Bearer test-only');
+            assert.equal(opt.redirect,'error');
+            return {ok:true,text:async()=>'строка'};
+        };
+        assert.equal(await ctx.cloudLog79(),'строка');
+        ctx.cloudApiKey='';await assert.rejects(ctx.cloudLog79());
+        ctx.cloudApiKey='test-only';ctx.fetch=async()=>({ok:false,status:401});
+        await assert.rejects(ctx.cloudLog79(),/401/);
+        ctx.document.querySelectorAll=savedQuery;ctx.fetch=capture;ctx.cloudApiKey='';ctx.cloudApiUrl='mock';
+        ctx.cloudMode=false;
         const errorBox={};
         const status={document:{getElementById:()=>errorBox},cloudMode:false,currentData:{cfg:{cloudError:'Проверьте сертификат'}}};
         const show=one(source(html,'updateConfigDisplay'),/const cloudError = [\s\S]*?^            \}/gm);

@@ -9,12 +9,34 @@ header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 header('Content-Type: application/json');
 
+// А33. Закрытый каталог задаётся хостингом. Пути из HTTP-запроса не принимаем.
+function bw33PrivateDir() {
+    $path = getenv('BUHLOWAR_PRIVATE_DIR');
+    $dir = $path ? realpath($path) : false;
+    $root = !empty($_SERVER['DOCUMENT_ROOT']) ? realpath($_SERVER['DOCUMENT_ROOT']) : false;
+    if (!$dir || !$root || !is_dir($dir)) return false;
+    foreach ([$root, __DIR__] as $public) {
+        if (stripos($dir.DIRECTORY_SEPARATOR, rtrim($public,DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR) === 0)
+            return false;
+    }
+    return $dir;
+}
+
+function bw33PrivateKey() {
+    $dir = bw33PrivateDir();
+    if (!$dir) return '';
+    $path = $dir.'/operator.key';
+    if (!is_file($path) || is_link($path)) return '';
+    $key = @file_get_contents($path);
+    return $key === false ? '' : trim($key);
+}
+
 // Config
 $config = [
     'db_file' => dirname(__FILE__) . '/buhlo_data.json',
     'commands_file' => dirname(__FILE__) . '/buhlo_commands.json',
     'devices_file' => dirname(__FILE__) . '/buhlo_devices.json',
-    'api_key' => 'BUHLO_SECRET_KEY_2026',
+    'api_key' => bw33PrivateKey(),
     'service_account_file' => dirname(__FILE__) . '/buhlowar-a93cd-firebase-adminsdk-fbsvc-f8247fff19.json'
 ];
 
@@ -40,6 +62,11 @@ function writeJson($file, $data) {
 // и командные эндпоинты. Открытыми остаются только чтение статуса/логов
 // для дашборда.
 function checkApiKey($config) {
+    if (($config['api_key'] ?? '') === '') {
+        http_response_code(503);
+        echo json_encode(['error'=>'Operator key unavailable']);
+        exit;
+    }
     $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
     // Некоторые хостинги не отдают Authorization в $_SERVER — пробуем apache_request_headers
     if ($auth === '' && function_exists('apache_request_headers')) {
@@ -461,6 +488,67 @@ function bw33Transaction($file, $change) {
     }
 }
 
+// А33.1. Вызывается внутри bw33Transaction после проверки доступа и снимка.
+// На один сеанс допускается только один неразрешённый пуск, в том числе после выдачи.
+function bw33WaitingStart($q, $session) {
+    foreach ($q['pending'] as $id=>$row) {
+        if ($row['session'] === $session &&
+            in_array($row['command'], ['START_RECT','START_DIST'], true))
+            return ['id'=>$id, 'command'=>$row['command']];
+    }
+    return null;
+}
+
+function bw33StartRequest(&$q, $session, $id, $cmd, $context, $until, $now) {
+    if (!is_string($id) || !preg_match('/^[0-9a-f]{24}$/D', $id) ||
+        !in_array($cmd, ['START_RECT','START_DIST'], true)) return 'invalid';
+    if (isset($q['done'][$id])) return 'closed';
+    $start = bw33WaitingStart($q, $session);
+    if ($start) return $start['id'] === $id && $start['command'] === $cmd &&
+        $q['pending'][$id]['context'] === $context ? 'pending' : 'busy';
+    if (isset($q['pending'][$id])) return 'conflict';
+    if ($until <= $now || $until > $now + 15000) return 'expired';
+    $q['pending'][$id] = ['session'=>$session, 'command'=>$cmd, 'context'=>$context,
+        'until'=>$until, 'issued'=>false];
+    return 'pending';
+}
+
+// Выдачу отмечаем до отправки ответа. При его потере нельзя гарантировать отмену.
+function bw33OfferStart(&$q, $session, $now) {
+    $start = bw33WaitingStart($q, $session);
+    if (!$start) return null;
+    $id = $start['id'];
+    $row = $q['pending'][$id];
+    if (isset($row['stopId'])) return null;
+    if ($now >= $row['until']) {
+        if (!$row['issued']) bw33Finish($q, $session, $id, 'expired', $now);
+        return null;
+    }
+    $q['pending'][$id]['issued'] = true;
+    return $start + ['context'=>$row['context'], 'remaining'=>$row['until']-$now];
+}
+
+// СТОП привязан к показанному номеру. Не переносим его на следующий запуск.
+function bw33StopStart(&$q, $session, $target, $stop, $now) {
+    if (!is_string($stop) || !preg_match('/^[0-9a-f]{24}$/D', $stop) ||
+        !is_string($target) || $target === $stop) return 'invalid';
+    if (isset($q['done'][$stop])) return 'closed';
+    $start = bw33WaitingStart($q, $session);
+    if (!$start || $start['id'] !== $target) return 'check-result';
+    $row = $q['pending'][$target];
+    if (isset($row['stopId'])) return $row['stopId'] === $stop ? 'pending' : 'already-stopping';
+    if (isset($q['pending'][$stop])) return 'conflict';
+    $q['pending'][$stop] = ['session'=>$session, 'command'=>'STOP',
+        'startId'=>$target];
+    if (!$row['issued']) {
+        bw33Finish($q, $session, $target, 'cancelled', $now);
+        bw33Finish($q, $session, $stop, 'start-cancelled', $now);
+        return 'start-cancelled';
+    }
+    $q['pending'][$target]['stopId'] = $stop;
+    return 'pending';
+}
+
 function bw33Session($value) {
     return is_string($value) && preg_match('/^[0-9a-f]{16}$/D', $value) ? $value : '';
 }
@@ -475,6 +563,49 @@ function bw33Allowed($cmd) {
 // Старая очередь и новые сеансы не смешиваются. Без свежего снимка отказ.
 function bw33Matches($telemetry, $session) {
     return $session !== '' && $session === ($telemetry['data']['cloudSession'] ?? '');
+}
+
+// А33. Чтение ожидания и отмена только для браузера с ключом.
+// До настройки закрытого каталога новый протокол не включается.
+if (isset($_GET['stopStart33']) || isset($_GET['shared33'])) {
+    checkApiKey($config);
+    header('Cache-Control: no-store');
+    $dir = bw33PrivateDir();
+    if (!$dir) {
+        http_response_code(503);
+        echo json_encode(['error'=>'Private storage unavailable']);
+        exit;
+    }
+    $cancel = isset($_GET['stopStart33']);
+    $req = $cancel ? json_decode(file_get_contents('php://input'),true) : [];
+    if (($cancel && ($method !== 'POST' || ($req['cmd'] ?? '') !== 'STOP')) ||
+        (!$cancel && $method !== 'GET')) {
+        http_response_code(400);
+        echo json_encode(['error'=>'Bad request']);
+        exit;
+    }
+    try {
+        $reply = bw33Transaction($dir.'/queue33.json', function(&$q,$now) use ($config,$cancel,$req) {
+            $t = readJson($config['db_file']);
+            $s = bw33Session($t['data']['cloudSession'] ?? null);
+            if ($cancel) {
+                if (!$s || ($req['session'] ?? null) !== $s) return ['state'=>'session-changed'];
+                $id = $req['id'] ?? null;
+                $target = $req['startId'] ?? null;
+                $state = bw33StopStart($q,$s,$target,$id,$now);
+                return ['id'=>$id,'startId'=>$target,'state'=>$state];
+            }
+            $last = $t['last_update'] ?? 0;
+            return ['connected'=>$last && time()-$last<300,'last_update'=>$last,
+                'age'=>$last ? time()-$last : null, 'data'=>normalizeSafety($t['data'] ?? null),
+                'pendingStart79'=>$s ? bw33WaitingStart($q,$s) : null];
+        });
+        echo json_encode($reply);
+    } catch (RuntimeException $e) {
+        http_response_code(503);
+        echo json_encode(['error'=>'Queue unavailable']);
+    }
+    exit;
 }
 
 if (isset($_GET['commands33'])) {
@@ -515,6 +646,9 @@ if (isset($_GET['commands'])) {
 
 // ========== GET STATUS ==========
 if (isset($_GET['status'])) {
+    // Старый адрес не должен обходить защиту общего статуса.
+    checkApiKey($config);
+    header('Cache-Control: no-store');
     $telemetry = readJson($config['db_file']);
     $connected = isset($telemetry['last_update']) && 
                  (time() - $telemetry['last_update']) < 300;
@@ -603,6 +737,8 @@ if (isset($_GET['settings']) && $method === 'POST') {
 
 // ========== GET LOGS ==========
 if (isset($_GET['logs']) && $method === 'GET') {
+    checkApiKey($config);
+    header('Cache-Control: no-store');
     $logFile = dirname(__FILE__) . '/buhlo_cloud.log';
     if (file_exists(__DIR__.'/bw31_state.php')) {
         $state=bw31Read(__DIR__.'/bw31_state.php');
@@ -619,6 +755,9 @@ if (isset($_GET['logs']) && $method === 'GET') {
     exit;
 }
 
+// И запрос без параметров возвращает статус, поэтому проверяем и его.
+checkApiKey($config);
+header('Cache-Control: no-store');
 // Default: status
 $telemetry = readJson($config['db_file']);
 echo json_encode([
