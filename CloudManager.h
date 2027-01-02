@@ -8,6 +8,7 @@
 #include <atomic>
 #include <mbedtls/x509.h>
 #include "LogDelivery.h"
+#include "CloudPipe82.h"
 #include "preferences.h"
 #include <cstring>
 #include <freertos/FreeRTOS.h>
@@ -103,12 +104,14 @@ private:
     bool current() const { return version && version == configManager.cloudVersion(); }
     SemaphoreHandle_t _telemetryMutex = nullptr;     // Мьютекс для _telemetryBuffer
     String _telemetryBuffer;                         // Общий буфер телеметрии (main → cloud)
+    CloudPipe82 pipe82;
+    struct Incoming82 { CloudOrder* order; char command[65]; };
     QueueHandle_t _commandQueue = nullptr;           // Команды: cloud → main (5 элементов)
     QueueHandle_t _settingsQueue = nullptr;          // Настройки: cloud → main (2 элемента)
     std::atomic<bool> _running{false};                  // Флаг работы cloud задачи
 
     // === Callbacks (вызываются ТОЛЬКО из основного loop через очереди) ===
-    typedef void (*CommandCallback)(const String& command, const String& params);
+    typedef void (*CommandCallback)(const String& command, CloudOrder& order);
     CommandCallback onCommand = nullptr;
 
     typedef void (*SettingsCallback)(const String& settingsJson);
@@ -135,7 +138,7 @@ private:
 
         HTTPClient http;
 
-        String url = serverUrl + "?telemetry=1&session=" + session;
+        String url = serverUrl + "?telemetry=1&protocol=82&session=" + session;
         if (!https.prepare(_client, http, url)) return false;
         http.addHeader("Content-Type", "application/json");
         String authHeader = "Bearer " + apiKey;
@@ -172,7 +175,10 @@ private:
 
         HTTPClient http;
 
-        String url = serverUrl + "?commands33=" + session;
+        CloudOrder* ack=pipe82.completed();
+        String url = serverUrl + "?poll82=" + session;
+        if (ack) url += String("&ack=")+ack->reply.id+":"+String(ack->reply.result.load());
+        const uint32_t since=millis();
         if (!https.prepare(_client, http, url)) return false;
         String authHeader = "Bearer " + apiKey;
         http.addHeader("Authorization", authHeader.c_str());
@@ -185,13 +191,14 @@ private:
             String response = http.getString();
             http.end();
 
-            // Если есть команды — парсим и отправляем в очередь
-            if (response.indexOf("\"commands\"") != -1) {
-                // Старый сервер и ответ от предыдущего включения обмена не дают команд.
-                if (current() && response.startsWith(String("{\"session\":\"")+session+"\","))
-                    parseCommands(response);
-            }
-            return true;
+            return current() && pipe82.receive(response,session,since,ack,
+                [&](CloudOrder& order,const char* command,bool stop) {
+                    Incoming82 item{};
+                    item.order=&order;
+                    strcpy(item.command,command);
+                    return _commandQueue && (stop || uxQueueSpacesAvailable(_commandQueue)>1) &&
+                        xQueueSend(_commandQueue,&item,0)==pdTRUE;
+                });
         } else {
             if (httpCode == -1) {
                 Serial.println("[Cloud] Command check failed: Timeout/Connection error");
@@ -283,56 +290,6 @@ private:
     }
 
     // ----------------------------------------------------------------
-    // Парсинг команд — результат в очередь (cloud → main)
-    // ----------------------------------------------------------------
-    void parseCommands(const String& response) {
-        int cmdsStart = response.indexOf("\"commands\"");
-        if (cmdsStart == -1) return;
-
-        int arrStart = response.indexOf("[", cmdsStart);
-        if (arrStart == -1) return;
-
-        // Находим закрывающую ] по глубине скобок
-        int depth = 1;
-        int pos = arrStart + 1;
-        while (pos < response.length() && depth > 0) {
-            char c = response.charAt(pos);
-            if (c == '[' || c == '{') depth++;
-            else if (c == ']' || c == '}') depth--;
-            pos++;
-        }
-        int arrEnd = pos - 1;
-
-        String commands = response.substring(arrStart + 1, arrEnd);
-
-        // Извлекаем каждую команду и отправляем в очередь
-        int cmdPos = 0;
-        while (cmdPos < commands.length()) {
-            int cmdStart = commands.indexOf("{\"command\":", cmdPos);
-            if (cmdStart == -1) break;
-
-            int nameStart = commands.indexOf("\"", cmdStart + 11) + 1;
-            int nameEnd = commands.indexOf("\"", nameStart);
-            if (nameEnd == -1 || nameEnd <= nameStart) break;
-
-            String cmdName = commands.substring(nameStart, nameEnd);
-
-            // В очередь вместо прямого вызова callback
-            if (_commandQueue && cmdName.length() < QUEUE_DATA_SIZE) {
-                QueueItem item;
-                memset(item.data, 0, QUEUE_DATA_SIZE);
-                strncpy(item.data, cmdName.c_str(), QUEUE_DATA_SIZE - 1);
-                if ((cmdName != "STOP" && uxQueueSpacesAvailable(_commandQueue) <= 1) ||
-                    xQueueSend(_commandQueue, &item, 0) != pdTRUE) {
-                    Serial.println("[Cloud] WARNING: command queue full!");
-                }
-                Serial.printf("[Cloud] Command queued: %s\n", cmdName.c_str());
-            }
-
-            cmdPos = nameEnd + 1;
-        }
-    }
-
     // =================================================================
     // Cloud задача — FreeRTOS, core 0, приоритет 0 (низкий)
     // =================================================================
@@ -457,6 +414,7 @@ public:
         if (!configManager.readCloud(next, url, key)) return;
         // Не переносим буфер, старые команды и подтверждения журнала на другой сервер.
         if (_commandQueue) xQueueReset(_commandQueue);
+        pipe82.reset();
         if (_settingsQueue) xQueueReset(_settingsQueue);
         _telemetryBuffer = "";
         logDelivery = LogDelivery{};
@@ -481,7 +439,7 @@ public:
             _telemetryMutex = xSemaphoreCreateMutex();
         }
         if (!_commandQueue) {
-            _commandQueue = xQueueCreate(5, sizeof(QueueItem));    // До 5 команд в очереди
+            _commandQueue = xQueueCreate(5, sizeof(Incoming82));    // До 5 команд в очереди
         }
         if (!_settingsQueue) {
             _settingsQueue = xQueueCreate(2, sizeof(QueueItem));  // До 2 пакетов настроек
@@ -570,9 +528,9 @@ public:
 
         // 2. Проверяем очередь команд (неблокирующе, 0 мкс если пусто)
         if (_commandQueue && onCommand) {
-            QueueItem item;
+            Incoming82 item;
             while (xQueueReceive(_commandQueue, &item, 0) == pdTRUE) {
-                if (current()) onCommand(String(item.data), "{}");
+                if (current()) onCommand(String(item.command), *item.order);
             }
         }
 

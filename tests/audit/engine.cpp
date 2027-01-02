@@ -195,12 +195,15 @@ void check(int n){
 }
 }
 
+#include "CloudPipe82.h"
 namespace session76 {
 using CloudHttps=tls75::CloudHttps;
 struct LogDelivery {};
 struct Cloud {
     int resets=0, _commandQueue=0, _settingsQueue=0, _telemetryMutex=0, errorCount=0;
     struct QueueItem {};
+    struct Incoming82 {};
+    CloudPipe82 pipe82;
     std::atomic<bool> busy{false}, _running{false};
     uint32_t version=0;
     String serverUrl, apiKey, session, _telemetryBuffer;
@@ -4907,6 +4910,68 @@ int main(int argc, char** argv) {
         out << 1; return 0;
     }
     // А33. Настоящая очередь движка, номера запуска и смена контекста.
+    if(test.rfind("pipe82.",0)==0 || test=="wire82") {
+        const int n=test=="wire82"?0:std::stoi(test.substr(7));
+        String s="2222222222222222";
+        String id="aaaaaaaaaaaaaaaaaaaaaaaa";
+        const String start=s+"|"+id+"|START_DIST|"+engine.bootId+"|-|"+String(engine.stageVisit)+"|-|15000";
+        const String stop=s+"|bbbbbbbbbbbbbbbbbbbbbbbb|STOP|"+engine.bootId+"|-|1|"+id+"|0";
+        auto& processEngine=engine;
+        struct CloudStub { uint32_t commandVersion() {return 1;} } cloudManager;
+        auto callback=[&](const String& command,CloudOrder& order) {
+            #include "dispatch82.inc"
+        };
+        CloudPipe82 pipe;
+        int sent=0;
+        auto deliver=[&](CloudOrder& order,const char* name,bool isStop) {
+            sent++;
+            if(n==3 && !isStop) return false;
+            callback(String(name),order);
+            return true;
+        };
+        auto receive=[&](String data,CloudOrder* ack=nullptr){
+            return pipe.receive(data,s,millis(),ack,deliver);
+        };
+        if(test=="wire82") {
+            string first,retry;
+            getline(std::cin,first);getline(std::cin,retry);
+            s=first.substr(0,16);
+            engine.bootId="0123456789abcdef";
+            assert(receive(first) && receive(retry) && sent==1 && queue.size()==1);
+            commandDequeued(queue.front());
+            engine.executeQueued(queue.front());
+            assert(pipe.completed() && engine.currentStage==Stage::WATER_TEST);
+            out<<pipe.completed()->reply.result.load();return 0;
+        }
+        if(n==1 || n==2 || n==8) {
+            assert(!receive(n==1?String("0")+start:n==2?start.substring(0,start.length()-5):start+"x"));
+            assert(!sent && !pipe.completed());
+        } else {
+            full=n==4;
+            assert(receive(start) && receive(start) && sent==1);
+            full=false;
+            if(n==3 || n==4) {
+                assert(pipe.completed() && pipe.completed()->reply.result.load()==CloudOrder::FULL);
+                assert(receive(stop) && queue.size()==1);
+            } else {
+                if(n==5) clockms+=15000;
+                if(n==6) assert(receive(stop) && queue.size()==2);
+                for(auto& m:queue){commandDequeued(m);engine.executeQueued(m);}
+                auto* done=pipe.completed();
+                assert(done && string(done->reply.id)==id);
+                if(n==5) assert(done->reply.result.load()==CloudOrder::EXPIRED && !engine.processRunning);
+                else assert(done->reply.result.load()==int(EngineResponse::SHOW_WATER_TEST));
+                if(n==6) assert(engine.currentStage==Stage::FINISHING_WORK);
+                if(n==7) {
+                    assert(!receive("broken",done) && pipe.completed()==done);
+                    assert(receive(start) && sent==1);
+                }
+                assert(receive(s+"|-",done));
+                assert(bool(pipe.completed())==(n==6));
+            }
+        }
+        out<<1;return 0;
+    }
     if (test.rfind("proof81.",0)==0) {
         const int n=std::stoi(test.substr(8));
         CloudOrder start, next;

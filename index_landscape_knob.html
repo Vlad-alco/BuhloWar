@@ -2925,12 +2925,12 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             if(syncInProgress)return;
             syncInProgress=true;
             try{
-                let newData, pendingStart79;
+                let newData, pendingStart79, reply82;
                 const origin79 = cloudApiUrl;
                 const access79 = cloudMode && /^https:\/\//i.test(origin79) && typeof cloudApiKey !== 'undefined' && cloudApiKey;
                 if(cloudMode&&cloudApiUrl){
                     const c=new AbortController();const t=setTimeout(()=>c.abort(),10000);
-                    const r=await fetch(getCloudStatusUrl()+(access79?'&shared33=1':''), {signal:c.signal, ...(access79 ? {redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+access79}} : {})});clearTimeout(t);
+                    const r=await fetch(getCloudStatusUrl()+(access79?'&shared33=1&watch='+Object.keys(currentData.cloudWaiting || {}).join(','):''), {signal:c.signal, ...(access79 ? {redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+access79}} : {})});clearTimeout(t);
                     if(!r.ok){
                         currentData.online = false;
                         commandNotice('Облако недоступно. Проверьте подключение и ключ. Показания устарели.');
@@ -2938,7 +2938,11 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                     }
                     const cr=await r.json();
                     if (access79 && (!cloudMode || cloudApiUrl !== origin79 || cloudApiKey !== access79)) { syncInProgress = false; return; }
-                    if (access79) pendingStart79 = cr.pendingStart79;
+                    if (access79) {
+                        reply82 = cr;
+                        readCloud82(reply82);
+                        pendingStart79 = reply82.pendingStart79;
+                    }
                     newData=cr.data||{};cloudLastUpdate=cr.last_update;
                     currentData.online=cr.connected;currentData.network_mode=cr.connected?'C':'X';
                 }else{
@@ -2966,10 +2970,12 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                     for (const el of document.querySelectorAll('.pending-stop')) el.textContent = 'СТОП';
                 }
                 currentData.cloudSession = cloudMode ? newData.cloudSession : '';
+                currentData.cloudView = reply82 ? {url:origin79,session:newData.cloudSession,boot:newData.bootId,
+                    run:newData.runId || '',visit:newData.stageVisit,ticket:reply82.ticket} : null;
                 if (cloudMode && !newData.process && !newData.running && pendingStart79 !== undefined)
                     sharedStart79(newData.cloudSession, pendingStart79);
                 updateSensorSearch(newData);
-                if (newData.process || newData.running) currentData.startPending = false;
+                if (newData.process || newData.running) { currentData.startPending = false; currentData.ownStart = ''; }
                 currentData.outlets=rectOutlets(newData);
                 // Copy all data fields
                 ['tsa','tsar','aqua','tank','stage','time','process','str_bak','str_out','str_bak_valid','str_out_valid',
@@ -3951,7 +3957,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                 !['START_RECT','START_DIST'].includes(start.command))) return;
             if (!start && !currentData.sharedStart) return;
             currentData.sharedStart = start ? {id:start.id, session, url:cloudApiUrl} : null;
-            currentData.startPending = !!start;
+            currentData.startPending = !!start || !!currentData.ownStart;
             for (const el of document.querySelectorAll('.pending-stop')) {
                 el.hidden = !start;
                 el.textContent = !start ? 'СТОП' : 'Ожидается запуск ' +
@@ -3993,6 +3999,94 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             }
         }
 
+        // А04. Опрос идёт даже при повторе снимка. Успех чужой команды
+        // не удаляет предупреждение об остановке.
+        function cloudAnswer82(id, result) {
+            const wait = currentData.cloudWaiting;
+            const item = wait?.[id];
+            if (!item || !cloudMode || item.url !== cloudApiUrl) return;
+            const unknown = result === 'unknown';
+            if (!unknown) {
+                clearTimeout(item.timer);
+                delete wait[id];
+                if (item.start && currentData.ownStart === id) {
+                    currentData.ownStart = '';
+                    currentData.startPending = !!currentData.sharedStart;
+                }
+            }
+            const reasons = {1:'занято',2:'процесс не запущен',3:'недоступно на этом этапе',4:'авария',
+                101:'срок команды истёк',102:'состояние изменилось',103:'очередь заполнена',
+                busy:'уже ожидается запуск',stale:'состояние изменилось',expired:'срок команды истёк',
+                full:'очередь заполнена',cancelled:'запуск отменён до выдачи аппарату',
+                'session-changed':'изменился сеанс',denied:'сервер отказал в доступе. Команда не принята.',
+                'already-stopping':'СТОП уже ожидает подтверждения',invalid:'команда не поддерживается',
+                conflict:'номер команды уже использован'};
+            if (unknown || reasons[result]) {
+                const previous = wait[currentData.cloudWarning];
+                if (previous?.stop && !item.stop) return;
+                currentData.cloudWarning = id;
+                commandNotice(unknown ? (item.stop ? 'Остановка не подтверждена' : item.label+' — результат неизвестен')
+                    : item.label+' — '+reasons[result]);
+            } else if (currentData.cloudWarning === id) {
+                currentData.cloudWarning = '';
+                commandNotice('');
+            }
+        }
+
+        function readCloud82(reply) {
+            const d = reply.data || {};
+            for (const [id,item] of Object.entries(currentData.cloudWaiting || {})) {
+                if (item.url !== cloudApiUrl) continue;
+                const answer = reply.answers?.[id];
+                if (answer?.state === 'done') {
+                    cloudAnswer82(id, answer.result);
+                } else if ((d.cloudSession && d.cloudSession !== item.session) ||
+                    (answer?.state === 'unknown' && Date.now()-item.at >= 600000)) {
+                    cloudAnswer82(id,'unknown');
+                    clearTimeout(item.timer);
+                    delete currentData.cloudWaiting[id];
+                    if (currentData.ownStart === id) currentData.ownStart = '';
+                }
+            }
+        }
+
+        async function sendCloud82(cmd,label,start) {
+            const stop = cmd === 'STOP';
+            const view = currentData.cloudView;
+            if (!view || view.url !== cloudApiUrl || view.session !== currentData.cloudSession ||
+                !view.session || !cloudApiKey || !/^https:\/\//i.test(cloudApiUrl) || (!stop && !view.ticket))
+                return commandNotice(stop ? 'Остановка не подтверждена' : 'Нет свежих данных для команды');
+            const wait = currentData.cloudWaiting ||= {};
+            if (start && (currentData.sharedStart || currentData.ownStart))
+                return commandNotice('Уже ожидается запуск');
+            if (!stop && Object.keys(wait).length >= 31) return commandNotice('Очередь заполнена');
+            const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), n=>n.toString(16).padStart(2,'0')).join('');
+            const target = stop && !currentData.process ? (currentData.sharedStart?.id || currentData.ownStart || '') : '';
+            const request = {id,cmd,session:view.session,boot:view.boot,visit:view.visit,run:view.run,
+                ticket:view.ticket,startId:target};
+            wait[id] = {label,start,stop,at:Date.now(),session:view.session,url:cloudApiUrl,
+                timer:setTimeout(()=>cloudAnswer82(id,'unknown'),5000)};
+            if (start) {
+                currentData.ownStart = id;
+                currentData.startPending = true;
+                for (const button of document.querySelectorAll('.pending-stop')) button.hidden = false;
+            }
+            try {
+                const r = await fetch(cloudApiUrl+'?submit82=1',{method:'POST',redirect:'error',
+                    headers:{'Content-Type':'application/json',Authorization:'Bearer '+cloudApiKey},
+                    body:JSON.stringify(request)});
+                if (r.status===401 || r.status===403) return cloudAnswer82(id,'denied');
+                const answer = await r.json();
+                if (answer.id!==id || !answer.state) return cloudAnswer82(id,'unknown');
+                if (!r.ok) return cloudAnswer82(id,answer.state);
+                if (answer.state==='start-cancelled') {
+                    cloudAnswer82(id,answer.state);
+                    commandNotice('Запуск отменён до выдачи аппарату');
+                }
+            } catch { cloudAnswer82(id,'unknown'); }
+            await syncData();
+        }
+
         async function sendCommand(cmd) {
             // Старая кнопка локального поиска после перехода в облако тоже недействительна.
             if (cloudMode && /^(IDENTIFY_|SENSOR_SAVE:|SENSOR_CANCEL:)/.test(cmd)) return;
@@ -4004,31 +4098,14 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
             if (cmd !== 'STOP' && !sensor && now - lastCommandTime < 800) return;
             lastCommandTime = now;
             const start = cmd === 'START_RECT' || cmd === 'START_DIST';
-            const shared = cloudMode && currentData.sharedStart;
-            if (shared && start) return commandNotice('Уже ожидается запуск');
-            // Отмена по номеру не должна попадать в прежнюю очередь как общий СТОП.
-            if (shared && cmd === 'STOP') {
-                if (shared.url !== cloudApiUrl || shared.session !== currentData.cloudSession || !cloudApiKey || !/^https:\/\//i.test(cloudApiUrl))
-                    return commandNotice('Остановка не подтверждена');
-                try {
-                    const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), n=>n.toString(16).padStart(2,'0')).join('');
-                    const r = await fetch(cloudApiUrl+'?stopStart33=1', {method:'POST',redirect:'error',
-                        headers:{'Content-Type':'application/json',Authorization:'Bearer '+cloudApiKey},
-                        body:JSON.stringify({cmd:'STOP',session:shared.session,startId:shared.id,id})});
-                    const reply = r.ok ? await r.json() : null;
-                    if (cloudMode && currentData.sharedStart?.id === shared.id)
-                        commandNotice(reply?.startId === shared.id && reply?.id === id && reply?.state === 'start-cancelled'
-                            ? 'Запуск отменён до выдачи аппарату' : 'Остановка не подтверждена');
-                } catch { commandNotice('Остановка не подтверждена'); }
-                return;
-            }
             // Первое нажатие только открывает сверку. Команда пуска не ставится в очередь.
             if (start && currentData.initialReview) return reviewInitialSettings(currentData.initialReview);
-            const local = !(cloudMode && cloudApiUrl);
+            const local = !cloudMode;
             const label = cmd.startsWith('SENSOR_SAVE:') ? 'Сохранить адрес' :
                 cmd.startsWith('SENSOR_CANCEL:') ? 'Закрыть поиск' :
                 sensor ? (cmd.startsWith('SENSOR_FINISH:') ? 'Завершить' : 'Продолжить')
                 : cmd === 'STOP' ? 'СТОП' : start ? 'СТАРТ' : cmd;
+            if (!local) return sendCloud82(cmd,label,start);
             let id;
             if (start) {
                 currentData.startPending = true;
@@ -4048,8 +4125,7 @@ body:not(.cloud-readonly) .local-only-note { display:none; }
                         commandNotice(cmd === 'STOP' ? 'Остановка не подтверждена' : label + ' — результат неизвестен');
                     }, 5000)};
                 } else {
-                    url = getCloudCommandUrl() + encodeURIComponent(cmd) + '&params={}';
-                    if (currentData.cloudSession) url += '&session=' + encodeURIComponent(currentData.cloudSession);
+                    return;
                 }
                 const response = await fetch(url, options);
                 if (!response.ok) {

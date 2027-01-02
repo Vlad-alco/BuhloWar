@@ -22,7 +22,7 @@ async function probe(file, landscape) {
     const html = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
     // Синтаксис проверяем для целых встроенных скриптов, затем исполняем выбранные функции.
     for (const script of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)) new vm.Script(script[1]);
-    const functions = ['cloudLog79','openLog79','sharedStart79','updateSensorSearch','startSensorCalib','sensorPanel','acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'applySafety', 'checkSafetyAlarm', 'formatTime'];
+    const functions = ['cloudAnswer82','readCloud82','sendCloud82','cloudLog79','openLog79','sharedStart79','updateSensorSearch','startSensorCalib','sensorPanel','acceptFrame','checkReceipts','commandNotice','syncData', 'sendCommand', 'applySafety', 'checkSafetyAlarm', 'formatTime'];
     if (landscape) functions.push('rectOutlets','drawRectOutlets');
     const monitor = source(html, landscape ? 'updateMonitoringHUD' : 'updateMonitoringPage');
     const controls = landscape
@@ -39,7 +39,7 @@ async function probe(file, landscape) {
     const posts = [];
     const noop = () => {};
     const ctx = vm.createContext({
-        cloudMode: false, cloudApiUrl: 'mock', currentData: {}, syncInProgress: false,
+        cloudMode: false, cloudApiUrl: 'https://test.invalid/api.php', cloudApiKey:'test-only', currentData: {}, syncInProgress: false,
         lastCommandTime: 0, prevSafetyCode: 0, prevTsaAlarmState: false,
         pendingCfg: null, savingCfg: {}, preservedHeadsVolDone: 0, preservedBodyVolDone: 0,
         preservedHeadsTotalTarget: 0, preservedAsVolume: 0,
@@ -54,7 +54,9 @@ async function probe(file, landscape) {
             if (opts.method === 'POST') {
                 posts.push(opts.body ? JSON.parse(opts.body).cmd : url.split('/')[1].split('&')[0]);
             }
-            return {ok: true, json: async () => url === 'remote' ? {connected: true, data: frame} : frame};
+            if(opts.method==='POST') return {ok:true,json:async()=>({id:JSON.parse(opts.body).id,state:'pending'})};
+            return {ok: true, json: async () => url.startsWith('remote') ?
+                {connected:true,ticket:'b'.repeat(24),data:{cloudSession:'2'.repeat(16),stageVisit:1,...frame}} : frame};
         }
     });
     vm.runInContext(timeline + '\n' + functions.map(n => source(html, n)).join('\n') +
@@ -77,6 +79,60 @@ async function probe(file, landscape) {
         return [label, nodes['mon-counter'].textContent, calls].join('/');
     }
 
+    if(process.argv[2]==='flow82'){
+        // Временный PHP читает тело из stdin. Сети, ключей хостинга и платы здесь нет.
+        const [dir,php,exe]=process.argv.slice(3);
+        const run=require('node:child_process').execFileSync;
+        const s=(landscape?'4':'3').repeat(16), boot='0123456789abcdef';
+        const call=(query,body)=>run(php,['-n','request.php',query,body?'POST':'GET'],
+            {cwd:dir,input:body||'',encoding:'utf8'}).trim();
+        const api=ctx.cloudApiUrl;
+        ctx.getCloudStatusUrl=()=>api+'?status=1';
+        ctx.cloudMode=true;
+        const frame82={bootId:boot,runId:'',stageVisit:1,snapshot:1,process:0,stage:'IDLE',cfg:{},safety:0};
+        call('telemetry=1&protocol=82&session='+s,JSON.stringify(frame82));
+        let sent;
+        ctx.fetch=async (url,opt)=>{
+            assert.equal(opt.headers.Authorization,'Bearer test-only');
+            const result=JSON.parse(call(url.split('?')[1],opt.body));
+            if(opt.body) sent=JSON.parse(opt.body);
+            return {ok:true,json:async()=>result};
+        };
+        await ctx.syncData();
+        assert(ctx.currentData.cloudView.ticket);
+        await ctx.sendCommand('START_DIST');
+        assert.equal(sent.cmd,'START_DIST');
+        assert.equal(sent.boot,boot);
+        const first=call('poll82='+s);
+        const retry=call('poll82='+s);
+        assert.equal(first.split('|')[1],sent.id);
+        const code=run(exe,['wire82','host'],{cwd:dir,encoding:'utf8',input:first+'\n'+retry+'\n'}).trim();
+        assert.equal(code,'5');
+        const ack='poll82='+s+'&ack='+sent.id+':'+code;
+        assert.equal(call(ack),s+'|-');
+        assert.equal(call(ack),s+'|-');
+        await ctx.syncData();
+        assert(!ctx.currentData.cloudWaiting[sent.id]);
+        assert.equal(ctx.currentData.sharedStart.id,sent.id);
+        const firstId=sent.id;
+        await ctx.sendCommand('STOP');
+        assert.equal(sent.startId,firstId);
+        assert.equal(call('poll82='+s).split('|')[6],firstId);
+        call('poll82='+s+'&ack='+sent.id+':10');
+        // Наступило следующее ожидание после завершения прогона.
+        call('telemetry=1&protocol=82&session='+s,JSON.stringify({...frame82,runId:boot+'-1',snapshot:2,stageVisit:4}));
+        await ctx.syncData();
+        assert(!ctx.currentData.sharedStart);
+        now+=2000;
+        await ctx.sendCommand('START_RECT');
+        const launch=sent.id;
+        await ctx.sendCommand('STOP');
+        assert.equal(sent.startId,launch);
+        assert.equal(call('poll82='+s),s+'|-');
+        await ctx.syncData();
+        assert.equal(Object.keys(ctx.currentData.cloudWaiting).length,0);
+        return 'ok';
+    }
     if (process.argv[2] === 'settings33') {
         // А33.1. Кнопка воды, прямой вызов и доступ к мастеру в обоих режимах.
         const water=nodes['water-state-hud']={style:{}}, button=nodes['water-toggle-btn']={style:{}};
@@ -109,9 +165,9 @@ async function probe(file, landscape) {
         await read(true,0,20,25,0,{cloudSession:token});
         const capture=ctx.fetch;
         let dest;
-        ctx.fetch=async (url,opt)=>{if(opt?.method==='POST')dest=url;return capture(url,opt);};
+        ctx.fetch=async (url,opt)=>{if(opt?.method==='POST')dest=JSON.parse(opt.body);return capture(url,opt);};
         await ctx.sendCommand('STOP');
-        assert(dest.endsWith('&session='+token));
+        assert.equal(dest.session,token);assert.equal(dest.cmd,'STOP');
         assert.deepEqual(posts,['STOP']);
         posts.length=0;
         ctx.fetch=capture;
@@ -131,7 +187,7 @@ async function probe(file, landscape) {
                 req79=JSON.parse(opt.body);
                 return {ok:true,json:async()=>({...req79,state:'pending'})};
             }
-            return {ok:true,json:async()=>({connected:true,data:{...frame,process:0,cloudSession:token},pendingStart79:start79})};
+            return {ok:true,json:async()=>({connected:true,data:{...frame,process:0,cloudSession:token},pendingStart79:start79,ticket:'c'.repeat(24)})};
         };
         await ctx.syncData();
         assert.equal(ctx.currentData.sharedStart.id,start79.id);
@@ -141,7 +197,12 @@ async function probe(file, landscape) {
         await ctx.sendCommand('STOP');
         assert.equal(req79.startId,start79.id);assert.equal(req79.session,token);
         assert.equal(req79.cmd,'STOP');assert.equal(req79.id.length,24);
+        assert.notEqual(alerts79.textContent,'Остановка не подтверждена');
+        ctx.cloudAnswer82(req79.id,'unknown');
         assert.equal(alerts79.textContent,'Остановка не подтверждена');
+        ctx.readCloud82({answers:{[req79.id]:{state:'done',result:100}}});
+        assert.equal(alerts79.textContent,'');
+        assert(!ctx.currentData.cloudWaiting[req79.id]);
         ctx.sharedStart79('other',null);assert(!button79.hidden);
         ctx.sharedStart79(token,null);assert(button79.hidden);
         ctx.fetch=async (url,opt)=>{

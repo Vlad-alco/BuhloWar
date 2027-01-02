@@ -364,6 +364,7 @@ if (isset($_GET['telemetry']) && $method === 'POST') {
         unset($data['log31'],$data['new_logs']);
         $telemetry['last_update'] = time();
         // А33.4. Сеанс определяет плата при включении обмена. Это не ключ доступа.
+        $data['protocol82'] = ($_GET['protocol'] ?? '') === '82';
         $data['cloudSession'] = bw33Session($_GET['session'] ?? null);
         $telemetry['data'] = normalizeSafety($data);
         writeJson($config['db_file'], $telemetry);
@@ -568,42 +569,179 @@ function bw33Matches($telemetry, $session) {
     return $session !== '' && $session === ($telemetry['data']['cloudSession'] ?? '');
 }
 
-// А33. Чтение ожидания и отмена только для браузера с ключом.
-// До настройки закрытого каталога новый протокол не включается.
-if (isset($_GET['stopStart33']) || isset($_GET['shared33'])) {
+// А33. Серверный номер снимка браузера ограничивает срок сверху.
+// Снимок получен до нажатия. При повторе исходный срок никогда не переносится.
+function bw82Ticket(&$q,$s,$data,$now) {
+    $id = bin2hex(random_bytes(12));
+    $q['tickets'][$id] = ['session'=>$s,'until'=>$now+15000,
+        'boot'=>$data['bootId'],'visit'=>$data['stageVisit'],'run'=>$data['runId']];
+    return $id;
+}
+
+function bw82Id($id) {
+    return is_string($id) && preg_match('/^[0-9a-f]{24}$/D',$id);
+}
+
+// Ответ на СТАРТ может опередить показания запуска. До смены снимка
+// оба браузера должны знать, какой именно запуск останавливать.
+function bw82VisibleStart($q,$s,$data) {
+    $waiting=bw33WaitingStart($q,$s);
+    if ($waiting) return $waiting;
+    $started=$q['started'] ?? null;
+    if (!$started || $started['session']!==$s || !empty($data['process']) ||
+        $started['visit']!==($data['stageVisit'] ?? null)) return null;
+    return ['id'=>$started['id'],'command'=>$started['command']];
+}
+
+// Все операции выполняются под одной блокировкой bw33Transaction.
+function bw82Submit(&$q,$s,$data,$req,$now) {
+    $id=$req['id'] ?? null;
+    $cmd=$req['cmd'] ?? null;
+    $target=$req['startId'] ?? '';
+    if (!bw82Id($id) || !bw33Allowed($cmd) || !is_string($target)) return 'invalid';
+    if (isset($q['done'][$id])) return 'closed';
+    if (isset($q['pending'][$id])) {
+        $old=$q['pending'][$id];
+        return $old['session']===$s && $old['command']===$cmd &&
+            ($old['startId'] ?? '')===$target ? 'pending' : 'conflict';
+    }
+    $ctx=['boot'=>$data['bootId'],'run'=>$data['runId'],'visit'=>$data['stageVisit']];
+    if (($req['boot'] ?? null)!==$ctx['boot']) return 'stale';
+    if ($cmd==='STOP') {
+        if ($target!=='') {
+            if (!bw82Id($target) || $target===$id) return 'invalid';
+            $start=bw33WaitingStart($q,$s);
+            if ($start && $start['id']===$target && empty($q['pending'][$target]['issued']))
+                return bw33StopStart($q,$s,$target,$id,$now);
+        } elseif (!$ctx['run'] || ($req['run'] ?? null)!==$ctx['run']) return 'stale';
+        // СТОП получает отдельное место. Обычная очередь не может его занять.
+        foreach ($q['pending'] as $row)
+            if ($row['command']==='STOP' && $row['session']===$s) return 'already-stopping';
+        if ($target!=='') {
+            $state=bw33StopStart($q,$s,$target,$id,$now);
+            if ($state!=='check-result') {
+                if ($state==='pending') $q['pending'][$id]['context']=$ctx;
+                return $state;
+            }
+            // СТОП мог прийти раньше POST запуска. Поздний СТАРТ с этим номером
+            // уже не принимаем. Только плата может подтвердить остановку прогона.
+            if (!isset($q['done'][$target]) && !isset($q['pending'][$target]))
+                $q['done'][$target]=['session'=>$s,'at'=>$now,'result'=>'cancelled'];
+        }
+        $q['pending'][$id]=['session'=>$s,'command'=>$cmd,'context'=>$ctx,'startId'=>$target];
+        return 'pending';
+    }
+    $key=$req['ticket'] ?? '';
+    $ticket=bw82Id($key) ? ($q['tickets'][$key] ?? null) : null;
+    if (!$ticket || $ticket['session']!==$s || $ticket['until']<=$now ||
+        $ticket['until']>$now+15000) return 'expired';
+    foreach ($ctx as $k=>$v) if ($ticket[$k]!==$v || ($req[$k] ?? null)!==$v) return 'stale';
+    if ($target!=='') return 'invalid';
+    if (count($q['pending'])>=31) return 'full';
+    if ($cmd==='START_DIST' || $cmd==='START_RECT') {
+        if (!empty($data['process']) || bw82VisibleStart($q,$s,$data)) return 'busy';
+        return bw33StartRequest($q,$s,$id,$cmd,$ctx,$ticket['until'],$now);
+    }
+    $q['pending'][$id]=['session'=>$s,'command'=>$cmd,'context'=>$ctx,
+        'until'=>$ticket['until'],'issued'=>false];
+    return 'pending';
+}
+
+// Подтверждение сохраняется до выбора следующей команды. Повторный опрос
+// выдаёт прежний номер, пока нет ответа движка. Сначала обслуживаем СТОП.
+function bw82Poll(&$q,$s,$ack,$now) {
+    if ($ack!=='') {
+        if (!is_string($ack) || !preg_match('/^([a-f0-9]{24}):([0-9]{1,3})$/D',$ack,$m))
+            throw new RuntimeException('Invalid receipt');
+        $id=$m[1];
+        $row=$q['pending'][$id] ?? null;
+        if ($row && $row['session']===$s && !empty($row['issued'])) {
+            // SHOW_WATER_TEST означает принятый движком пуск.
+            if ((int)$m[2]===5 && in_array($row['command'],['START_RECT','START_DIST'],true))
+                $q['started']=['session'=>$s,'id'=>$id,'command'=>$row['command'],'visit'=>$row['context']['visit']];
+            bw33Finish($q,$s,$id,(int)$m[2],$now);
+            // Если выдача пуска потерялась, после СТОП его уже не повторяем.
+            $target=$row['startId'] ?? '';
+            if ($target && ($q['pending'][$target]['stopId'] ?? '')===$id)
+                bw33Finish($q,$s,$target,'unknown',$now);
+        }
+    }
+    foreach ([true,false] as $stop) foreach ($q['pending'] as $id=>$row) {
+        if ($row['session']!==$s || ($row['command']==='STOP')!==$stop || isset($row['stopId'])) continue;
+        $left=$stop ? 0 : $row['until']-$now;
+        if ($left>15000 || $left<0) $left=0;
+        if (!$stop && !$left && empty($row['issued'])) {
+            bw33Finish($q,$s,$id,'expired',$now);
+            continue;
+        }
+        $c=$row['context'];
+        $q['pending'][$id]['issued']=true;
+        return implode('|',[$s,$id,$row['command'],$c['boot'],$c['run'] ?: '-',
+            $c['visit'],($row['startId'] ?? '') ?: '-',$left]);
+    }
+    return $s.'|-';
+}
+
+function bw82Sweep(&$q,$s,$now) {
+    foreach ($q['tickets'] ?? [] as $k=>$ticket)
+        if ($ticket['until']<=$now || $ticket['session']!==$s) unset($q['tickets'][$k]);
+    foreach ($q['pending'] as $id=>$row) {
+        if ($row['session']!==$s)
+            bw33Finish($q,$row['session'],$id,'session-changed',$now);
+        elseif ($row['command']!=='STOP' && empty($row['issued']) && $row['until']<=$now)
+            bw33Finish($q,$s,$id,'expired',$now);
+    }
+}
+
+// Команды доступны только при новом формате обмена на плате и на сервере.
+if (isset($_GET['shared33']) || isset($_GET['submit82']) || isset($_GET['poll82'])) {
     checkApiKey($config);
     header('Cache-Control: no-store');
-    $dir = $privateDir;
-    if (!$dir) {
-        http_response_code(503);
-        echo json_encode(['error'=>'Private storage unavailable']);
-        exit;
+    $poll=isset($_GET['poll82']);
+    $post=isset($_GET['submit82']);
+    if (($poll && $post) || $method!==($post?'POST':'GET')) {
+        http_response_code(400); echo '{"error":"Bad request"}'; exit;
     }
-    $cancel = isset($_GET['stopStart33']);
-    $req = $cancel ? json_decode(file_get_contents('php://input'),true) : [];
-    if (($cancel && ($method !== 'POST' || ($req['cmd'] ?? '') !== 'STOP')) ||
-        (!$cancel && $method !== 'GET')) {
-        http_response_code(400);
-        echo json_encode(['error'=>'Bad request']);
-        exit;
-    }
+    $req=$post ? json_decode(file_get_contents('php://input'),true) : [];
     try {
-        $reply = bw33Transaction($dir.'/queue33.json', function(&$q,$now) use ($config,$cancel,$req) {
-            $t = readJson($config['db_file']);
-            $s = bw33Session($t['data']['cloudSession'] ?? null);
-            if ($cancel) {
-                if (!$s || ($req['session'] ?? null) !== $s) return ['state'=>'session-changed'];
-                $id = $req['id'] ?? null;
-                $target = $req['startId'] ?? null;
-                $state = bw33StopStart($q,$s,$target,$id,$now);
-                return ['id'=>$id,'startId'=>$target,'state'=>$state];
+        $reply=bw33Transaction($privateDir.'/queue33.json',function(&$q,$now) use ($config,$poll,$post,$req) {
+            $t=readJson($config['db_file']);
+            $data=$t['data'] ?? [];
+            $s=bw33Session($data['cloudSession'] ?? null);
+            $last=$t['last_update'] ?? 0;
+            $ready=$s && ($data['protocol82'] ?? false)===true &&
+                bw33Session($data['bootId'] ?? null) && is_int($data['stageVisit'] ?? null) &&
+                $data['stageVisit']>0 && is_string($data['runId'] ?? null) &&
+                ($data['runId']==='' || preg_match('/^'.$data['bootId'].'-[1-9][0-9]{0,9}$/D',$data['runId']));
+            if ($post || $poll) {
+                if (!$ready || ($poll ? $_GET['poll82'] : ($req['session'] ?? null))!==$s) {
+                    http_response_code(409); return ['state'=>'session-changed'];
+                }
             }
-            $last = $t['last_update'] ?? 0;
+            if ($ready) bw82Sweep($q,$s,$now);
+            if ($poll) return bw82Poll($q,$s,$_GET['ack'] ?? '',$now);
+            if ($post) {
+                $state=bw82Submit($q,$s,$data,$req,$now);
+                if (!in_array($state,['pending','closed','start-cancelled'],true))
+                    http_response_code($state==='full' ? 429 : 409);
+                return ['id'=>$req['id'] ?? null,'state'=>$state];
+            }
+            $results=[];
+            $watch=$_GET['watch'] ?? '';
+            if ($s && is_string($watch)) foreach (array_slice(explode(',',$watch),0,40) as $id)
+                if (bw82Id($id)) $results[$id]=bw33Result($q,$s,$id,$now);
+            $fresh=$ready && empty($data['snapshotStale']) && !isset($data['unavailable']) &&
+                ($data['available'] ?? true) && time()>=$last && time()-$last<15;
             return ['connected'=>$last && time()-$last<300,'last_update'=>$last,
-                'age'=>$last ? time()-$last : null, 'data'=>normalizeSafety($t['data'] ?? null),
-                'pendingStart79'=>$s ? bw33WaitingStart($q,$s) : null];
+                'age'=>$last ? time()-$last : null,'data'=>normalizeSafety($data),
+                'pendingStart79'=>$s ? bw82VisibleStart($q,$s,$data) : null,
+                'ticket'=>$fresh ? bw82Ticket($q,$s,$data,$now) : '',
+                'answers'=>$results];
         });
-        echo json_encode($reply);
+        if ($poll && is_string($reply)) {
+            header('Content-Type: text/plain; charset=utf-8');
+            echo $reply;
+        } else echo json_encode($reply);
     } catch (RuntimeException $e) {
         http_response_code(503);
         echo json_encode(['error'=>'Queue unavailable']);
@@ -614,7 +752,8 @@ if (isset($_GET['stopStart33']) || isset($_GET['shared33'])) {
 if (isset($_GET['commands33'])) {
     checkApiKey($config);
     $session = bw33Session($_GET['commands33']);
-    if (!bw33Matches(readJson($config['db_file']), $session)) {
+    $telemetry=readJson($config['db_file']);
+    if (!empty($telemetry['data']['protocol82']) || !bw33Matches($telemetry, $session)) {
         http_response_code(409);
         echo json_encode(['error'=>'Session changed']);
         exit;
@@ -670,6 +809,10 @@ if (isset($_GET['cmd']) && $method === 'POST') {
     checkApiKey($config);  // Этап 5: очередь команд управляет клапанами — защита обязательна
     $session = bw33Session($_GET['session'] ?? null);
     $state = readJson($config['db_file']);
+    // Старый запрос без номера и контекста не попадает в очередь новой платы.
+    if (!empty($state['data']['protocol82'])) {
+        http_response_code(409); echo '{"error":"Protocol required"}'; exit;
+    }
     if ((isset($_GET['session']) || !empty($state['data']['cloudSession'])) && !bw33Matches($state, $session)) {
         http_response_code(409);
         echo json_encode(['error'=>'Session changed']);

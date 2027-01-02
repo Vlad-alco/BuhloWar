@@ -33,6 +33,7 @@ public:
     void update();
     // Сетевое ядро выгружает события датчиков без ожидания SD в цикле управления.
     void flushSensorEvent();
+    void rejectCloud(CloudOrder& order,const String& command,int reason);
     void executeQueued(const CommandMessage& msg);
     EngineResponse handleCommand(UiCommand command, int param = 0, int measuredValve = 0, int measurementId = 0);  // param для команд калибровки
     const SystemStatus& getStatus() const;
@@ -92,6 +93,7 @@ private:
     String sensorEvents[SENSOR_EVENTS];
     std::atomic<unsigned> eventWrite{0}, eventRead{0}, missedEvents{0};
     void postSensorEvent(const String& line);
+    CloudOrder* checkingStart = nullptr; // Только на время проверки датчиков запуска.
     CommandReceipt* stopReceipt = nullptr;
     char cloudStartId[25]{}; // Только текущий прогон, пусто при местном запуске.
     int checkCloudOrder(UiCommand cmd, const CloudOrder& order) const;

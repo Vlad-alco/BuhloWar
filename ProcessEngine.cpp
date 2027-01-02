@@ -553,7 +553,7 @@ bool ProcessEngine::checkSensorsReady(String& errorMsg) {
     // А07. Даже короткий поиск требует нового опроса перед пуском.
     if (sm->searchActive() || sm->waitingForPoll()) {
         errorMsg = sm->searchActive() ? "SENSOR SEARCH" : "WAIT FOR SENSORS";
-        postSensorEvent(String("START BLOCKED: ") + errorMsg);
+        if (!checkingStart) postSensorEvent(String("START BLOCKED: ") + errorMsg);
         return false;
     }
 
@@ -581,7 +581,7 @@ bool ProcessEngine::checkSensorsReady(String& errorMsg) {
             const String detail = String(checks[i].name) + " " + sm->startProblem(checks[i].index);
             if (errorMsg.length()) errorMsg += " | ";
             errorMsg += detail;
-            postSensorEvent(String(currentStage == Stage::WATER_TEST ? "WATER_TEST CANCELLED: " : "START BLOCKED: ") + detail);
+            if (!checkingStart) postSensorEvent(String(currentStage == Stage::WATER_TEST ? "WATER_TEST CANCELLED: " : "START BLOCKED: ") + detail);
             allReady = false;
         }
     }
@@ -628,11 +628,27 @@ int ProcessEngine::checkCloudOrder(UiCommand cmd, const CloudOrder& order) const
     return int(EngineResponse::ERROR_INVALID_STATE);
 }
 
+// А04. Только главный цикл публикует событие, запись SD остаётся фоновой.
+void ProcessEngine::rejectCloud(CloudOrder& order,const String& command,int reason) {
+    const char* cause=reason==CloudOrder::FULL ? "queue full" :
+        reason==CloudOrder::STALE ? "context changed" :
+        reason==CloudOrder::EXPIRED ? "expired" :
+        reason==int(EngineResponse::ERROR_BUSY) ? "busy" :
+        reason==int(EngineResponse::ERROR_NO_PROCESS) ? "no process" :
+        reason==int(EngineResponse::ERROR_EMERGENCY) ? "emergency" : "invalid state";
+    String line=String("A04 ")+order.reply.id+" "+command+" rejected: "+cause;
+    if ((command=="START_RECT" || command=="START_DIST") &&
+        reason==int(EngineResponse::ERROR_INVALID_STATE) && currentStatus.sensorErrorMsg.length())
+        line+=String(" START BLOCKED: ")+currentStatus.sensorErrorMsg;
+    postSensorEvent(line);
+    order.reply.result.store(reason);
+}
+
 void ProcessEngine::executeQueued(const CommandMessage& msg) {
     if (msg.cloudOrder) {
         const int reason = checkCloudOrder(msg.command, *msg.cloudOrder);
         if (reason) {
-            msg.cloudOrder->reply.result.store(reason);
+            rejectCloud(*msg.cloudOrder,msg.cloudOrder->name,reason);
             return;
         }
     }
@@ -643,6 +659,10 @@ void ProcessEngine::executeQueued(const CommandMessage& msg) {
         return;
     }
     if (outdatedStart(msg)) {
+        if (msg.cloudOrder) {
+            rejectCloud(*msg.cloudOrder,msg.cloudOrder->name,CloudOrder::STALE);
+            return;
+        }
         if (msg.receipt) msg.receipt->result.store(int(EngineResponse::ERROR_INVALID_STATE));
         return;
     }
@@ -652,7 +672,10 @@ void ProcessEngine::executeQueued(const CommandMessage& msg) {
     // Для отклонённого ответа вызывающий получит обычный код ошибки.
     const bool finishRequest = stop || msg.command == UiCommand::SENSOR_FINISH;
     if (finishRequest) stopReceipt = msg.receipt;
+    const bool start = msg.command==UiCommand::START_DIST || msg.command==UiCommand::START_RECT;
+    checkingStart=start ? msg.cloudOrder : nullptr;
     const EngineResponse result = handleCommand(msg.command, msg.param, msg.measuredValve, msg.measurementId);
+    checkingStart=nullptr;
     // До публикации ответа сохраняем источник только успешного нового пуска.
     if (msg.cloudOrder && processRunning &&
         (msg.command == UiCommand::START_DIST || msg.command == UiCommand::START_RECT)) {
@@ -660,7 +683,9 @@ void ProcessEngine::executeQueued(const CommandMessage& msg) {
         cloudStartId[sizeof(cloudStartId)-1] = 0;
     }
     if (msg.receipt && (!finishRequest || stopReceipt)) {
-        msg.receipt->result.store(cooling ? 100 : int(result));
+        if (msg.cloudOrder && result>=EngineResponse::ERROR_BUSY && result<=EngineResponse::ERROR_EMERGENCY)
+            rejectCloud(*msg.cloudOrder,msg.cloudOrder->name,int(result));
+        else msg.receipt->result.store(cooling ? 100 : int(result));
     }
     stopReceipt = nullptr;
 }

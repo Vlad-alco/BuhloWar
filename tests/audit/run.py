@@ -51,6 +51,8 @@ def build(tmp):
     methods.append(extract(cloud,r"^    bool current\(\) const \{[^\n]*"))
     (tmp/"session76.inc").write_text("\n".join(methods),encoding="utf-8")
     main76=(ROOT/"BuhloWar.ino").read_text(encoding="utf8")
+    dispatch=main76.split("cloudManager.onCommandReceived(",1)[1].split("  });",1)[0].split("\n",1)[1]
+    (tmp/"dispatch82.inc").write_text(dispatch,encoding="utf8")
     (tmp/"queued76.inc").write_text(extract(main76,r"^      if \(msg.cloudVersion[^\n]*"),encoding="utf8")
     shutil.copy(HERE / "engine.cpp", tmp)
     (tmp / "freertos").mkdir()
@@ -228,6 +230,7 @@ CASES = [
     *[("A33", f"mig.gate33.{n}", ONCE, "1", None) for n in range(32)],
     *[("A33", f"mig.tls75.{n}", ONCE, "1", None) for n in range(12)],
     *[("A33", f"mig.session76.{n}", ONCE, "1", None) for n in range(21)],
+    *[("A33",f"pipe82.{n}",ONCE,"1",None) for n in range(9)],
     *[("A33",f"proof81.{n}",ONCE,"1",None) for n in range(20)],
     ("A33","mig.visit78",ONCE,"1",None),
     ("A33","mig.dialog77",ONCE,"1",None),
@@ -1375,6 +1378,21 @@ http_response_code(200);
                     migration80("repeat",migrate80(dest)==0 and all((public/k).read_bytes()==v for k,v in old.items()))
                     (dest/"bw31_before.php").write_bytes(b'other')
                     migration80("conflict",migrate80(dest)==1 and (dest/"bw31_before.php").read_bytes()==b'other')
+                    # Тот же сервер и собранная модель для двух реальных функций отправки.
+                    (public/"api.php").write_text(api.replace("php://input","php://stdin"),encoding="utf8")
+                    (private_dir/"operator.key").write_text("test-only",encoding="utf8")
+                    (root/"request.php").write_text("""<?php
+$_SERVER['DOCUMENT_ROOT']=getcwd().'/www';
+putenv('BUHLOWAR_PRIVATE_DIR='.getcwd().'/private');
+$_SERVER['REQUEST_METHOD']=$argv[2];
+$_SERVER['HTTP_AUTHORIZATION']='Bearer test-only';
+parse_str($argv[1],$_GET);
+require 'www/api.php';
+""",encoding="utf8")
+                    model=Path(folder)/("model.exe" if os.name=="nt" else "model")
+                    flow=json.loads(execute(["node",str(HERE/"web.cjs"),"flow82",str(root),php,str(model)],ROOT))
+                    for file in ("index.html","index_landscape_knob.html"):
+                        checks.append(("A33","flow."+file,flow[file],"ok",None))
                 ledger=api[api.index("function bw33Prune("):api.index("function bw33Session(")]
                 script=r"""
 // Время отсчитываем от ответа, а не от создания запроса.
@@ -1437,6 +1455,54 @@ echo json_encode($tests);
                     assert len(rows)==32
                     for i,value in enumerate(rows):
                         checks.append(("A33","ledger."+str(i),str(value),"True",None))
+                protocol=api[api.index("function bw33Prune("):api.index("// Команды доступны только при новом формате")]
+                script=r"""
+// Путь от получения показаний до ответа, потери выдачи и повтора.
+$s='2222222222222222'; $a=str_repeat('a',24); $b=str_repeat('b',24);
+$d=['bootId'=>'0123456789abcdef','stageVisit'=>1,'process'=>0,'runId'=>''];
+$q=['pending'=>[],'done'=>[]];
+$req=['cmd'=>'START_DIST','id'=>$a,'boot'=>$d['bootId'],'visit'=>1,'run'=>'','ticket'=>bw82Ticket($q,$s,$d,1000)];
+$tests=[];
+$tests[]=bw82Submit($q,$s,$d,$req,1001)==='pending';
+$tests[]=bw82Submit($q,$s,$d,$req,2000)==='pending';
+$tests[]=bw82Submit($q,$s,$d,['id'=>$b]+$req,2000)==='busy';
+$wire=bw82Poll($q,$s,'',2000);
+$tests[]=$wire==="$s|$a|START_DIST|0123456789abcdef|-|1|-|14000";
+$tests[]=bw82Poll($q,$s,'',15999)==="$s|$a|START_DIST|0123456789abcdef|-|1|-|1";
+$tests[]=bw82Poll($q,$s,'',16000)==="$s|$a|START_DIST|0123456789abcdef|-|1|-|0";
+$stop=['id'=>$b,'cmd'=>'STOP','startId'=>$a]+$req;
+$tests[]=bw82Submit($q,$s,$d,$stop,21000)==='pending';
+$tests[]=bw82Poll($q,$s,'',71000)==="$s|$b|STOP|0123456789abcdef|-|1|$a|0";
+$tests[]=bw82Poll($q,$s,"$a:5",72000)==="$s|$b|STOP|0123456789abcdef|-|1|$a|0";
+$tests[]=bw82Poll($q,$s,"$b:10",73000)==="$s|-";
+$tests[]=bw82Poll($q,$s,"$b:10",74000)==="$s|-" && $q['done'][$b]['at']===73000;
+$tests[]=bw82Submit($q,$s,$d,$req,75000)==='closed';
+$q=['pending'=>[],'done'=>[]];
+$req['ticket']=bw82Ticket($q,$s,$d,1000);
+$tests[]=bw82Submit($q,$s,$d,$stop,1001)==='pending' && bw82Submit($q,$s,$d,$req,1002)==='closed';
+$q=['pending'=>[],'done'=>[]];
+$req['ticket']=bw82Ticket($q,$s,$d,1000);
+$tests[]=bw82Submit($q,$s,$d,$req,16000)==='expired';
+$tests[]=bw82Submit($q,$s,$d,['visit'=>2]+$req,1001)==='stale';
+$tests[]=bw82Submit($q,$s,$d,['cmd'=>'WATER_OPEN']+$req,1001)==='invalid';
+$d['runId']=$d['bootId'].'-1';$d['process']=1;
+$req['ticket']=bw82Ticket($q,$s,$d,1000);$req['run']=$d['runId'];$req['cmd']='NEXT_STAGE';
+for($i=0;$i<31;$i++) bw82Submit($q,$s,$d,['id'=>sprintf('c%023d',$i)]+$req,1001);
+$tests[]=count($q['pending'])===31 && bw82Submit($q,$s,$d,$req,1002)==='full';
+$tests[]=bw82Submit($q,$s,$d,['cmd'=>'STOP']+$req,1003)==='pending';
+$tests[]=strpos(bw82Poll($q,$s,'',1004),"$s|$a|STOP|")===0;
+bw82Sweep($q,$s,16000);
+$tests[]=count($q['pending'])===1 && empty($q['tickets']);
+bw82Sweep($q,'other',17000);
+$tests[]=!$q['pending'] && $q['done'][$a]['result']==='session-changed';
+echo json_encode($tests);
+"""
+                probe=Path(folder)/"protocol82.php"
+                probe.write_text("<?php\n"+protocol+script,encoding="utf8")
+                results=json.loads(execute([php,"-n",str(probe)],ROOT))
+                assert len(results)==21
+                for i,value in enumerate(results):
+                    checks.append(("A33","protocol."+str(i),str(value),"True",None))
                 server=api[api.index("function bw33Session("):api.index("function normalizeSafety(")]
                 for i,(query,expect) in enumerate([
                     ("commands33=1111111111111111","409"),

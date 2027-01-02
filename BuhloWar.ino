@@ -298,12 +298,14 @@ void setup() {
       (int)netMode, cfg.cloudApiKey[0] ? "****" : "");
 
   // Один обработчик для обоих вариантов подключения. Версию проверяем и в очереди.
-  cloudManager.onCommandReceived([](const String& command, const String& params) {
+  cloudManager.onCommandReceived([](const String& command, CloudOrder& order) {
       auto sendCmd = [&](UiCommand cmd, int param = 0) {
           CommandMessage msg = { cmd, param };
           msg.cloudVersion = cloudManager.commandVersion();
+          msg.receipt = &order.reply;
+          msg.cloudOrder = &order;
           if (!enqueueCommand(msg)) {
-              Serial.printf("[CmdQueue] FULL! Dropped: %d\n", (int)cmd);
+              processEngine.rejectCloud(order,command,CloudOrder::FULL);
           }
       };
       Serial.printf("[Cloud] Command: %s\n", command.c_str());
@@ -315,11 +317,12 @@ void setup() {
           int question = 0;
           if (processEngine.decodeSensorAnswer(command, action, question))
               sendCmd(action, question);
+          else processEngine.rejectCloud(order,command,CloudOrder::STALE);
       }
       else if (command == "YES" || command == "DIALOG_YES") sendCmd(UiCommand::DIALOG_YES);
       else if (command == "NO" || command == "DIALOG_NO") sendCmd(UiCommand::DIALOG_NO);
       else if (command == "NEXT_STAGE") sendCmd(UiCommand::NEXT_STAGE);
-      else Serial.println("[Cloud] Unsupported command");
+      else processEngine.rejectCloud(order,command,int(EngineResponse::ERROR_INVALID_STATE));
   });
   cloudManager.syncCloud(netMode == NetworkMode::STA_MODE);
 

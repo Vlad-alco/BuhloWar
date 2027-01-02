@@ -357,7 +357,7 @@ struct CommandReceipt {
 // облачной задаче до публикации результата движком, местные команды её не используют.
 struct CloudOrder {
     CommandReceipt reply;
-    char boot[17]{}, run[28]{}, startId[25]{};
+    char boot[17]{}, run[28]{}, startId[25]{}, name[65]{};
     uint32_t visit = 0;
     uint32_t requestMs = 0; // До запроса к серверу, включая время обратного пути.
     uint32_t remainingMs = 0;
